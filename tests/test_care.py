@@ -1,4 +1,4 @@
-"""Tests of ev/care.py: when care is due, and the stash-compact-regain sequence (FakeDriver only)."""
+"""Tests of ev/care.py: the compact suggestion, the agent's ping, and the compact-regain sequence (FakeDriver only)."""
 import fcntl
 import json
 import os
@@ -61,49 +61,114 @@ class CareCase(EvCase):
         return [call["purpose"] for call in fake.calls]
 
 
-class Due(CareCase):
-    def test_above_the_limit_at_a_boundary_is_due(self) -> None:
-        last = self.big_turn()
-        self.write_status(state="working", step_boundary=True, next="x")
-        self.assertTrue(care.due(self.row(), last, care.read_status(self.pid), self.cfg))
+class Hint(CareCase):
+    """Owner ruling 2026-12-03: EV only suggests a compact; the agent decides when."""
 
-    def test_not_at_a_boundary_is_not_due(self) -> None:
-        last = self.big_turn()
-        self.write_status(state="working", step_boundary=False, next="x")
-        self.assertFalse(care.due(self.row(), last, care.read_status(self.pid), self.cfg))
+    def test_above_the_limit_the_hint_is_a_suggestion_with_the_command(self) -> None:
+        self.big_turn()
+        text = care.hint(self.row(), self.cfg)
+        self.assertIn("suggestion, not an order", text)
+        self.assertIn("ev pi compact", text)
+        self.assertIn(str(paths.handoff(self.pid)), text)
+        self.assertIn("You decide when", text)
 
-    def test_below_the_limit_is_not_due(self) -> None:
-        last = self.big_turn(tokens=900)
-        self.write_status(state="working", step_boundary=True, next="x")
-        self.assertFalse(care.due(self.row(), last, care.read_status(self.pid), self.cfg))
+    def test_below_the_limit_there_is_no_hint(self) -> None:
+        self.big_turn(tokens=900)
+        self.assertEqual(care.hint(self.row(), self.cfg), "")
 
-    def test_no_status_is_not_due(self) -> None:
-        self.assertFalse(care.due(self.row(), self.big_turn(), None, self.cfg))
+    def test_no_hint_while_care_is_in_progress_or_a_care_ask_is_live(self) -> None:
+        self.big_turn()
+        self.assertEqual(care.hint(items.set_project(self.pid, care="compact"), self.cfg), "")
+        items.set_project(self.pid, care="")
+        status, _ = asks.add_once(asks.runner_ask(self.pid, "care", "Care stopped?", "The compact failed."))
+        self.assertEqual(status, 200)
+        self.assertEqual(care.hint(self.row(), self.cfg), "")
 
-    def test_care_in_progress_is_not_due(self) -> None:
-        last = self.big_turn()
-        self.write_status(state="working", step_boundary=True, next="x")
-        row = items.set_project(self.pid, care="compact")
-        self.assertFalse(care.due(row, last, care.read_status(self.pid), self.cfg))
+    def test_after_a_hint_again_only_after_n_more_turns(self) -> None:
+        self.big_turn()
+        items.set_project(self.pid, **care.hint_mark(self.pid))
+        for _ in range(care.HINT_EVERY_TURNS - 1):
+            self.big_turn()
+            self.assertEqual(care.hint(self.row(), self.cfg), "")
+        self.big_turn()
+        self.assertNotEqual(care.hint(self.row(), self.cfg), "")
 
-    def test_a_boundary_served_by_the_last_care_is_not_due_again(self) -> None:
-        self.write_status(state="working", step_boundary=True, next="x")
+    def test_a_compact_after_the_hint_makes_a_new_crossing(self) -> None:
+        items.set_project(self.pid, care_hint_at=time.time() - 5, care_hint_n=0)
         fake = FakeDriver(self.cfg, [Turn(ok=True, text="back", tokens=5000)])
         fake.send(self.pid, self.project["session_id"], self.repo, "regain", "care:regain",
                   driver_module.pi_opts(self.cfg, self.project))
-        last = self.big_turn()
-        self.assertFalse(care.due(self.row(), last, care.read_status(self.pid), self.cfg))
-        later = time.time() + 60
-        os.utime(paths.status(self.pid), (later, later))
-        self.assertTrue(care.due(self.row(), last, care.read_status(self.pid), self.cfg))
+        self.assertNotEqual(care.hint(self.row(), self.cfg), "")
 
-    def test_a_live_care_ask_blocks_due(self) -> None:
-        last = self.big_turn()
-        self.write_status(state="working", step_boundary=True, next="x")
-        status, _ = asks.add_once(asks.runner_ask(self.pid, "care", "Care stopped?", "The hand-off failed."))
-        self.assertEqual(status, 200)
-        self.assertTrue(care.blocked(self.pid))
-        self.assertFalse(care.due(self.row(), last, care.read_status(self.pid), self.cfg))
+    def test_the_hint_names_the_stash_skill_of_the_repo(self) -> None:
+        folder = self.repo / ".claude" / "skills" / "pre-compact-stashaway"
+        folder.mkdir(parents=True)
+        (folder / "SKILL.md").write_text("---\nname: pre-compact-stashaway\n---\n", encoding="utf-8")
+        self.big_turn()
+        text = care.hint(self.row(), {**self.cfg, "stash_skill": "pre-compact-stashaway"})
+        self.assertIn("run the skill `pre-compact-stashaway`", text)
+
+    def test_no_ping_no_compact_however_many_turns(self) -> None:
+        fake = FakeDriver(self.cfg, [Turn(ok=True, tokens=5000)] * 12)
+        for _ in range(12):
+            fake.send(self.pid, self.project["session_id"], self.repo, "continue", "continue",
+                      driver_module.pi_opts(self.cfg, self.project))
+            care.step(self.row(), fake, self.cfg)
+        self.assertEqual(self.purposes(fake), ["continue"] * 12)
+        self.assertEqual(self.row()["care"], "")
+
+
+class Request(CareCase):
+    """`ev pi compact`: the agent's ping. The hand-off must be written in the current turn."""
+
+    def ping_in_turn(self, write: str | None = HANDOFF, age: float = 0.0) -> list:
+        """Run care.request_compact inside a live turn of the project; returns its problems."""
+        out = []
+
+        def turn(call: dict) -> Turn:
+            if write is not None:
+                path = paths.handoff(self.pid)
+                path.write_text(write, encoding="utf-8")
+                if age:
+                    os.utime(path, (time.time() - age, time.time() - age))
+            out.extend(care.request_compact(self.pid))
+            return Turn(ok=True, tokens=5000)
+
+        FakeDriver(self.cfg, [turn]).send(self.pid, self.project["session_id"], self.repo, "go", "continue",
+                                          driver_module.pi_opts(self.cfg, self.project))
+        return out
+
+    def test_a_good_hand_off_records_the_request(self) -> None:
+        self.assertEqual(self.ping_in_turn(), [])
+        self.assertEqual(self.row()["care"], "compact")
+
+    def test_a_stale_hand_off_is_refused_and_nothing_is_written(self) -> None:
+        problems = self.ping_in_turn(age=100)
+        self.assertTrue(any("older than the start of this turn" in p for p in problems), problems)
+        self.assertEqual(self.row()["care"], "")
+
+    def test_a_hand_off_with_no_next_action_is_refused(self) -> None:
+        problems = self.ping_in_turn(write="Goal: x.\n")
+        self.assertTrue(any("Next action:" in p for p in problems), problems)
+        self.assertEqual(self.row()["care"], "")
+
+    def test_no_live_turn_is_refused(self) -> None:
+        paths.handoff(self.pid).parent.mkdir(parents=True, exist_ok=True)
+        paths.handoff(self.pid).write_text(HANDOFF, encoding="utf-8")
+        self.assertTrue(any("no live turn" in p for p in care.request_compact(self.pid)))
+        self.assertEqual(self.row()["care"], "")
+
+    def test_a_second_request_while_care_runs_is_refused(self) -> None:
+        self.assertEqual(self.ping_in_turn(), [])
+        self.assertTrue(any("already in progress" in p for p in self.ping_in_turn()))
+
+    def test_an_old_stash_state_is_cleared_and_sends_nothing(self) -> None:
+        with open(paths.projects(), "a", encoding="utf-8") as out:
+            out.write(json.dumps({**self.row(), "care": "stash", "at": rows.now()}) + "\n")
+        fake = FakeDriver(self.cfg)
+        care.step(self.row(), fake, self.cfg)
+        self.assertEqual(fake.calls, [])
+        self.assertEqual(self.row()["care"], "")
 
 
 class ReadStatus(CareCase):
@@ -133,92 +198,55 @@ class ReadStatus(CareCase):
 
 
 class Sequence(CareCase):
-    def test_stash_compact_regain_in_one_session_and_no_start(self) -> None:
-        fake = FakeDriver(self.cfg, [self.write_handoff, Turn(ok=True, compacted=True), Turn(ok=True)])
-        for expected in ("stash", "regain", ""):
+    def requested(self) -> None:
+        """The agent's ping was recorded (as `ev pi compact` does after a good hand-off)."""
+        paths.handoff(self.pid).parent.mkdir(parents=True, exist_ok=True)
+        paths.handoff(self.pid).write_text(HANDOFF, encoding="utf-8")
+        items.set_project(self.pid, care="compact", care_since=time.time())
+
+    def test_compact_then_regain_in_one_session_and_no_start(self) -> None:
+        self.requested()
+        fake = FakeDriver(self.cfg, [Turn(ok=True, compacted=True), Turn(ok=True)])
+        for expected in ("regain", ""):
             care.step(self.row(), fake, self.cfg)
             self.assertEqual(self.row()["care"], expected)
-        self.assertEqual(self.purposes(fake), ["care:stash", "care:compact", "care:regain"])
+        self.assertEqual(self.purposes(fake), ["care:compact", "care:regain"])
         self.assertEqual({call["kind"] for call in fake.calls}, {"send"})
-        self.assertNotIn("start", [call["kind"] for call in fake.calls])
         self.assertEqual({call["session_id"] for call in fake.calls}, {self.project["session_id"]})
         self.assertEqual({str(call["cwd"]) for call in fake.calls}, {str(self.repo)})
-        self.assertTrue(fake.calls[1]["prompt"].startswith("/compact Keep the path "))
-        self.assertIn(str(paths.handoff(self.pid)), fake.calls[0]["prompt"])
-        self.assertIn(str(paths.handoff(self.pid)), fake.calls[2]["prompt"])
+        self.assertTrue(fake.calls[0]["prompt"].startswith("/compact Keep the path "))
+        self.assertIn(str(paths.handoff(self.pid)), fake.calls[1]["prompt"])
         self.assertEqual(self.care_asks(), [])
 
-    def test_failed_verify_is_one_care_ask_and_no_compact(self) -> None:
-        cases = {
-            "no file": lambda call: Turn(ok=True),
-            "no next action": lambda call: (paths.handoff(self.pid).write_text("Goal: x.\n", encoding="utf-8"),
-                                            Turn(ok=True))[1],
-        }
-        for name, stash in cases.items():
-            with self.subTest(name):
-                paths.handoff(self.pid).unlink(missing_ok=True)
-                fake = FakeDriver(self.cfg, [stash, Turn(ok=True, compacted=True)])
-                care.step(self.row(), fake, self.cfg)
-                care.step(self.row(), fake, self.cfg)
-                self.assertEqual(self.purposes(fake), ["care:stash"])
-                self.assertEqual(len(self.care_asks()), 1)
-                self.assertEqual(self.row()["care"], "")
-                ask = self.care_asks()[0]
-                self.assertEqual(ask["level"], "interrupt")
-                self.assertIn("hand-off", ask["why_now"])
-                rows.end_ask(ask["id"], "withdrawn", reason="Reset for the next case.", by="owner")
-
-    def test_handoff_older_than_the_stash_start_fails(self) -> None:
-        path = paths.handoff(self.pid)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(HANDOFF, encoding="utf-8")
-        old = time.time() - 100
-        os.utime(path, (old, old))
-        fake = FakeDriver(self.cfg, [Turn(ok=True), Turn(ok=True, compacted=True)])
+    def test_no_care_state_sends_nothing(self) -> None:
+        fake = FakeDriver(self.cfg)
         care.step(self.row(), fake, self.cfg)
-        care.step(self.row(), fake, self.cfg)
-        self.assertEqual(self.purposes(fake), ["care:stash"])
-        self.assertEqual(len(self.care_asks()), 1)
-        self.assertIn("older", self.care_asks()[0]["why_now"])
-
-    def test_verify_failing_twice_is_still_one_live_care_ask(self) -> None:
-        fake = FakeDriver(self.cfg, [Turn(ok=True), Turn(ok=True)])
-        care.step(self.row(), fake, self.cfg)
-        care.step(self.row(), fake, self.cfg)
-        items.set_project(self.pid, care="stash", care_since=time.time())
-        care.step(self.row(), fake, self.cfg)
-        care.step(self.row(), fake, self.cfg)
-        self.assertEqual(len(self.care_asks()), 1)
-        self.assertNotIn("care:compact", self.purposes(fake))
+        self.assertEqual(fake.calls, [])
 
     def test_compact_without_compacted_is_one_care_ask_and_no_regain(self) -> None:
-        fake = FakeDriver(self.cfg, [self.write_handoff, Turn(ok=True, compacted=False), Turn(ok=True)])
+        self.requested()
+        fake = FakeDriver(self.cfg, [Turn(ok=True, compacted=False), Turn(ok=True)])
         care.step(self.row(), fake, self.cfg)
         care.step(self.row(), fake, self.cfg)
-        self.assertEqual(self.purposes(fake), ["care:stash", "care:compact"])
+        self.assertEqual(self.purposes(fake), ["care:compact"])
         self.assertEqual(len(self.care_asks()), 1)
         self.assertIn("compact", self.care_asks()[0]["why_now"])
         self.assertEqual(self.row()["care"], "")
-        self.write_status(state="working", step_boundary=True, next="x")
-        last = {"ended": rows.now(), "ok": True, "tokens": 5000}
-        self.assertFalse(care.due(self.row(), last, care.read_status(self.pid), self.cfg))
 
     def test_refused_send_changes_nothing(self) -> None:
-        fake = FakeDriver(self.cfg, [self.write_handoff, Turn(ok=True, compacted=True), Turn(ok=True)])
-        care.step(self.row(), fake, self.cfg)
-        before = (self.lines(paths.turns()), self.row()["care"])
+        self.requested()
+        fake = FakeDriver(self.cfg, [Turn(ok=True, compacted=True), Turn(ok=True)])
+        before = self.lines(paths.turns())
         with open(paths.session_lock(self.project["session_id"]), "a") as handle:
             fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
             care.step(self.row(), fake, self.cfg)
             self.assertEqual(self.row()["care"], "compact")
             self.assertEqual(self.care_asks(), [])
-            self.assertEqual(self.lines(paths.turns()), before[0])
-        self.assertEqual(self.purposes(fake), ["care:stash"])
+            self.assertEqual(self.lines(paths.turns()), before)
         care.step(self.row(), fake, self.cfg)
         care.step(self.row(), fake, self.cfg)
-        self.assertEqual(self.purposes(fake), ["care:stash", "care:compact", "care:regain"])
+        self.assertEqual(self.purposes(fake), ["care:compact", "care:regain"])
         self.assertEqual(self.row()["care"], "")
-        self.assertEqual(self.care_asks(), [])
 
     def test_refused_regain_keeps_regain(self) -> None:
         items.set_project(self.pid, care="regain", care_since=time.time())
@@ -251,46 +279,13 @@ class Sequence(CareCase):
         self.assertEqual(self.row()["care"], "")
         self.assertEqual(self.care_asks(), [])
 
-    def test_failed_stash_is_resent_then_one_care_ask(self) -> None:
-        def written_but_not_ok(call: dict) -> Turn:
-            self.write_handoff(call)
-            return Turn(ok=False, error="boom")
-
-        fake = FakeDriver(self.cfg, [written_but_not_ok, written_but_not_ok, Turn(ok=True, compacted=True)])
-        care.step(self.row(), fake, self.cfg)
-        care.step(self.row(), fake, self.cfg)
-        self.assertEqual(self.row()["care"], "stash")
-        self.assertEqual(self.care_asks(), [])
-        care.step(self.row(), fake, self.cfg)
-        self.assertEqual(self.purposes(fake), ["care:stash", "care:stash"])
-        self.assertEqual(len(self.care_asks()), 1)
-        self.assertEqual(self.row()["care"], "")
-
-    def test_care_ask_not_written_leaves_care_and_logs(self) -> None:
-        fake = FakeDriver(self.cfg, [Turn(ok=True)])
-        care.step(self.row(), fake, self.cfg)
-        with paths.asks().open("a", encoding="utf-8") as out:
-            out.write("not json\n")
-        with self.assertLogs("ev.care", "ERROR") as logged:
-            care.step(self.row(), fake, self.cfg)
-        self.assertIn(self.pid, logged.output[0])
-        self.assertEqual(self.row()["care"], "stash")
-        self.assertEqual(self.purposes(fake), ["care:stash"])
-
-    def test_kill_after_stash_row_before_send_sends_the_stash(self) -> None:
-        items.set_project(self.pid, care="stash", care_since=time.time())
-        fake = FakeDriver(self.cfg, [self.write_handoff])
-        care.step(self.row(), fake, self.cfg)
-        self.assertEqual(self.purposes(fake), ["care:stash"])
-        self.assertEqual(self.row()["care"], "stash")
-
     def test_kill_after_the_compact_turn_ended_does_not_compact_again(self) -> None:
-        fake = FakeDriver(self.cfg, [self.write_handoff, Turn(ok=True, compacted=True), Turn(ok=True)])
-        care.step(self.row(), fake, self.cfg)
+        self.requested()
+        fake = FakeDriver(self.cfg, [Turn(ok=True, compacted=True), Turn(ok=True)])
         care.step(self.row(), fake, self.cfg)
         items.set_project(self.pid, care="compact")
         care.step(self.row(), fake, self.cfg)
-        self.assertEqual(self.purposes(fake), ["care:stash", "care:compact"])
+        self.assertEqual(self.purposes(fake), ["care:compact"])
         self.assertEqual(self.row()["care"], "regain")
 
 

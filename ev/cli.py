@@ -5,8 +5,9 @@ Every write goes through the row writers; this module builds no state path of it
 
 Owner commands: init, run, serve, start, stop, status, doctor, item add, ask add|withdraw|check,
 spend add|check, finding add, mcp (the MCP server over stdio; see ev/mcp.py). PI commands:
-pi ask|question|finding|note|spend (checked against EV_PROJECT and EV_TOKEN) and pi guard (the PreToolUse hook; it needs
-no token).
+pi ask|question|finding|note|spend|compact|title, and pi begin|answer (record the owner's thread reply as the
+agent read it; the only two a talk-mode agent may run), all checked against EV_PROJECT and EV_TOKEN; and pi guard
+(the PreToolUse hook; it needs no token).
 """
 import argparse
 import json
@@ -21,13 +22,16 @@ from collections import Counter
 from pathlib import Path
 
 import ev
-from ev import asks, config, driver, guard, items, paths, rows, server, spend
+from datetime import datetime
+
+from ev import asks, care, config, driver, guard, items, paths, rows, server, spend
 from ev.channels import slack as slack_channel
 
 PREFIX = "Refused, nothing was written: "
 PROBE_PROMPT = "Reply with the one word: ok"
 SLACK_NOT_SET = "Slack is not set up: ingest and replies are off; run ev init"
 DAEMONS = ("run", "serve")
+MAX_TITLE = 60
 MIN_PYTHON = (3, 11)
 _OURS = re.compile(r"(^|\s)-m ev(\s|$)")
 LOG_FORMAT = "%(asctime)s %(levelname)s %(name)s %(message)s"
@@ -167,6 +171,15 @@ def cmd_init(args) -> int:
         if not skill.exists():
             raise Refused(f"--decision-skill: {skill} does not exist")
         cfg["decision_skill"] = str(skill)
+    for entry in args.pi_plugin or []:
+        entry = entry.strip()
+        is_path = entry.startswith(("/", "~", ".")) or "@" not in entry
+        value = str(Path(entry).expanduser().resolve()) if is_path else entry
+        if value not in cfg.setdefault("pi_plugins", []):
+            cfg["pi_plugins"] = list(cfg["pi_plugins"]) + [value]
+    for key in config.SKILL_FIELDS:
+        if getattr(args, key, None) is not None:
+            cfg[key] = getattr(args, key).strip()
     if args.budget is not None:
         cfg["budget_default_usd"] = args.budget
     if args.model is not None:
@@ -329,8 +342,20 @@ def cmd_status(args) -> int:
         total = spend.totals(spend_rows, live)["total"]
         print(f"spend: budget ${total['budget']:g}, current ${total['current']:g}, "
               f"projected {'at least ' if total['at_least'] else ''}${total['projected']:g}")
+    if any(isinstance(g, dict) and g.get("kind") == "slack" for g in cfg.get("gates") or []):
+        print(f"slack reads: {slack_reads(cfg)}")
     print(f"Page: {page_address(cfg)}")
     return 0
+
+
+def slack_reads(cfg: dict) -> str:
+    """How often the runner reads a Slack gate, in one line."""
+    def every(key: str) -> str:
+        value = cfg.get(key)
+        return f"every {value:g}s" if isinstance(value, (int, float)) and value > 0 else "every tick"
+    return (f"new messages {every('slack_ingest_seconds')}; thread replies {every('slack_replies_seconds')} "
+            f"({every('slack_replies_waiting_seconds')} for {config.ASKED_LATELY_SECONDS // 60} minutes after an "
+            f"ask is posted)")
 
 
 def claude_version() -> str | None:
@@ -400,6 +425,10 @@ def doctor_lines() -> list[tuple[bool, str]]:
                 missing = slack_missing(cfg.get("slack"))
                 check(not missing, what, f"{SLACK_NOT_SET} (missing: {', '.join(missing)}); "
                                          "manual ev item add still works")
+        for entry in cfg.get("pi_plugins") if isinstance(cfg.get("pi_plugins"), list) else []:
+            folder, why = config.resolve_plugin(entry)
+            check(folder is not None, f"pi plugin {entry}" + (f" ({folder})" if folder else ""),
+                  f"{why}; install it (claude plugin install) or fix pi_plugins with ev init --pi-plugin")
     bin_ev = ev.root() / "bin" / "ev"
     check(bin_ev.is_file() and os.access(bin_ev, os.X_OK), "bin/ev is executable", "missing or not executable")
     pi_prompt = ev.root() / "ev" / "prompts" / "pi.md"
@@ -508,15 +537,23 @@ def cmd_finding_add(args) -> int:
 
 # PI commands
 
-def pi_project() -> str:
-    """The project of the calling PI: EV_PROJECT, checked against EV_TOKEN. Else Refused."""
+def _pi_row(talk: bool = False) -> dict:
+    """The project row of the calling agent: EV_PROJECT, checked against EV_TOKEN. Else Refused. A project in
+    talk mode may only run the commands that pass `talk=True` (begin, answer)."""
     project = os.environ.get("EV_PROJECT", "")
     token = os.environ.get("EV_TOKEN", "")
     pi_row = items.project_by_token(project, token) if project and token else None
     if pi_row is None:
         raise Refused("EV_PROJECT, EV_TOKEN: missing or not the token of this project; only a PI that EV runs "
                       "may use ev pi")
-    return project
+    if pi_row.get("state") == items.TALK and not talk:
+        raise Refused("talk mode: nothing has started; only ev pi begin and ev pi answer work before the start")
+    return pi_row
+
+
+def pi_project() -> str:
+    """The project of the calling PI: EV_PROJECT, checked against EV_TOKEN. Else Refused."""
+    return _pi_row()["id"]
 
 
 def cmd_pi_ask(args) -> int:
@@ -582,6 +619,151 @@ def cmd_pi_spend(args) -> int:
     return 0
 
 
+def _epoch(stamp) -> float:
+    try:
+        return datetime.fromisoformat(str(stamp)).timestamp()
+    except ValueError:
+        return 0.0
+
+
+def _title(text) -> str:
+    """A project title: one line, stripped, 1 to MAX_TITLE characters, no control character. Else Refused."""
+    if not isinstance(text, str) or "\n" in text or "\r" in text:
+        raise Refused("--title: must be one line")
+    title = text.strip()
+    if not 1 <= len(title) <= MAX_TITLE:
+        raise Refused(f"--title: must be 1 to {MAX_TITLE} characters (it has {len(title)})")
+    if any(ord(c) < 32 or ord(c) == 127 for c in title):
+        raise Refused("--title: no control characters")
+    return title
+
+
+def _owner_reply(row: dict, ref: str, ask: dict) -> dict:
+    """The owner's thread reply `ref` of this project, as EV stored it. Else Refused. The reply must be one EV
+    read in this request's thread from the gate's owner (only those become owner chat rows with a ref), and,
+    for an ask other than the intake ask, written after the ask was raised (`sent_at`, the channel's time of
+    the reply, else the time EV stored it)."""
+    ref = str(ref or "").strip()
+    found = [m for m in items.chat(row["id"]) if ref and m.get("from") == "owner" and m.get("ref") == ref
+             and m.get("via") == row.get("gate")]
+    if not ref or not found or not row.get("gate"):
+        raise Refused(f"--reply: {ref!r} is not a reply of the owner in this request's thread that EV has read")
+    reply = found[-1]
+    if ask.get("kind") != asks.INTAKE:
+        when = reply.get("sent_at") if isinstance(reply.get("sent_at"), (int, float)) else _epoch(reply.get("at"))
+        if when < _epoch(ask.get("at")):
+            raise Refused(f"--reply: {ref} was written before ask {ask['id']} was raised; it cannot answer it")
+    return reply
+
+
+def _repo_named(cfg: dict, name: str) -> str:
+    """The configured repo whose path or last part is `name`. Else Refused."""
+    given = str(name or "").strip()
+    repos = [r for r in cfg.get("repos", []) if isinstance(r, str) and r]
+    hits = [r for r in repos if given and (Path(r).name == given or str(Path(r).resolve()) == str(
+        Path(given).expanduser().resolve()))]
+    if len(hits) != 1:
+        names = ", ".join(Path(r).name for r in repos) or "none"
+        raise Refused(f"--repo: {given!r} is not one of the configured repos ({names})")
+    return hits[0]
+
+
+def _live_ask(ask_id: str) -> dict:
+    found, decisions, bad = rows.read_all()
+    if bad:
+        raise Refused("asks: bad lines; cannot tell what is live")
+    ask = next((a for a in rows.live_asks(found, decisions) if a["id"] == ask_id), None)
+    if ask is None:
+        first = next((d for d in decisions if d["ask_id"] == ask_id), None)
+        if first is not None:
+            raise Refused(f"ask {ask_id} already ended ({first.get('end')} {first.get('key', '')}, by "
+                          f"{first.get('by')} via {first.get('via')}); the first answer stays")
+        raise Refused(f"--ask: no live ask {ask_id}")
+    return ask
+
+
+def cmd_pi_begin(args) -> int:
+    """The agent's reading of the owner's go: accept the request in a repo with a budget, citing the reply."""
+    row = _pi_row(talk=True)
+    if row.get("state") != items.TALK:
+        raise Refused("begin: this project already started")
+    cfg = _load()
+    repo = _repo_named(cfg, args.repo)
+    why = items.grant_problem(row["id"], args.budget, cfg)
+    if why:
+        raise Refused(why)
+    title = _title(args.title)
+    ask = _live_ask(str(row.get("ask_id", "")))
+    reply = _owner_reply(row, args.reply, ask)
+    usd = int(args.budget) if float(args.budget).is_integer() else args.budget
+    status, body = items.end_ask(
+        ask["id"], "answer", "accept", f"The agent read the owner's reply {reply['ref']} as the go.", by="agent",
+        via=row["gate"], extra={"budget_usd": usd, "repo": repo, "title": title}, reply_ref=reply["ref"])
+    if status != 200:
+        raise Refused(_why(body))
+    print(f"Recorded: it starts in {Path(repo).name} with a ${usd:g} budget. EV posts the start in the thread. "
+          "End your turn.")
+    return 0
+
+
+def cmd_pi_answer(args) -> int:
+    """The agent's reading of the owner's reply as the answer to one of its asks, citing the reply."""
+    row = _pi_row(talk=True)
+    ask = _live_ask(args.ask)
+    talk = row.get("state") == items.TALK
+    if ask.get("kind") == asks.INTAKE:
+        if ask["id"] != row.get("ask_id"):
+            raise Refused(f"--ask: {ask['id']} is not the intake ask of this project")
+        if args.key == "accept":
+            raise Refused("--key: a start is recorded with ev pi begin (it names the repo and the budget)")
+        if args.key != "drop":
+            raise Refused("--key: the intake ask takes drop here")
+    elif talk or ask.get("project") != row["id"]:
+        raise Refused(f"--ask: {ask['id']} is not an ask of this project")
+    if args.budget is not None and ask.get("kind") != "budget":
+        raise Refused("--budget: only the answer to a budget ask grants budget")
+    reply = _owner_reply(row, args.reply, ask)
+    question = ask.get("kind") == asks.QUESTION
+    if question and args.key:
+        raise Refused("--key: a question takes no key; its answer is the reply's own text")
+    if args.budget is not None:
+        why = items.grant_problem(row["id"], args.budget, _load())
+        if why:
+            raise Refused(why)
+    reason = str(args.reason or "").strip() or f"The agent read the owner's reply {reply['ref']} as: {args.key}."
+    status, body = items.end_ask(ask["id"], "answer", "" if question else args.key, reason, by="agent",
+                                 via=row["gate"], reply_ref=reply["ref"],
+                                 text=str(reply.get("text", ""))[:rows.MAX_ANSWER_TEXT] if question else "")
+    if status != 200:
+        raise Refused(_why(body))
+    if args.budget is not None:
+        # The grant is the owner's (spend allows no other granter); the decision row says the agent read it.
+        status, body = spend.add({"project": row["id"], "type": "grant", "usd": args.budget,
+                                  "source": spend.OWNER_SAID, "by": "owner"})
+        if status != 200:
+            print(f"Answer recorded; the grant was refused: {_why(body)}", file=sys.stderr)
+            return 1
+    print(f"Answer recorded for {ask['id']}" + (f": {args.key}" if args.key else "") + ".")
+    return 0
+
+
+def cmd_pi_compact(args) -> int:
+    """The agent asks EV to compact its session after this turn (it decides when; EV only suggests)."""
+    problems = care.request_compact(pi_project())
+    if problems:
+        raise Refused("; ".join(problems))
+    print("Compact requested. End the turn now: EV compacts this session after it, then sends the regain prompt.")
+    return 0
+
+
+def cmd_pi_title(args) -> int:
+    """Set or correct the project's short title."""
+    row = _pi_row()
+    items.set_project(row["id"], title=_title(args.text))
+    print("Title set.")
+    return 0
+
+
 def cmd_pi_guard(args) -> int:
     try:
         cfg = config.load()
@@ -590,7 +772,7 @@ def cmd_pi_guard(args) -> int:
     deploy = cfg.get("deploy_commands")
     if not isinstance(deploy, list):
         deploy = config.DEFAULTS["deploy_commands"]
-    guard_code, message = guard.hook(sys.stdin.read(), deploy)
+    guard_code, message = guard.hook(sys.stdin.read(), deploy, talk=bool(getattr(args, "talk", False)))
     if message:
         print(message, file=sys.stderr)
     return guard_code
@@ -609,6 +791,10 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("--slack-owner-id", metavar="ID")
     p.add_argument("--slack-post", action="store_true")
     p.add_argument("--decision-skill", metavar="PATH")
+    p.add_argument("--stash-skill", metavar="NAME")
+    p.add_argument("--regain-skill", metavar="NAME")
+    p.add_argument("--pi-plugin", action="append", metavar="ID_OR_PATH",
+                   help="a plugin whose skills the agents get: an installed id (name@marketplace) or a folder")
     p.add_argument("--budget", type=float, metavar="USD")
     p.add_argument("--model", metavar="NAME")
     p.add_argument("--show", action="store_true")
@@ -687,8 +873,27 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("--type", default="spend", metavar="spend|plan")
     p.add_argument("--by", default=None)
     p.set_defaults(func=cmd_pi_spend)
-    pi.add_parser("guard", help="the PreToolUse hook for Bash; reads the hook JSON on stdin").set_defaults(
-        func=cmd_pi_guard)
+    p = pi.add_parser("begin", help="record the owner's go from a thread reply: start in a repo with a budget")
+    p.add_argument("--repo", required=True, help="a configured repo, by name or path")
+    p.add_argument("--budget", type=float, required=True, metavar="USD")
+    p.add_argument("--title", required=True, help=f"the project's short title, one line, at most {MAX_TITLE}")
+    p.add_argument("--reply", required=True, metavar="REF", help="the owner's thread reply this rests on")
+    p.set_defaults(func=cmd_pi_begin)
+    p = pi.add_parser("answer", help="record the owner's thread reply as the answer to one of your asks")
+    p.add_argument("--ask", required=True, metavar="ID")
+    p.add_argument("--key", default="", help="the choice key; none for a question")
+    p.add_argument("--reply", required=True, metavar="REF")
+    p.add_argument("--reason", default="")
+    p.add_argument("--budget", type=float, metavar="USD", help="for a budget ask: the grant the owner gave")
+    p.set_defaults(func=cmd_pi_answer)
+    pi.add_parser("compact", help="ask EV to compact this session after the turn (hand-off written first)"
+                  ).set_defaults(func=cmd_pi_compact)
+    p = pi.add_parser("title", help="set the project's short title")
+    p.add_argument("--text", required=True)
+    p.set_defaults(func=cmd_pi_title)
+    p = pi.add_parser("guard", help="the PreToolUse hook; reads the hook JSON on stdin")
+    p.add_argument("--talk", action="store_true", help="talk mode: only Read, Glob, Grep and ev pi begin|answer")
+    p.set_defaults(func=cmd_pi_guard)
     return parser
 
 

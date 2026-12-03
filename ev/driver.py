@@ -48,6 +48,7 @@ class SessionOpts:
     mcp: str = "none"
     env: dict = field(default_factory=dict)
     tools: str | None = None
+    plugin_dirs: tuple = ()
 
 
 @dataclass
@@ -188,6 +189,8 @@ def _stream_args(session_id: str, prompt: str, opts: SessionOpts, resume: bool, 
         raise ValueError(f"mcp: {opts.mcp!r} is not on the list (none, inherit)")
     if opts.tools is not None:
         argv += ["--tools", opts.tools]
+    for folder in opts.plugin_dirs:
+        argv += ["--plugin-dir", str(folder)]
     return argv
 
 
@@ -413,7 +416,34 @@ def pi_opts(cfg: dict, project_row: dict) -> SessionOpts:
                        allowed_tools=tuple(cfg.get("pi_allowed_tools", ())),
                        disallowed_tools=tuple(cfg.get("pi_disallowed_tools", ())),
                        system_prompt_file=str(ev.root() / "ev" / "prompts" / "pi.md"), add_dirs=(str(handoff),),
-                       settings_json=json.dumps(settings), mcp="none", env=env)
+                       settings_json=json.dumps(settings), mcp="none", env=env,
+                       plugin_dirs=tuple(str(folder) for _entry, folder in config.plugin_dirs(cfg)))
+
+
+TALK_TOOLS = "Read,Glob,Grep,Skill,Bash"
+TALK_COMMANDS = ("begin", "answer")
+
+
+def talk_opts(cfg: dict, project_row: dict) -> SessionOpts:
+    """The fixed talk option set, before a project starts: the built-in tools are only Read, Glob, Grep, Skill
+    (a skill still has only these tools) and Bash; Bash is allowed only for `ev pi begin|answer`, and the guard hook in talk mode refuses every other
+    command (a repo's own allow rules cannot widen it). No Edit, no Write, no MCP, no web. The session runs in
+    the project's `talk_repo` and may read the other configured repos (`--add-dir`)."""
+    project = project_row["id"]
+    bin_dir = ev.root() / "bin"
+    here = str(Path(project_row.get("talk_repo", "")).resolve())
+    others = tuple(str(Path(r).resolve()) for r in cfg.get("repos", [])
+                   if isinstance(r, str) and r and str(Path(r).resolve()) != here)
+    settings = {"hooks": {"PreToolUse": [
+        {"matcher": "*", "hooks": _hook(shlex.quote(str(bin_dir / "ev")) + " pi guard --talk")}]}}
+    env = {"EV_PROJECT": project, "EV_TOKEN": str(project_row.get("token", "")), "EV_HOME": str(paths.home()),
+           "PATH": str(bin_dir) + os.pathsep + os.environ.get("PATH", "")}
+    allowed = ("Read", "Glob", "Grep", "Skill") + tuple(f"Bash(ev pi {name}*)" for name in TALK_COMMANDS)
+    return SessionOpts(model=cfg.get("model", ""), permission_mode="dontAsk", allowed_tools=allowed,
+                       disallowed_tools=("Edit", "Write", "NotebookEdit", "Agent", "WebFetch", "WebSearch"),
+                       system_prompt_file=str(ev.root() / "ev" / "prompts" / "talk.md"), add_dirs=others,
+                       settings_json=json.dumps(settings), mcp="none", env=env, tools=TALK_TOOLS,
+                       plugin_dirs=tuple(str(folder) for _entry, folder in config.plugin_dirs(cfg)))
 
 
 def proxy_opts(cfg: dict) -> SessionOpts:

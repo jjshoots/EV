@@ -3,7 +3,11 @@
 add_item_with_intake  an item row and its intake ask, under one lock; one per gate + ref.
                       Every gate uses it: a channel, `manual` (the owner's command) and `claude` (a Claude
                       session through the MCP server; pull only: no post, no reply reading).
-accept                an accepted intake ask becomes a project row and its grant row, under one lock.
+open_talk             the project row of an item in state `talk` (before acceptance): the item's main agent may
+                      talk in the thread, read only; no repo, no budget, no work yet.
+accept                an accepted intake ask becomes a project row (or moves the talk row on) and its grant row,
+                      under one lock.
+grant_problem         why a grant of the agent would pass `budget_max_usd`, or "".
 set_project           appends the latest project row merged with new fields (latest row wins).
 add_finding           one result of a project, with its source.
 add_chat, set_chat    chat rows of one project (latest row per id wins).
@@ -33,8 +37,8 @@ ITEM_NEED = ("id", "gate", "ref", "text", "at")
 PROJECT_NEED = ("id", "state", "at")
 FINDING_NEED = ("project", "text", "sure", "source", "by", "at")
 FEEDBACK_NEED = ("text", "gate", "at")
-STATES = ("start", "run", "done", "stopped")
-CARE = ("", "stash", "compact", "regain")
+STATES = ("talk", "start", "run", "done", "stopped")
+CARE = ("", "compact", "regain")
 FIXED = ("id", "session_id", "token")
 CHAT_FROM = ("owner", "pi")
 CHAT_STATES = ("queued", "delivered", "answered")
@@ -59,6 +63,7 @@ SURFACE_NAMES = {PAGE: "Page", CLAUDE: "Claude", AGENT: "Agent", RUNNER: "EV", "
 NOW = ("waits for acceptance", "running", "waits for a decision", "waits for a reply", "done", "stopped")
 CHAT_MIRROR = "The owner and the agent talked on the page."
 FINDING_REF = "finding:"
+TALK = "talk"
 
 
 def _text(value) -> str:
@@ -243,9 +248,18 @@ def accept(ask: dict, answer: dict, cfg: dict) -> tuple[int, dict]:
             return _bad(bad)
         known = _fold(found)
         project = next((p for p in known if p.get("item_id") == item_id), None)
+        item = next((i for i in items() if i["id"] == item_id), {})
+        title = answer.get("title") or (project or {}).get("title") or ""
+        repo, why = resolve_repo(cfg, answer.get("repo") or item.get("repo", ""))
+        if project is not None and project.get("state") == TALK:
+            talk = project.get("talk_session_id", "")
+            same = bool(repo) and talk and _talked(talk) and Path(project.get("talk_repo", "")).resolve() == \
+                Path(repo).resolve()
+            project = {**project, "repo": str(repo) if repo else "", **({"title": title} if title else {}),
+                       "session_id": talk if same else str(uuid.uuid4()), "state": "start" if repo else "stopped",
+                       "error": why, "at": rows.now()}
+            rows.append(paths.projects(), project)
         if project is None:
-            item = next((i for i in items() if i["id"] == item_id), {})
-            repo, why = resolve_repo(cfg, answer.get("repo") or item.get("repo", ""))
             used = [int(p["id"][1:]) for p in known if re.fullmatch(r"p\d+", p["id"])]
             project = {
                 "id": f"p{max(used, default=0) + 1}", "item_id": item_id, "ask_id": ask["id"],
@@ -254,12 +268,82 @@ def accept(ask: dict, answer: dict, cfg: dict) -> tuple[int, dict]:
                 "state": "start" if repo else "stopped", "care": "", "gate": item.get("gate", ""),
                 "thread": item.get("ref", ""), "error": why, "at": rows.now(),
             }
+            if title:
+                project["title"] = title
             rows.append(paths.projects(), project)
         if project.get("state") != "stopped" and not project.get("error") and not _has_grant(ask["id"]):
             status, body = _grant(project["id"], ask, answer)
             if status != 200:
                 return status, body
         return 200, project
+
+
+def _talked(session_id: str) -> bool:
+    """True when a turn of this session ended ok: the CLI has the session, so the work may resume it."""
+    merged: dict = {}
+    for row in rows.read_rows(paths.turns())[0]:
+        if row.get("turn_id"):
+            merged.setdefault(row["turn_id"], {}).update(row)
+    return any(t.get("session_id") == session_id and t.get("ok") is True for t in merged.values())
+
+
+def talk_repo(cfg: dict, item: dict) -> str:
+    """The folder a talk session runs in: the item's repo when it is in config repos, else the first one."""
+    repo, _why = resolve_repo(cfg, item.get("repo", "")) if item.get("repo") else (None, "")
+    configured = [r for r in cfg.get("repos", []) if isinstance(r, str) and r]
+    return str(repo) if repo else (configured[0] if configured else "")
+
+
+def open_talk(item_id: str, cfg: dict) -> tuple[int, dict]:
+    """The project row of an item in state `talk`, written once (owner ruling 2026-12-03: the main agent
+    handles the replies and conversations). It has a talk session (in `talk_repo`, read only), a token, no
+    work session, no repo, no grant. Refused for an item whose intake ask ended or that has no thread. An item
+    that already has a project: (200, it)."""
+    with rows.locked():
+        found, bad = rows.read_rows(paths.projects(), PROJECT_NEED)
+        all_asks, decisions, bad_asks = rows.read_all()
+        if bad or bad_asks:
+            return _bad(bad + bad_asks)
+        known = _fold(found)
+        project = next((p for p in known if p.get("item_id") == item_id), None)
+        if project is not None:
+            return 200, project
+        item = next((i for i in items() if i["id"] == item_id), None)
+        if item is None or item.get("gate") in (MANUAL, CLAUDE) or not item.get("ask_id"):
+            return 400, {"error": "item: only an item of a channel thread can talk."}
+        if any(d["ask_id"] == item["ask_id"] for d in decisions):
+            return 409, {"error": "item: its intake ask ended; nobody talks about it any more."}
+        where = talk_repo(cfg, item)
+        if not where:
+            return 400, {"error": "repos: config has no repo to read."}
+        ask = next((a for a in all_asks if a["id"] == item["ask_id"]), {})
+        used = [int(p["id"][1:]) for p in known if re.fullmatch(r"p\d+", p["id"])]
+        project = {"id": f"p{max(used, default=0) + 1}", "item_id": item_id, "ask_id": item["ask_id"], "repo": "",
+                   "talk_repo": where, "talk_session_id": str(uuid.uuid4()), "session_id": "",
+                   "question": item.get("question") or ask.get("question", ""), "token": secrets.token_hex(16),
+                   "state": TALK, "care": "", "gate": item.get("gate", ""), "thread": item.get("ref", ""),
+                   "error": "", "at": rows.now()}
+        rows.append(paths.projects(), project)
+        return 200, project
+
+
+def grant_problem(project: str, usd, cfg: dict) -> str:
+    """Why a grant the agent records would be refused: not a number above 0, or above `budget_max_usd` alone or
+    with the project's other grants. "" when it fits."""
+    cap = cfg.get("budget_max_usd", 20)
+    if not _number(usd) or usd <= 0:
+        return "budget: must be a number above 0."
+    if usd > cap:
+        return f"budget: ${usd:g} is above the cap of ${cap:g} per project (config budget_max_usd)."
+    found, bad = rows.read_rows(paths.spend(), spend.SPEND_NEED)
+    if bad:
+        return "spend: bad lines; the grants cannot be counted."
+    had = sum(r["usd"] for r in found if r.get("project") == project and r.get("type") == "grant"
+              and _number(r.get("usd")))
+    if had + usd > cap:
+        return (f"budget: ${had:g} granted plus ${usd:g} is above the cap of ${cap:g} per project "
+                f"(config budget_max_usd).")
+    return ""
 
 
 def projects() -> dict:
@@ -276,7 +360,7 @@ def set_project(id: str, /, **fields) -> dict | None:
     if "state" in fields and fields["state"] not in STATES:
         raise ValueError(f"state: {fields['state']!r} is not on the list ({', '.join(STATES)}).")
     if "care" in fields and fields["care"] not in CARE:
-        raise ValueError(f"care: {fields['care']!r} is not on the list (empty, stash, compact, regain).")
+        raise ValueError(f"care: {fields['care']!r} is not on the list (empty, compact, regain).")
     with rows.locked():
         current = projects().get(id)
         if current is None:
@@ -326,10 +410,13 @@ def findings() -> list:
     return rows.read_rows(paths.findings(), FINDING_NEED)[0]
 
 
-def add_chat(project: str, frm: str, text: str, reply_to: str = "", via: str = "") -> dict:
+def add_chat(project: str, frm: str, text: str, reply_to: str = "", via: str = "", ref: str = "",
+             sent_at: float | None = None) -> dict:
     """Append one chat message. An owner message starts queued; a PI message is answered.
     `via` is the surface the message came from (the page, or a gate's name); a PI reply carries the surface
-    of the messages it answers when they all came from one. A bad argument raises ValueError naming the field."""
+    of the messages it answers when they all came from one. An owner reply from a thread keeps its `ref` (the
+    channel's id of the reply: what `ev pi begin|answer --reply` names) and `sent_at` (when it was written,
+    epoch seconds, when the channel knows it). A bad argument raises ValueError naming the field."""
     if frm not in CHAT_FROM:
         raise ValueError(f"frm: {frm!r} is not owner or pi.")
     text = _text(text)[:MAX_CHAT].strip()
@@ -346,6 +433,10 @@ def add_chat(project: str, frm: str, text: str, reply_to: str = "", via: str = "
                "state": "queued" if frm == "owner" else "answered", "reply_to": reply_to, "at": rows.now()}
         if via:
             row["via"] = via
+        if ref:
+            row["ref"] = str(ref)
+        if isinstance(sent_at, (int, float)) and not isinstance(sent_at, bool) and math.isfinite(sent_at):
+            row["sent_at"] = float(sent_at)
         rows.append(paths.chat(project), row)
         return row
 
@@ -525,10 +616,11 @@ def _end_event(ask: dict, row: dict, author: str) -> None:
 
 
 def end_ask(ask_id: str, end: str, key: str = "", reason: str = "", by: str = "", via: str = "",
-            author_id: str = "", author: str = "", extra: dict | None = None, text: str = "") -> tuple[int, dict]:
+            author_id: str = "", author: str = "", extra: dict | None = None, text: str = "",
+            reply_ref: str = "") -> tuple[int, dict]:
     """rows.end_ask, then the event of the end, under one lock. Every surface that answers an ask calls this."""
     with rows.locked():
-        status, row = rows.end_ask(ask_id, end, key, reason, by, via, author_id, author, extra, text)
+        status, row = rows.end_ask(ask_id, end, key, reason, by, via, author_id, author, extra, text, reply_ref)
         if status == 200:
             ask = next((a for a in rows.read_all()[0] if a["id"] == ask_id), None)
             if ask is not None:
@@ -547,6 +639,8 @@ def now_state(item_id: str = "", project: str = "") -> str:
         if end is None:
             return NOW[0]
         return NOW[1] if end.get("end") == "answer" and end.get("key") == "accept" else NOW[5]
+    if row.get("state") == TALK:
+        return NOW[0]
     if row.get("state") == "done":
         return NOW[4]
     if row.get("state") == "stopped":

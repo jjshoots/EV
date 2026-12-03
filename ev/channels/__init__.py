@@ -3,7 +3,7 @@
 KINDS  gate kind -> channel class.
 make   the channel of one gate.
 """
-from ev.channels.base import Channel, FakeChannel, Item, Reply, handle_reply, parse_answer
+from ev.channels.base import Channel, FakeChannel, Item, Reply, handle_reply
 from ev.channels.linear import LinearChannel
 from ev.channels.slack import SlackViaClaude
 
@@ -19,4 +19,4 @@ def make(gate: dict, cfg: dict, driver) -> Channel:
 
 
 __all__ = ["KINDS", "Channel", "FakeChannel", "Item", "LinearChannel", "Reply", "SlackViaClaude", "handle_reply",
-           "make", "parse_answer"]
+           "make"]

@@ -115,3 +115,16 @@ The event texts, as written: "Accepted as project p1." / "A follow-up question w
 Nothing failed and nothing was changed after this run. It was one run.
 
 Not checked with real services: a follow-up question, its answer and the update posts in a real Slack thread (FakeChannel only); `ev_reply` and the `questions` and `updates` of `ev_status` from a real Claude session (the tool functions and the JSON-RPC layer are tested, no real client called them); the intake-question call that says a request is unclear (FakeDriver only); the question card in a browser by hand (`python3 -m ev.check_page` draws it in a headless browser; the Enter key is checked in the page source only).
+
+## `--plugin-dir` in a project-only session (2026-12-03, EV 0.4 work)
+
+One short call with the real CLI (2.1.336), in an empty temp folder, with the flags of EV's PI set that matter here: `claude -p "Reply with the one word: ok" --output-format stream-json --verbose --permission-mode dontAsk --setting-sources project --strict-mcp-config --mcp-config '{"mcpServers":{}}' --tools "" --plugin-dir <jet-skills install path>`.
+
+| What | Result |
+|---|---|
+| Init event `plugins` | `[{name: jet-skills, path: <install path>, source: jet-skills@inline, version: 0.1.0}]` |
+| Init event `skills` | all 20 skills of the plugin, named `jet-skills:<name>` (for example `jet-skills:fanout-research-review`, `jet-skills:pre-compact-stashaway`) |
+| Init event `mcp_servers` | `[]` (the plugin has no MCP server; whether `--strict-mcp-config` would also keep a plugin's own MCP server out was not checked) |
+| Result | `is_error: false`, text "ok" |
+
+So a user-scope plugin is not loaded by `--setting-sources project`, and `--plugin-dir` loads it for the one session. Not checked: that the agent runs such a skill with the Skill tool inside a PI turn; that a plugin's hooks load (the CLI documents none of this; EV treats a listed plugin as trusted code).

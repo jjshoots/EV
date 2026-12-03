@@ -35,6 +35,7 @@ _REPLY = re.compile(r"--- Reply \d+ of \d+ ---")
 _NO_REPLIES = re.compile(r"No thread messs?ages")
 _THREAD_TAIL = re.compile(r"Thread: \d+ repl(?:y|ies) \(latest: .*\)")
 _REACTIONS_TAIL = re.compile(r"Reactions: .*")
+_SENT_USING_TAIL = re.compile(r"\*Sent using\* .*")
 _EMAIL = re.compile(r"\s*<[^<>]*>\s*$")
 
 
@@ -56,11 +57,15 @@ def _name(text: str) -> str:
 
 
 def _body(lines: list[str]) -> str:
-    """The message text: the `>` lines with the marker removed, without the connector's tail lines."""
+    """The message text: the `>` lines with the marker removed, without the connector's tail lines (the
+    reactions and thread lines of the read tool, then the "*Sent using* <@U...|Claude>" line that the send
+    tool adds to a message it sends)."""
     body = list(lines)
     if body and _REACTIONS_TAIL.fullmatch(body[-1]):
         body.pop()
     if body and _THREAD_TAIL.fullmatch(body[-1]):
+        body.pop()
+    if body and _SENT_USING_TAIL.fullmatch(body[-1]):
         body.pop()
     return "\n".join(body).strip("\n")
 
@@ -201,6 +206,11 @@ class SlackViaClaude(Channel):
         self.driver = driver
         self._warned = False
 
+    def reply_epoch(self, reply: Reply) -> float | None:
+        """A Slack reply's ref is its message ts: the epoch seconds when it was written."""
+        key = ts_key(reply.ref)
+        return None if key is None else key[0] + key[1] / 1e6
+
     def _tool(self, suffix: str) -> str:
         """The configured tool name that ends with the suffix, or "" (logged once) when init has not learned it."""
         slack = self.cfg.get("slack") or {}
@@ -304,7 +314,7 @@ class SlackViaClaude(Channel):
                 new_marks[reply.thread] = reply.ref
         return replies, json.dumps(new_marks, sort_keys=True)
 
-    def _post(self, thread: str, text: str) -> bool:
+    def _post(self, thread: str, text: str) -> bool | str:
         tool = self._tool(SEND)
         if not tool:
             return False
@@ -316,7 +326,25 @@ class SlackViaClaude(Channel):
         if why:
             log.error("%s: post to thread %s counted as not sent: %s", self.name, thread, why)
             return False
-        return True
+        return self._sent_ts(turn, tool) or True
+
+    def _sent_ts(self, turn, tool: str) -> str:
+        """The ts of the posted message from the one good send result (`message_context.message_ts`, in this
+        channel), or "" when the result does not give it."""
+        send = next(r for r in turn.tool_results if isinstance(r, dict) and r.get("tool_name") == tool
+                    and r.get("is_error") is not True)
+        content = send.get("content")
+        if isinstance(content, list) and len(content) == 1 and isinstance(content[0], dict):
+            content = content[0].get("text")
+        try:
+            data = json.loads(content) if isinstance(content, str) else None
+        except ValueError:
+            return ""
+        context = data.get("message_context") if isinstance(data, dict) else None
+        if not isinstance(context, dict) or context.get("channel_id") != self.gate["channel"]:
+            return ""
+        ts = context.get("message_ts")
+        return ts if isinstance(ts, str) and ts_key(ts) else ""
 
     def _post_problem(self, turn, tool: str, thread: str, text: str) -> str:
         """Why a post turn does not prove the exact post, or "" when it does."""

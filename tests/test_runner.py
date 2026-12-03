@@ -11,7 +11,7 @@ from contextlib import redirect_stdout
 from unittest import mock
 
 import ev
-from ev import asks, config, driver as driver_module, items, paths, rows, runner
+from ev import asks, care, config, driver as driver_module, items, paths, rows, runner, spend
 from ev.channels import FakeChannel, Item, Reply
 from ev.driver import FakeDriver, Turn
 from tests.fakes import EvCase, good_ask
@@ -46,6 +46,7 @@ class RunnerCase(EvCase):
         cfg["repos"] = [str(self.repo)]
         cfg["tick_seconds"] = 0.01
         cfg["compact_at_tokens"] = 1000
+        cfg["slack_replies_seconds"] = 0
         self.assertEqual(config.save(cfg), [])
         self.cfg = config.load()
         self.pool = InlinePool()
@@ -378,42 +379,49 @@ class Status(RunnerCase):
 
 
 class Care(RunnerCase):
-    def test_care_runs_stash_compact_regain_one_send_per_tick(self) -> None:
-        def stash(call: dict) -> Turn:
-            paths.handoff("p1").write_text(HANDOFF, encoding="utf-8")
-            return Turn(ok=True, text="written")
+    """Owner ruling 2026-12-03: EV suggests a compact on the next prompt; the agent pings when it is ready."""
 
-        def big(call: dict) -> Turn:
+    def big(self, call: dict) -> Turn:
+        self.write_status("p1", state="working", step_boundary=False, next="read the south pier")
+        return Turn(ok=True, text="ok", tokens=5000)
+
+    def test_above_the_limit_the_next_prompt_carries_the_suggestion_and_no_stash_order_is_sent(self) -> None:
+        fake = self.started([self.big] * 4)
+        self.tick(fake)
+        self.tick(fake)
+        self.assertEqual(self.purposes(fake), ["start", "continue", "continue"])
+        self.assertIn("suggestion, not an order", fake.calls[1]["prompt"])
+        self.assertIn("ev pi compact", fake.calls[1]["prompt"])
+        self.assertNotIn("suggestion", fake.calls[2]["prompt"])
+        self.assertFalse(any(c["purpose"].startswith("care:") for c in fake.calls))
+
+    def test_the_ping_makes_the_runner_compact_then_regain_in_the_same_session(self) -> None:
+        def ping(call: dict) -> Turn:
             self.write_status("p1", state="working", step_boundary=True, next="read the south pier")
+            paths.handoff("p1").write_text(HANDOFF, encoding="utf-8")
+            self.assertEqual(care.request_compact("p1"), [])
             return Turn(ok=True, text="ok", tokens=5000)
 
-        fake = self.started([big, stash, Turn(ok=True, compacted=True), Turn(ok=True, text="back")])
-        for expected in (2, 3, 4):
+        fake = self.started([self.big, ping, Turn(ok=True, compacted=True), Turn(ok=True, text="back")])
+        for _ in range(3):
             self.tick(fake)
-            self.assertEqual(len(fake.calls), expected)
-        self.assertEqual(self.purposes(fake), ["start", "care:stash", "care:compact", "care:regain"])
+        self.assertEqual(self.purposes(fake), ["start", "continue", "care:compact", "care:regain"])
+        self.assertTrue(fake.calls[2]["prompt"].startswith("/compact Keep the path "))
         self.assertEqual({c["session_id"] for c in fake.calls}, {self.project()["session_id"]})
         self.assertEqual([c["kind"] for c in fake.calls[1:]], ["send"] * 3)
         self.assertEqual(self.project()["care"], "")
 
-    def test_after_care_the_same_boundary_starts_no_second_care_and_no_reminder(self) -> None:
-        def stash(call: dict) -> Turn:
-            paths.handoff("p1").write_text(HANDOFF, encoding="utf-8")
-            return Turn(ok=True, text="written")
-
-        def big(call: dict) -> Turn:
+    def test_no_ping_no_compact_however_many_turns_pass(self) -> None:
+        def boundary(call: dict) -> Turn:
             self.write_status("p1", state="working", step_boundary=True, next="read the south pier")
-            return Turn(ok=True, text="ok", tokens=5000)
+            return Turn(ok=True, text="ok", tokens=900000)
 
-        fake = self.started([big, stash, Turn(ok=True, compacted=True), Turn(ok=True, text="back", tokens=5000)])
-        for _ in range(3):
+        fake = self.started([boundary] * 20)
+        for _ in range(12):
             self.tick(fake)
-        old = time.time() - 30  # the status was written before the care turns: care must not make it stale
-        os.utime(paths.status("p1"), (old, old))
-        self.tick(fake)
-        self.assertEqual(self.purposes(fake), ["start", "care:stash", "care:compact", "care:regain", "continue"])
-        self.assertEqual(self.runner_asks(kind="care"), [])
-        self.assertEqual(self.runner_asks(kind="stopped"), [])
+        self.assertEqual(self.purposes(fake), ["start"] + ["continue"] * 12)
+        hinted = [n for n, c in enumerate(fake.calls) if "suggestion, not an order" in c["prompt"]]
+        self.assertEqual(hinted, [1, 1 + care.HINT_EVERY_TURNS, 1 + 2 * care.HINT_EVERY_TURNS])
 
 
 class Loop(RunnerCase):
@@ -626,19 +634,18 @@ class Channels(RunnerCase):
         intake = [a for a in rows.read_all()[0] if a["kind"] == "intake"][0]
         self.assertEqual(intake["question"], "Are the bridge loads within the limit, span 1?")
 
-    def test_owner_reply_accept_makes_the_project(self) -> None:
+    def test_an_owner_reply_accept_alone_starts_nothing_it_goes_to_the_agent(self) -> None:
         reply = Reply(gate="slack:tides", thread="1700.01", ref="1700.09", author_id=OWNER, author="Sam",
                       text="accept 7", at="")
         channel = self.channel(item_list=[channel_item(1)], replies=[reply])
         fake = FakeDriver(self.cfg)
         self.tick(fake, [channel])
         self.tick(fake, [channel])
-        intake = [a for a in rows.read_all()[0] if a["kind"] == "intake"][0]
-        end = next(d for d in rows.read_all()[1] if d["ask_id"] == intake["id"])
-        self.assertEqual((end["key"], end["by"], end["via"]), ("accept", "owner", "slack:tides"))
-        self.assertEqual(self.project()["thread"], "1700.01")
-        self.assertEqual([c["kind"] for c in fake.calls].count("start"), 1)
-        self.assertEqual(fake.calls[0]["kind"], "start")
+        self.assertEqual(rows.read_all()[1], [])
+        self.assertEqual(self.project()["state"], "talk")
+        self.assertEqual(self.purposes(fake), ["talk:start"])
+        self.assertIn("accept 7", fake.calls[0]["prompt"])
+        self.assertEqual(spend.totals(rows.read_rows(paths.spend(), spend.SPEND_NEED)[0], [])["total"]["budget"], 0)
 
     def test_posting_off_sends_nothing(self) -> None:
         channel = self.channel(post=False, item_list=[channel_item(1)])
@@ -657,7 +664,7 @@ class Channels(RunnerCase):
         self.tick(fake, [channel])
         self.assertEqual(len(channel.sent), 1)
         intake = [a for a in rows.read_all()[0] if a["kind"] == "intake"][0]
-        self.assertTrue(channel.sent[0][1].startswith(f"Ask {intake['id']}: Start this research?"))
+        self.assertTrue(channel.sent[0][1].startswith(runner.FIRST_SEEN_OTHER))
         rows.end_ask(intake["id"], "answer", "accept", "", by="owner", via="page")
         self.tick(fake, [channel])
         ask = self.pi_ask()
@@ -665,7 +672,7 @@ class Channels(RunnerCase):
         self.tick(fake, [channel])
         texts = [text for _thread, text in channel.sent][1:]
         self.assertEqual(len(texts), 2)
-        self.assertTrue(texts[0].startswith("Accepted as project p1."))
+        self.assertTrue(texts[0].startswith("Started in repo with a $5 budget. Project p1."))
         self.assertIn(f"Ask {ask['id']}", texts[1])
         self.assertIn("Continue: Read one more week. ($2.5)", texts[1])
         self.assertIn("Agent pick: Continue", texts[1])

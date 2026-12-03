@@ -1,13 +1,21 @@
-"""Context care: when a PI's context is stashed and compacted, and the stash-compact-regain sequence.
+"""Context care: EV suggests a compact; the agent decides when; EV runs it when the agent asks.
 
-read_status     the PI's status.json, checked, or None.
-blocked         a live `care` ask of the project exists; `due` is false while it does.
-due             the last turn is above `compact_at_tokens` at a step boundary, no care in progress.
-verify_handoff  the problems of a hand-off file; [] when good.
-step            one send per call, in the project's own session; advances the project's `care` field
-                "" -> "stash" -> "compact" -> "regain" -> "". State is read from the project row and
-                turns.jsonl at each call, so a call after a kill at any point is safe.
+Owner ruling 2026-12-03 (verbatim): "compaction should allow the main agent to decide, we only suggest."
 
+read_status      the PI's status.json, checked, or None.
+blocked          a live `care` ask of the project exists; no suggestion while it does.
+hint             the suggestion text to add to the next prompt EV sends anyway, or "": the last turn is above
+                 `compact_at_tokens`, and this is the first prompt above it since the last compact, or
+                 HINT_EVERY_TURNS turns passed since the last suggestion. Never an order and never a turn of
+                 its own.
+request_compact  the agent's ping (`ev pi compact`): the hand-off must be written in the current turn and
+                 have a `Next action:` line; then the project's `care` field becomes "compact".
+verify_handoff   the problems of a hand-off file; [] when good.
+step             one send per call, in the project's own session; advances the `care` field
+                 "compact" -> "regain" -> "". State is read from the project row and turns.jsonl at each
+                 call, so a call after a kill at any point is safe.
+
+EV never forces a stash or a compact. The CLI's own compact near 367k tokens is the only fallback.
 A fresh session is never started in place of the compact (ruling D15): this module never calls `start`.
 """
 import json
@@ -17,11 +25,13 @@ import time
 from datetime import datetime
 from pathlib import Path
 
-from ev import asks, driver as driver_module, items, paths, rows
+from ev import asks, config, driver as driver_module, items, paths, rows
 
 STATES = ("working", "waiting", "done")
 NEXT_ACTION = "Next action:"
 MAX_FAILS = 2
+# After a suggestion, EV suggests again only after this many more turns of the project (above the mark).
+HINT_EVERY_TURNS = 5
 log = logging.getLogger("ev.care")
 
 
@@ -46,23 +56,68 @@ def blocked(project: str) -> bool:
     return any(a.get("project") == project and a.get("kind") == "care" for a in rows.live_asks(found, decisions))
 
 
-def due(project_row: dict, last_turn: dict | None, status: dict | None, cfg: dict) -> bool:
-    """True only when no care is in progress, the last turn ended ok above the limit, and the PI is at a
-    step boundary; and no live `care` ask of the project exists."""
+def hint(project_row: dict, cfg: dict) -> str:
+    """The compact suggestion for the next prompt, or "". Due when no care is in progress, the project's last
+    turn ended ok above `compact_at_tokens`, no live `care` ask exists, and either no suggestion was made since
+    the last compact or HINT_EVERY_TURNS turns started since the last one. The caller records `hint_mark`
+    when it sends the prompt."""
+    project = project_row["id"]
     if project_row.get("care", "") != "":
-        return False
-    if not last_turn or "ended" not in last_turn or last_turn.get("ok") is not True:
-        return False
-    tokens = last_turn.get("tokens")
-    if isinstance(tokens, bool) or not isinstance(tokens, (int, float)):
-        return False
-    if not tokens > cfg["compact_at_tokens"]:
-        return False
-    if status is None or status.get("step_boundary") is not True:
-        return False
-    if status.get("_mtime", 0.0) <= _last_care_end(project_row["id"]) + 1.0:  # turn times are whole seconds
-        return False
-    return not blocked(project_row["id"])
+        return ""
+    last = driver_module.last_turn(project)
+    if not last or last.get("ok") is not True:
+        return ""
+    tokens = last.get("tokens")
+    if isinstance(tokens, bool) or not isinstance(tokens, (int, float)) or not tokens > cfg["compact_at_tokens"]:
+        return ""
+    at, count = project_row.get("care_hint_at"), project_row.get("care_hint_n")
+    if (isinstance(at, (int, float)) and not isinstance(at, bool) and at >= _last_care_end(project)
+            and isinstance(count, int) and _turn_count(project) - count < HINT_EVERY_TURNS):
+        return ""
+    if blocked(project):
+        return ""
+    return _hint_text(project_row, cfg, int(tokens))
+
+
+def _turn_count(project: str) -> int:
+    return sum(1 for row in driver_module.turns().values() if row.get("project") == project)
+
+
+def hint_mark(project: str) -> dict:
+    """The project fields that record a suggestion as sent now (set them when the prompt goes out)."""
+    return {"care_hint_at": time.time(), "care_hint_n": _turn_count(project)}
+
+
+def _hint_text(row: dict, cfg: dict, tokens: int) -> str:
+    project = row["id"]
+    skill = repo_skill(cfg, "stash_skill", row.get("repo"))
+    save = (f"run the skill `{skill}` (the Skill tool, or `/{skill}`), then write" if skill else "write")
+    return (f"EV note (a suggestion, not an order): your context is {tokens:,} tokens, above EV's mark of "
+            f"{cfg['compact_at_tokens']:,}. At a point you judge good (a step boundary, not in the middle of a "
+            f"task), {save} the hand-off to {paths.handoff(project)} (sections Goal, State, Decisions, Open "
+            f"questions, Files, and a last line that starts `{NEXT_ACTION}`), then run `ev pi compact` and end "
+            "the turn. EV then compacts this session and sends a regain prompt. You decide when; until then, "
+            "go on with the work.")
+
+
+def request_compact(project: str) -> list[str]:
+    """The agent asks EV to compact its session after the current turn. [] when recorded; else the problems
+    (nothing is written): no running project, care already in progress, no live turn, or a hand-off that was
+    not written in this turn or has no `Next action:` line."""
+    row = items.projects().get(project)
+    if row is None or row.get("state") not in ("start", "run"):
+        return ["project: only a running project can be compacted."]
+    if row.get("care"):
+        return [f"care: a compact is already in progress ({row['care']})."]
+    live = [t for t in driver_module.live_turns() if t.get("project") == project]
+    if not live:
+        return ["turn: no live turn of this project; run ev pi compact inside your turn."]
+    started = max(_epoch(t.get("started")) for t in live)
+    problems = verify_handoff(paths.handoff(project), math.floor(started))
+    if problems:
+        return problems
+    items.set_project(project, care="compact", care_since=time.time())
+    return []
 
 
 def verify_handoff(path: Path, since: float) -> list[str]:
@@ -75,7 +130,7 @@ def verify_handoff(path: Path, since: float) -> list[str]:
         return [f"hand-off: {path.name} does not exist"]
     problems = []
     if stat.st_mtime < since:
-        problems.append(f"hand-off: {path.name} is older than the start of the stash")
+        problems.append(f"hand-off: {path.name} is older than the start of this turn")
     if not text.strip():
         problems.append(f"hand-off: {path.name} is empty")
     elif not any(line.startswith(NEXT_ACTION) for line in text.splitlines()):
@@ -155,50 +210,47 @@ def _after_compact(project: str, ok, compacted) -> None:
               "The compact turn came back without a compact.")
 
 
-def _stash_prompt(project: str) -> str:
-    return (f"Write the hand-off to {paths.handoff(project)} now, also when the file looks current: it is checked "
-            f"to be newer than this message. Use the repo's stash skill if it has one, else these "
-            f"sections: Goal, State, Decisions, Open questions, Files, and a last line that starts `{NEXT_ACTION}`.")
+def repo_skill(cfg: dict, key: str, repo) -> str:
+    """The skill named by config `key` (`stash_skill`, `regain_skill`) as the PI calls it: the plain name when
+    the repo has it as a project skill (`<repo>/.claude/skills/<name>/SKILL.md`), else `<plugin>:<name>` when a
+    resolved `pi_plugins` entry has `skills/<name>/SKILL.md`; else "". The repo's own copy wins."""
+    name = cfg.get(key) or ""
+    if not isinstance(name, str) or not name:
+        return ""
+    if repo and (Path(repo) / ".claude" / "skills" / name / "SKILL.md").is_file():
+        return name
+    for entry, folder in config.plugin_dirs(cfg):
+        if (folder / "skills" / name / "SKILL.md").is_file():
+            return f"{config.plugin_name(entry, folder)}:{name}"
+    return ""
 
 
 def _compact_prompt(project: str) -> str:
     return f"/compact Keep the path {paths.handoff(project)} and the next action."
 
 
-def _regain_prompt(project: str) -> str:
+def _regain_prompt(row: dict, cfg: dict) -> str:
+    """The regain turn. With the repo's regain skill named in config, the PI runs it on the hand-off."""
+    project = row["id"]
+    skill = repo_skill(cfg, "regain_skill", row.get("repo"))
+    if skill:
+        return (f"Read {paths.handoff(project)}, then run the skill `{skill}` (the Skill tool, or `/{skill}`) on "
+                f"this project and the documents the hand-off names, then continue with its next action.")
     return f"Read {paths.handoff(project)} (use the repo's regain skill if it has one), then continue."
 
 
 def step(project_row: dict, driver, cfg: dict) -> None:
-    """Advance context care by at most one send. Never starts a session."""
+    """Advance context care by at most one send, after the agent asked for it. Never starts a session."""
     project = project_row["id"]
     row = items.projects().get(project, project_row)
     care = row.get("care", "")
-    if care == "":
-        items.set_project(project, care="stash", care_since=time.time())
-        _send(row, driver, cfg, _stash_prompt(project), "care:stash")
+    if care not in ("compact", "regain"):
+        if care:  # "stash" of EV 0.3: that order is gone; the agent decides when to compact
+            items.set_project(project, care="")
         return
     since = row.get("care_since")
     if isinstance(since, bool) or not isinstance(since, (int, float)):
         since = 0.0
-    if care == "stash":
-        stash = _progress(project, "care:stash", since)
-        if stash == "live":
-            return
-        if stash == "failed":
-            _stop(project, "Context care stopped: the agent did not write the hand-off. Continue without a compact?",
-                  f"The stash turn ended not ok {MAX_FAILS} times.")
-            return
-        if stash == "send":
-            _send(row, driver, cfg, _stash_prompt(project), "care:stash")
-            return
-        problems = verify_handoff(paths.handoff(project), since)
-        if problems:
-            _stop(project, "Context care stopped: the hand-off is not good. Continue without a compact?",
-                  "; ".join(problems))
-            return
-        row = items.set_project(project, care="compact")
-        care = "compact"
     if care == "compact":
         done = _care_turn(project, "care:compact", since)
         if done is not None:
@@ -220,6 +272,6 @@ def step(project_row: dict, driver, cfg: dict) -> None:
             _stop(project, "Context care stopped: the agent did not read the hand-off back. Continue?",
                   f"The regain turn ended not ok {MAX_FAILS} times.")
             return
-        turn = _send(row, driver, cfg, _regain_prompt(project), "care:regain")
+        turn = _send(row, driver, cfg, _regain_prompt(row, cfg), "care:regain")
         if turn is not None and turn.ok:
             items.set_project(project, care="")

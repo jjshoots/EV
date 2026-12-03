@@ -182,6 +182,10 @@ def _status(item_id: str, project: dict | None, state: _State) -> dict:
     end = state.ends.get(intake["id"]) if intake else None
     out = {"item_id": item_id, "project": project["id"] if project else "", "state": "", "says": "",
            "asks": [], "questions": [], "spend_usd": 0, "budget_usd": None}
+    if project is not None and project.get("title"):
+        out["title"] = str(project["title"])
+    if project is not None and project.get("state") == items.TALK:
+        project = None  # talk mode: the agent talks in the thread; nothing has started
     questions = [a for a in state.live if a.get("kind") == asks.QUESTION and (
         (project is not None and a.get("project") == project["id"])
         or (a.get("project") == asks.INTAKE and item_id and a.get("item_id") == item_id))]

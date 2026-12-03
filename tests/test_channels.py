@@ -1,13 +1,13 @@
-"""Tests of ev/channels: the base promises, reply handling, parse_answer, and the Slack parser and channel."""
+"""Tests of ev/channels: the base promises, reply handling, and the Slack parser and channel."""
 import json
 from unittest import mock
 
 import ev
 from ev import asks, channels, config, items, paths, rows
 from ev.channels import base, slack
-from ev.channels.base import FakeChannel, Item, Reply, handle_reply, parse_answer
+from ev.channels.base import FakeChannel, Item, Reply, handle_reply
 from ev.driver import FakeDriver, Turn
-from tests.fakes import EvCase, good_intake, make_repo
+from tests.fakes import EvCase, make_repo
 
 CHANNEL = "C0000000001"
 OWNER = "U0000000001"
@@ -168,14 +168,6 @@ class PostOn(ChannelCase):
         self.assertEqual(self.channel.sent, [])
         self.assertFalse(paths.posts().exists())
 
-    def test_the_repo_question_before_acceptance_reaches_the_thread(self) -> None:
-        other = make_repo(self.tmp, "second")
-        cfg = {**self.cfg, "repos": [str(self.repo), str(other)]}
-        item, ask = self.item()
-        self.assertEqual(handle_reply(self.channel, self.reply("accept 20"), cfg), "question")
-        self.assertEqual(self.channel.sent, [(PARENT_TS, f"{base.QUESTION_REPO}\nPosted by EV {ev.version()}")])
-        self.assertEqual(self.decisions(), [])
-
     def test_post_to_a_dropped_intake_is_refused(self) -> None:
         item, ask = self.item()
         self.assertEqual(rows.end_ask(ask["id"], "answer", "drop", "", by="owner", via="page")[0], 200)
@@ -245,30 +237,36 @@ class Ingest(ChannelCase):
 
 
 class Replies(ChannelCase):
-    def test_owner_reply_answers_by_owner_via_the_channel(self) -> None:
-        _, ask = self.item()
-        self.assertEqual(handle_reply(self.channel, self.reply("drop not now"), self.cfg), "answered")
-        row = self.decisions()[0]
-        self.assertEqual((row["ask_id"], row["key"], row["by"], row["via"]), (ask["id"], "drop", "owner", GATE))
-        self.assertEqual(row["reason"], "not now")
+    """Section 14: no reply answers an ask by itself. The owner's reply goes to the item's agent as chat (an item
+    with no project gets its talk project); anyone else's is feedback."""
 
-    def test_other_author_answers_by_person_with_id_and_name(self) -> None:
-        self.item()
-        out = handle_reply(self.channel, self.reply("Drop, the tide table is fine", "U0000000002", "Ben"), self.cfg)
-        self.assertEqual(out, "answered")
-        row = self.decisions()[0]
-        self.assertEqual((row["by"], row["author_id"], row["author"], row["key"]),
-                         ("person", "U0000000002", "Ben", "drop"))
-
-    def test_owner_only_answerers_turn_a_non_owner_answer_into_feedback(self) -> None:
+    def test_an_owner_reply_before_a_project_opens_the_talk_and_is_chat_with_its_ref(self) -> None:
         _, ask = self.item()
-        cfg = {**self.cfg, "channel_answerers": "owner"}
-        self.assertEqual(handle_reply(self.channel, self.reply("drop", "U0000000002", "Ben"), cfg), "feedback")
+        self.assertEqual(handle_reply(self.channel, self.reply("drop not now"), self.cfg), "chat")
         self.assertEqual(self.decisions(), [])
+        project = items.projects()["p1"]
+        self.assertEqual((project["state"], project["repo"], project["session_id"]), ("talk", "", ""))
+        self.assertEqual(project["talk_repo"], str(self.repo))
+        found = items.chat("p1")
+        self.assertEqual([(c["from"], c["text"], c["ref"], c["via"]) for c in found],
+                         [("owner", "drop not now", "1767634200.000300", GATE)])
+        self.assertIn(ask["id"], [a["id"] for a in rows.live_asks(*rows.read_all()[:2])])
+
+    def test_a_choice_word_alone_answers_nothing(self) -> None:
+        self.item()
+        for n, text in enumerate(("accept", "accept 20", "drop", "Start it")):
+            self.assertEqual(handle_reply(self.channel, self.reply(text, ref=f"1767634201.{n:06d}"), self.cfg), "chat")
+        self.assertEqual(self.decisions(), [])
+        self.assertEqual(items.feedback(), [])
+
+    def test_another_persons_reply_is_feedback_and_opens_no_talk(self) -> None:
+        _, ask = self.item()
+        self.assertEqual(handle_reply(self.channel, self.reply("accept 20", "U0000000002", "Ben"), self.cfg),
+                         "feedback")
+        self.assertEqual(self.decisions(), [])
+        self.assertEqual(items.projects(), {})
         found = items.feedback()
         self.assertEqual((len(found), found[0]["ask_id"], found[0]["author_id"]), (1, ask["id"], "U0000000002"))
-        live = rows.live_asks(*rows.read_all()[:2])
-        self.assertIn(ask["id"], [a["id"] for a in live])
 
     def test_non_owner_non_answer_is_feedback_and_never_chat(self) -> None:
         _, _, project = self.accepted()
@@ -279,14 +277,16 @@ class Replies(ChannelCase):
         self.assertFalse(paths.chat(project["id"]).exists())
         self.assertEqual(items.feedback()[0]["project"], project["id"])
 
-    def test_owner_non_answer_on_an_accepted_project_is_a_queued_chat_row(self) -> None:
+    def test_owner_reply_on_an_accepted_project_is_a_queued_chat_row(self) -> None:
         _, _, project = self.accepted()
-        self.assertEqual(handle_reply(self.channel, self.reply("look at the south pier too"), self.cfg), "chat")
+        self.project_ask(project["id"])
+        self.assertEqual(handle_reply(self.channel, self.reply("continue, the gauge is fixed"), self.cfg), "chat")
         found = items.chat(project["id"])
         self.assertEqual([(c["from"], c["text"], c["state"]) for c in found],
-                         [("owner", "look at the south pier too", "queued")])
+                         [("owner", "continue, the gauge is fixed", "queued")])
+        self.assertEqual(self.decisions()[1:], [])
 
-    def test_records_hook_gets_only_another_persons_non_answer_on_a_project(self) -> None:
+    def test_records_hook_gets_only_another_persons_reply_on_an_accepted_project(self) -> None:
         offered = []
         item, _ask = self.item()
         hook = lambda found, reply: offered.append(reply.ref)
@@ -299,34 +299,11 @@ class Replies(ChannelCase):
         self.assertEqual(handle_reply(self.channel, self.reply("go on", ref="1.3"), self.cfg, hook), "chat")
         self.assertEqual(offered, ["1.2"])
 
-    def test_owner_non_answer_before_a_project_is_feedback(self) -> None:
-        self.item()
-        self.assertEqual(handle_reply(self.channel, self.reply("not sure yet"), self.cfg), "feedback")
-        self.assertEqual(len(items.feedback()), 1)
-
-    def test_accept_with_a_number_sets_the_budget(self) -> None:
-        self.item()
-        self.assertEqual(handle_reply(self.channel, self.reply("accept 20"), self.cfg), "answered")
-        row = self.decisions()[0]
-        self.assertEqual((row["key"], row["budget_usd"]), ("accept", 20))
-
-    def test_page_answer_first_then_channel_answer_is_ignored(self) -> None:
+    def test_owner_reply_after_a_drop_is_feedback(self) -> None:
         _, ask = self.item()
         self.assertEqual(rows.end_ask(ask["id"], "answer", "drop", "", by="owner", via="page")[0], 200)
-        statuses = []
-        real = rows.end_ask
-
-        def spy(*args, **kwargs):
-            status, body = real(*args, **kwargs)
-            statuses.append(status)
-            return status, body
-
-        with mock.patch.object(rows, "end_ask", spy):
-            out = handle_reply(self.channel, self.reply("accept 20"), self.cfg)
-        self.assertEqual(out, "ignored")
-        self.assertEqual(statuses, [409])
-        self.assertEqual(len(self.decisions()), 1)
-        self.assertEqual(self.decisions()[0]["via"], "page")
+        self.assertEqual(handle_reply(self.channel, self.reply("not sure yet"), self.cfg), "feedback")
+        self.assertEqual(items.projects(), {})
 
     def test_reply_in_an_unknown_thread_is_ignored(self) -> None:
         self.item()
@@ -345,41 +322,24 @@ class Replies(ChannelCase):
             self.assertEqual(handle_reply(self.channel, self.reply("drop"), self.cfg), "retry")
         self.assertIn("1767634200.000300", "\n".join(logs.output))
         self.assertNotIn(f"handled:{GATE}", rows.read_json(paths.cursors(), {}))
-        self.assertEqual(self.decisions(), [])
-
-    def test_end_ask_503_is_retry_and_unmarked(self) -> None:
-        self.item()
-        with mock.patch.object(rows, "end_ask", return_value=(503, {"error": "Cannot tell what is live"})):
-            with self.assertLogs("ev.channels", "ERROR"):
-                self.assertEqual(handle_reply(self.channel, self.reply("drop"), self.cfg), "retry")
-        self.assertNotIn(f"handled:{GATE}", rows.read_json(paths.cursors(), {}))
+        with self.assertLogs("ev.channels", "ERROR"):
+            self.assertEqual(handle_reply(self.channel, self.reply("hi", "U0000000002", "Ben", "1.5"), self.cfg),
+                             "retry")
         self.assertEqual(items.feedback(), [])
+        self.assertEqual(self.decisions(), [])
 
     def test_owner_id_with_a_space_is_the_owner(self) -> None:
         self.item()
-        out = handle_reply(self.channel, self.reply("drop", author_id=OWNER + " "), self.cfg)
-        self.assertEqual(out, "answered")
-        self.assertEqual(self.decisions()[0]["by"], "owner")
-        self.assertNotIn("author_id", self.decisions()[0])
+        self.assertEqual(handle_reply(self.channel, self.reply("go", author_id=OWNER + " "), self.cfg), "chat")
 
     def test_person_id_is_stored_stripped(self) -> None:
         self.item()
-        handle_reply(self.channel, self.reply("drop", author_id=" U0000000002 ", author="Ben"), self.cfg)
-        self.assertEqual(self.decisions()[0]["author_id"], "U0000000002")
         handle_reply(self.channel, self.reply("thanks", author_id=" U0000000003 ", ref="1767634300.000500"),
                      self.cfg)
         self.assertEqual(items.feedback()[0]["author_id"], "U0000000003")
 
     def test_kinds_agree_with_config(self) -> None:
         self.assertEqual(set(channels.KINDS), set(config.GATE_KINDS))
-
-    def test_two_live_asks_sharing_a_key_is_not_an_answer(self) -> None:
-        _, _, project = self.accepted()
-        self.project_ask(project["id"], "stopped", "planned")
-        self.project_ask(project["id"], "care", "planned")
-        out = handle_reply(self.channel, self.reply("continue with the gauge readings"), self.cfg)
-        self.assertEqual(out, "chat")
-        self.assertEqual(len(self.decisions()), 1)
 
     def test_same_reply_handled_twice_writes_once(self) -> None:
         _, _, project = self.accepted()
@@ -388,60 +348,10 @@ class Replies(ChannelCase):
         self.assertEqual(handle_reply(self.channel, reply, self.cfg), "ignored")
         self.assertEqual(len(items.chat(project["id"])), 1)
 
-
-class RepliesPostOn(ChannelCase):
-    post = True
-
-    def test_short_reply_to_an_interrupt_ends_nothing_and_asks_once(self) -> None:
-        _, _, project = self.accepted()
-        ask = self.project_ask(project["id"])
-        out = handle_reply(self.channel, self.reply("continue"), self.cfg)
-        self.assertEqual(out, "question")
-        self.assertEqual(handle_reply(self.channel, self.reply("stop", ref="1767634300.000500"), self.cfg),
-                         "question")
-        self.assertEqual(len(self.decisions()), 1)
-        self.assertIn(ask["id"], [a["id"] for a in rows.live_asks(*rows.read_all()[:2])])
-        self.assertEqual(len(self.channel.sent), 1)
-        self.assertEqual(self.channel.sent[0][1].splitlines()[0], base.QUESTION_REASON)
-
-    def test_interrupt_answered_with_a_reason(self) -> None:
-        _, _, project = self.accepted()
-        ask = self.project_ask(project["id"])
-        out = handle_reply(self.channel, self.reply("continue, the gauge is fixed now"), self.cfg)
-        self.assertEqual(out, "answered")
-        self.assertEqual(self.decisions()[-1]["ask_id"], ask["id"])
-
-
-class ParseAnswer(ChannelCase):
-    def setUp(self) -> None:
-        super().setUp()
-        self.intake = good_intake()
-        self.close = asks.runner_ask("p1", "stopped", "Go on?", "No status.")
-
-    def test_first_word_case_and_punctuation(self) -> None:
-        self.assertEqual(parse_answer("Accept", self.intake), ("accept", "", {}))
-        self.assertEqual(parse_answer("  DROP. not needed", self.intake), ("drop", "not needed", {}))
-        self.assertEqual(parse_answer("continue: the gauge is fixed", self.close),
-                         ("continue", "the gauge is fixed", {}))
-        self.assertEqual(parse_answer("stop!", self.close), ("stop", "", {}))
-
-    def test_budget_forms(self) -> None:
-        self.assertEqual(parse_answer("accept 20", self.intake), ("accept", "", {"budget_usd": 20}))
-        self.assertEqual(parse_answer("accept $20 for the gauge", self.intake),
-                         ("accept", "for the gauge", {"budget_usd": 20}))
-        self.assertEqual(parse_answer("accept 20.5", self.intake), ("accept", "", {"budget_usd": 20.5}))
-        self.assertEqual(parse_answer("continue 20", self.close), ("continue", "20", {}))
-        self.assertEqual(parse_answer("accept 1000000", self.intake), ("accept", "", {"budget_usd": 1000000}))
-
-    def test_budget_out_of_range_is_not_an_answer(self) -> None:
-        self.assertIsNone(parse_answer("accept " + "1" * 400, self.intake))
-        self.assertIsNone(parse_answer("accept 1000000.5", self.intake))
-
-    def test_key_later_in_the_sentence_is_not_an_answer(self) -> None:
-        self.assertIsNone(parse_answer("I would accept 20", self.intake))
-        self.assertIsNone(parse_answer("please drop it", self.intake))
-        self.assertIsNone(parse_answer("", self.intake))
-        self.assertIsNone(parse_answer("accepted", self.intake))
+    def test_the_slack_reply_time_is_its_ts(self) -> None:
+        channel = slack.SlackViaClaude(self.gate, self.cfg, FakeDriver(self.cfg))
+        self.assertEqual(channel.reply_epoch(self.reply("go")), 1767634200.0003)
+        self.assertIsNone(self.channel.reply_epoch(self.reply("go")))
 
 
 class SlackParser(EvCase):

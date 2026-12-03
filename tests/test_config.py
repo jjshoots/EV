@@ -114,8 +114,23 @@ class Refusals(ConfigCase):
     def test_permission_mode_unknown(self):
         self.refused("pi_permission_mode", self.good(pi_permission_mode="auto"))
 
-    def test_channel_answerers(self):
-        self.refused("channel_answerers", self.good(channel_answerers="anyone"))
+    def test_budget_max(self):
+        self.refused("budget_max_usd", self.good(budget_max_usd=0))
+        self.refused("budget_default_usd", self.good(budget_default_usd=30, budget_max_usd=20))
+
+    def test_an_old_config_with_channel_answerers_loads_and_drops_it(self):
+        paths.config().parent.mkdir(parents=True, exist_ok=True)
+        paths.config().write_text(json.dumps({"channel_answerers": "owner", "repos": []}), encoding="utf-8")
+        cfg = config.load()
+        self.assertNotIn("channel_answerers", cfg)
+        self.assertEqual(cfg["budget_max_usd"], 20)
+        self.assertNotIn("channel_answerers: not a known config field.", config.validate(cfg))
+
+    def test_pi_plugins_shape(self):
+        self.refused("pi_plugins", self.good(pi_plugins=["not a plugin"]))
+        self.refused("pi_plugins", self.good(pi_plugins=["relative/path"]))
+        self.assertEqual([p for p in config.validate(self.good(pi_plugins=["jet-skills@jet-skills", "/abs/dir"]))
+                          if p.startswith("pi_plugins")], [])
 
     def test_port_low(self):
         self.refused("port", self.good(port=80))

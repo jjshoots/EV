@@ -27,11 +27,11 @@ from ev import paths
 ASK_NEED = ("id", "project", "kind", "level", "ask", "choices", "rests_on", "by", "at")
 DECISION_NEED = ("ask_id", "end", "by", "at")
 ENDS = ("answer", "withdrawn")
-DECISION_BY = ("owner", "person", "rule", "proxy", "pi", "runner")
+DECISION_BY = ("owner", "person", "rule", "proxy", "pi", "runner", "agent")
 MIN_REASON_WORDS = 3
 QUESTION = "question"
 MAX_ANSWER_TEXT = 4000
-EXTRA_KEYS = ("budget_usd", "repo")
+EXTRA_KEYS = ("budget_usd", "repo", "title")
 
 _local = threading.local()
 
@@ -171,11 +171,14 @@ def _check_extra(extra: Any) -> str:
             return "extra.budget_usd: must be a number of 0 or more."
         if name == "repo" and (not isinstance(value, str) or not value.strip()):
             return "extra.repo: must be a non-empty string."
+        if name == "title" and (not isinstance(value, str) or not value.strip()):
+            return "extra.title: must be a non-empty string."
     return ""
 
 
 def _end_row(ask_id: str, end: str, key: str, reason: str, by: str, via: str = "",
-             author_id: str = "", author: str = "", extra: dict | None = None, text: str = "") -> tuple[int, dict]:
+             author_id: str = "", author: str = "", extra: dict | None = None, text: str = "",
+             reply_ref: str = "") -> tuple[int, dict]:
     """Check one end row: (200, the row with no `at`) or the refusal. Writes nothing. The caller holds the lock."""
     asks, decisions, bad = read_all()
     if bad:
@@ -187,6 +190,11 @@ def _end_row(ask_id: str, end: str, key: str, reason: str, by: str, via: str = "
     author_id = str(author_id or "").strip()
     if by == "person" and not author_id:
         return 400, {"error": "author_id: an answer by a person needs the author's id."}
+    reply_ref = str(reply_ref or "").strip()
+    if by == "agent" and (end != "answer" or not reply_ref):
+        return 400, {"error": "reply_ref: an answer by the agent names the owner's reply it rests on."}
+    if by != "agent" and reply_ref:
+        return 400, {"error": "reply_ref: only an answer by the agent names a reply."}
     ask = next((a for a in asks if a["id"] == ask_id), None)
     if ask is None:
         return 404, {"error": f"No ask with the id {ask_id}."}
@@ -228,6 +236,8 @@ def _end_row(ask_id: str, end: str, key: str, reason: str, by: str, via: str = "
         row["text"] = text
     if by == "person":
         row.update(author_id=author_id, author=str(author or ""))
+    if reply_ref:
+        row["reply_ref"] = reply_ref
     for name in EXTRA_KEYS:
         if extra and name in extra:
             row[name] = extra[name]
@@ -235,9 +245,10 @@ def _end_row(ask_id: str, end: str, key: str, reason: str, by: str, via: str = "
 
 
 def _end(ask_id: str, end: str, key: str, reason: str, by: str, via: str = "",
-         author_id: str = "", author: str = "", extra: dict | None = None, text: str = "") -> tuple[int, dict]:
+         author_id: str = "", author: str = "", extra: dict | None = None, text: str = "",
+         reply_ref: str = "") -> tuple[int, dict]:
     """Check and append one end row. The caller holds the lock."""
-    status, row = _end_row(ask_id, end, key, reason, by, via, author_id, author, extra, text)
+    status, row = _end_row(ask_id, end, key, reason, by, via, author_id, author, extra, text, reply_ref)
     if status != 200:
         return status, row
     row["at"] = now()
@@ -246,11 +257,14 @@ def _end(ask_id: str, end: str, key: str, reason: str, by: str, via: str = "",
 
 
 def end_ask(ask_id: str, end: str, key: str = "", reason: str = "", by: str = "", via: str = "",
-            author_id: str = "", author: str = "", extra: dict | None = None, text: str = "") -> tuple[int, dict]:
+            author_id: str = "", author: str = "", extra: dict | None = None, text: str = "",
+            reply_ref: str = "") -> tuple[int, dict]:
     """Append an answer or a withdraw for one live ask. Returns (status, the row or the refusal).
-    `text` is the reply to an ask of kind `question` (required there, with no key; refused for any other kind)."""
+    `text` is the reply to an ask of kind `question` (required there, with no key; refused for any other kind).
+    `reply_ref` is the owner's thread reply that an answer `by: agent` rests on: required for that, refused for
+    any other `by` (the caller, `ev pi begin|answer`, checks that the reply is a real one of the owner)."""
     with locked():
-        return _end(ask_id, end, key, reason, by, via, author_id, author, extra, text)
+        return _end(ask_id, end, key, reason, by, via, author_id, author, extra, text, reply_ref)
 
 
 def add_ask(ask: dict, replaces: str = "") -> tuple[int, dict]:

@@ -294,9 +294,9 @@ class Projects(ItemCase):
     def test_set_project_latest_wins(self) -> None:
         _, _, project = self.accepted()
         items.set_project("p1", state="run")
-        row = items.set_project("p1", care="stash")
-        self.assertEqual((row["state"], row["care"]), ("run", "stash"))
-        self.assertEqual(items.projects()["p1"]["care"], "stash")
+        row = items.set_project("p1", care="compact")
+        self.assertEqual((row["state"], row["care"]), ("run", "compact"))
+        self.assertEqual(items.projects()["p1"]["care"], "compact")
         self.assertEqual(items.projects()["p1"]["session_id"], project["session_id"])
 
     def test_set_project_unknown_id(self) -> None:
