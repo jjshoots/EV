@@ -442,6 +442,16 @@ class OptionSets(DriverCase):
             driver.slack_post_opts(self.slack_cfg(["mcp__k__read_channel"], ""))
         self.assertIn("slack.send_tool", str(caught.exception))
 
+    def test_records_set_holds_no_tool_at_all(self) -> None:
+        opts = driver.records_opts(dict(self.cfg, decision_skill=str(self.repo), model="haiku"))
+        self.assertEqual((opts.allowed_tools, opts.disallowed_tools, opts.tools, opts.mcp, opts.add_dirs,
+                          opts.settings_json, opts.system_prompt_file, opts.env, opts.model),
+                         ((), (), "", "none", (), "", "", {}, "haiku"))
+        argv = driver._stream_args("s", "p", opts, False, "claude")
+        self.assertEqual(argv[argv.index("--tools") + 1], "")
+        self.assertNotIn("--allowedTools", argv)
+        self.assertIn("--strict-mcp-config", argv)
+
     def test_proxy_set(self) -> None:
         opts = driver.proxy_opts(dict(self.cfg, decision_skill=str(self.repo), model="haiku"))
         folder = self.repo.resolve()

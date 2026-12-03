@@ -655,14 +655,15 @@ class Channels(RunnerCase):
         channel = self.channel(post=True, item_list=[channel_item(1)])
         fake = FakeDriver(self.cfg, [self.status_turn("waiting")])
         self.tick(fake, [channel])
-        self.assertEqual(channel.sent, [])
+        self.assertEqual(len(channel.sent), 1)
         intake = [a for a in rows.read_all()[0] if a["kind"] == "intake"][0]
+        self.assertTrue(channel.sent[0][1].startswith(f"Ask {intake['id']}: Start this research?"))
         rows.end_ask(intake["id"], "answer", "accept", "", by="owner", via="page")
         self.tick(fake, [channel])
         ask = self.pi_ask()
         self.tick(fake, [channel])
         self.tick(fake, [channel])
-        texts = [text for _thread, text in channel.sent]
+        texts = [text for _thread, text in channel.sent][1:]
         self.assertEqual(len(texts), 2)
         self.assertTrue(texts[0].startswith("Accepted as project p1."))
         self.assertIn(f"Ask {ask['id']}", texts[1])
@@ -699,7 +700,10 @@ class Channels(RunnerCase):
         return channel, fake
 
     def test_agent_chat_answer_is_posted_once_in_the_thread(self) -> None:
-        channel, fake = self.accepted_channel([Turn(ok=True, text="Span 1 is within the limit.")])
+        def answer(call: dict) -> Turn:
+            return Turn(ok=True, text="Span 1 is within the limit." if call["purpose"].startswith("chat:") else "ok")
+
+        channel, fake = self.accepted_channel([answer, answer])
         channel.replies += [Reply(gate="slack:tides", thread="1700.01", ref="1700.20", author_id=OWNER,
                                   author="Sam", text="How is span 1?", at=""),
                             Reply(gate="slack:tides", thread="1700.01", ref="1700.21", author_id="U0002",

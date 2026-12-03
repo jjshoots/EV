@@ -7,12 +7,14 @@ import io
 import json
 import os
 import re
+import time
 from pathlib import Path
 from unittest import mock
 
 import ev
 from ev import asks, cli, config, floor, items, mcp, paths, rows, runner, server
-from ev.channels import FakeChannel, Reply, handle_reply
+from ev import driver as driver_module
+from ev.channels import FakeChannel, Reply, base, handle_reply
 from ev.driver import FakeDriver, Turn
 from tests.fakes import good_ask
 from tests.test_runner import GATE, OWNER, RunnerCase, channel_item
@@ -630,7 +632,10 @@ class Intake(FollowCase):
             self.tick(fake, [self.chan])
         self.assertEqual(len([a for a in rows.read_all()[0] if a["kind"] == "question"]), 1)
         self.assertEqual(len(self.intake_calls(fake)), 1)
-        self.assertEqual(self.chan.sent, [])
+        texts = self.texts(self.chan)
+        self.assertEqual(len(texts), 2)
+        self.assertTrue(texts[0].startswith(f"Ask {intake['id']}: Start this research?\n"))
+        self.assertTrue(texts[1].startswith(f"Question {ask['id']}: Which bridge and which span do you mean?\n"))
         self.assertEqual([c for c in fake.calls if c["purpose"] == f"proxy:{ask['id']}"], [])
 
     def test_a_reply_that_is_not_the_unclear_object_raises_no_question(self) -> None:
@@ -776,25 +781,26 @@ class Events(FollowCase):
 class FanOut(FollowCase):
     def test_each_event_is_posted_once_with_the_state_line_and_the_version_last(self) -> None:
         channel, fake = self.channel_project()
-        self.assertEqual(len(channel.sent), 1)
-        self.assertEqual(channel.sent[0], (THREAD, f"Accepted as project p1.\nNow: running.\nPosted by EV {ev.version()}"))
+        self.assertEqual(len(channel.sent), 2)
+        self.assertTrue(channel.sent[0][1].startswith("Ask intake-intake-1: Start this research?\n"))
+        self.assertEqual(channel.sent[1], (THREAD, f"Accepted as project p1.\nNow: running.\nPosted by EV {ev.version()}"))
         ask = self.question()
         self.tick(fake, [channel])
-        self.assertEqual(self.texts(channel)[1],
+        self.assertEqual(self.texts(channel)[2],
                          f"Question {ask['id']}: {QUESTION}\nWhy: {WHY}\nReply in this thread.\n"
                          f"Now: waits for a reply.\nPosted by EV {ev.version()}")
         choice = self.pi_ask()
         self.tick(fake, [channel])
-        self.assertIn(f"Ask {choice['id']}", self.texts(channel)[2])
-        self.assertTrue(self.texts(channel)[2].endswith(f"Now: waits for a decision.\nPosted by EV {ev.version()}"))
+        self.assertIn(f"Ask {choice['id']}", self.texts(channel)[3])
+        self.assertTrue(self.texts(channel)[3].endswith(f"Now: waits for a decision.\nPosted by EV {ev.version()}"))
         self.assertEqual(server.answer({"ask_id": ask["id"], "text": "The north pier."})[0], 200)
         self.assertEqual(items.add_finding("p1", "The tide is late.", "strong", "notes/findings.md:1", "pi")[0], 200)
         for _ in range(3):
             self.tick(fake, [channel])
         texts = self.texts(channel)
-        self.assertEqual(len(texts), 5)
-        self.assertTrue(texts[3].startswith(f"Question {ask['id']} was answered on the page.\nNow: "))
-        self.assertTrue(texts[4].startswith("A finding was recorded (sure: strong).\nNow: "))
+        self.assertEqual(len(texts), 6)
+        self.assertTrue(texts[4].startswith(f"Question {ask['id']} was answered on the page.\nNow: "))
+        self.assertTrue(texts[5].startswith("A finding was recorded (sure: strong).\nNow: "))
         for text in texts:
             self.assertRegex(text, r"\nNow: (waits for acceptance|running|waits for a decision|waits for a reply|"
                                    r"done|stopped)\.\nPosted by EV " + re.escape(ev.version()) + r"$")
@@ -822,7 +828,7 @@ class FanOut(FollowCase):
         self.question()
         for _ in range(3):
             self.tick(fake, [channel])
-        self.assertEqual(len(channel.sent), 2)
+        self.assertEqual(len(channel.sent), 3)
         again = self.channel(post=True)
         fresh = FakeDriver(self.cfg)
         for _ in range(2):
@@ -833,7 +839,7 @@ class FanOut(FollowCase):
             self.tick(fresh, [again])
         self.assertEqual(again.sent, [])
         sent = [json.loads(line) for line in self.lines(paths.posts())]
-        self.assertEqual(len([r for r in sent if r["ok"] is None]), 2)
+        self.assertEqual(len([r for r in sent if r["ok"] is None]), 3)
 
     def test_posting_off_sends_nothing_and_turning_it_on_sends_no_old_news(self) -> None:
         channel, fake = self.channel_project(post=False)
@@ -851,19 +857,101 @@ class FanOut(FollowCase):
         self.tick(fake, [on])
         self.assertEqual(len(on.sent), 1)
 
-    def test_an_item_that_is_not_accepted_gets_no_post(self) -> None:
+    def test_a_new_item_gets_its_intake_ask_in_its_thread_once(self) -> None:
+        channel = self.channel(post=True)
+        fake = FakeDriver(self.cfg)
+        for _ in range(3):
+            self.tick(fake, [channel])
+        item = items.item_by_ref(NAME, THREAD)
+        self.assertEqual(channel.sent, [(THREAD, "\n".join([
+            f"Ask {item['ask_id']}: Start this research?",
+            "Research question: Are the bridge loads within the limit, span 1?",
+            f"- accept: Start it. (${self.cfg['budget_default_usd']:g})",
+            "- drop: Do not start it. ($0)",
+            f'Reply in this thread: "accept" starts it with a ${self.cfg["budget_default_usd"]:g} budget, '
+            '"accept 20" starts it with a $20 budget, "drop" does not start it.',
+            f"Answer on the page: http://127.0.0.1:{self.cfg['port']}/",
+            "Now: waits for acceptance.",
+            f"Posted by EV {ev.version()}"]))])
+        self.assertEqual([(e["kind"], e["surface"], e["ref"]) for e in items.events(item_id=item["id"])],
+                         [("ask", items.RUNNER, item["ask_id"])])
+
+    def test_an_item_that_is_not_accepted_gets_its_follow_up_question(self) -> None:
+        channel = self.channel(post=True)
+        fake = FakeDriver(self.cfg)
+        self.tick(fake, [channel])
+        item = items.item_by_ref(NAME, THREAD)
+        ask = self.question("intake", item_id=item["id"], by="runner")
+        for _ in range(2):
+            self.tick(fake, [channel])
+        self.assertEqual(len(channel.sent), 2)
+        self.assertEqual(channel.sent[1], (THREAD, f"Question {ask['id']}: {QUESTION}\nWhy: {WHY}\n"
+                                                  f"Reply in this thread.\nNow: waits for acceptance.\n"
+                                                  f"Posted by EV {ev.version()}"))
+        self.assertEqual(self.kinds(item_id=item["id"]), ["ask", "question"])
+
+    def test_posting_off_at_intake_and_turning_it_on_later_sends_no_old_ask(self) -> None:
+        off = self.channel(post=False)
+        fake = FakeDriver(self.cfg)
+        self.tick(fake, [off])
+        item = items.item_by_ref(NAME, THREAD)
+        self.question("intake", item_id=item["id"], by="runner")
+        self.tick(fake, [off])
+        self.assertEqual(off.sent, [])
+        self.assertEqual(self.lines(paths.posts()), [])
+        on = self.channel(post=True)
+        for _ in range(2):
+            self.tick(fake, [on])
+        self.assertEqual(on.sent, [])
+
+    def test_after_a_drop_in_the_thread_nothing_more_is_posted(self) -> None:
         channel = self.channel(post=True)
         fake = FakeDriver(self.cfg)
         self.tick(fake, [channel])
         item = items.item_by_ref(NAME, THREAD)
         self.question("intake", item_id=item["id"], by="runner")
+        self.tick(fake, [channel])
+        self.assertEqual(len(channel.sent), 2)
+        channel.replies.append(self.reply("drop", ref="1700.30"))
+        for _ in range(3):
+            self.tick(fake, [channel])
+        self.assertEqual(len(channel.sent), 2)
+        self.assertEqual(self.end_of(item["ask_id"])["key"], "drop")
+        self.assertFalse(channel.post(item, "ask", "later", "More news."))
+        self.assertEqual(len(channel.sent), 2)
+
+    def test_a_drop_on_the_page_is_told_in_the_thread_once_and_then_nothing(self) -> None:
+        channel = self.channel(post=True)
+        fake = FakeDriver(self.cfg)
+        self.tick(fake, [channel])
+        item = items.item_by_ref(NAME, THREAD)
+        self.assertEqual(server.answer({"ask_id": item["ask_id"], "key": "drop"})[0], 200)
+        for _ in range(3):
+            self.tick(fake, [channel])
+        self.assertEqual(self.texts(channel)[1:], [f"Dropped on the page.\nNow: stopped.\nPosted by EV {ev.version()}"])
+        self.assertFalse(channel.post(item, "ask", "later", "More news."))
+
+    def test_accept_20_in_the_thread_after_the_intake_post_starts_the_project(self) -> None:
+        """The thread's own accept is not echoed back ("Accepted as project" comes from the same surface)."""
+        channel = self.channel(post=True)
+        fake = FakeDriver(self.cfg, [self.status_turn("waiting")])
+        self.tick(fake, [channel])
+        self.assertEqual(len(channel.sent), 1)
+        channel.replies.append(self.reply("accept 20", ref="1700.31"))
         for _ in range(2):
             self.tick(fake, [channel])
-        self.assertEqual(channel.sent, [])
-        self.assertEqual(self.kinds(item_id=item["id"]), ["question"])
+        item = items.item_by_ref(NAME, THREAD)
+        end = self.end_of(item["ask_id"])
+        self.assertEqual((end["key"], end["budget_usd"], end["via"]), ("accept", 20, NAME))
+        self.assertEqual(self.project()["state"], "run")
+        self.assertEqual(self.kinds(item_id=item["id"])[:2], ["ask", "accepted"])
+        self.assertEqual([t for t in self.texts(channel) if t.startswith("Accepted as project")], [])
+        ask = self.question()
+        self.tick(fake, [channel])
+        self.assertTrue(self.texts(channel)[-1].startswith(f"Question {ask['id']}: "))
 
     def test_events_of_another_gates_item_are_not_posted_here(self) -> None:
-        channel = self.channel(post=True)
+        channel = FakeChannel({**GATE, "post": True}, self.cfg)
         fake = self.started([self.status_turn("waiting")])
         self.question()
         for _ in range(2):
@@ -915,3 +1003,215 @@ class FanOut(FollowCase):
 if __name__ == "__main__":
     import unittest
     unittest.main()
+
+
+class RecordsHelper(FollowCase):
+    """Another person's question in a project's thread: feedback, and one answer from EV's records by a call
+    with no tools. The text never reaches the PI."""
+
+    ASKED = "Lee here: what did you find about span 2 so far?"
+    ANSWER = "EV has no record of that yet."
+
+    def setup_project(self, post: bool = True, helper=None) -> tuple[FakeChannel, FakeDriver]:
+        start = self.status_turn("waiting")
+        fake_entry = by_purpose(start=start, records=helper or self.ANSWER)
+        channel, fake = self.channel_project(post=post, script=[fake_entry] * 60)
+        self.assertEqual(items.add_finding("p1", "Span 1 is within the limit.", "strong", "notes/findings.md:1",
+                                           "pi")[0], 200)
+        return channel, fake
+
+    def ask(self, channel: FakeChannel, fake: FakeDriver, text: str = ASKED, ref: str = "1700.40") -> None:
+        channel.replies.append(self.reply(text, author_id="U0009", author="Lee", ref=ref))
+        self.tick(fake, [channel])
+
+    def helper_calls(self, fake: FakeDriver) -> list[dict]:
+        return [c for c in fake.calls if c["purpose"].startswith(runner.RECORDS_PURPOSE)]
+
+    def test_a_question_of_another_person_is_feedback_and_one_answer_from_the_records(self) -> None:
+        channel, fake = self.setup_project()
+        self.ask(channel, fake)
+        for _ in range(2):
+            self.tick(fake, [channel])
+        self.assertEqual([f["text"] for f in items.feedback()], [self.ASKED])
+        answers = [t for t in self.texts(channel) if t.startswith(runner.RECORDS_LABEL)]
+        self.assertEqual(len(answers), 1)
+        self.assertRegex(answers[0], r"^From EV's records:\n" + re.escape(self.ANSWER) + r"\nNow: [a-z ]+\.\n"
+                         r"Posted by EV " + re.escape(ev.version()) + "$")
+        posted = [r for r in (json.loads(line) for line in self.lines(paths.posts())) if r["kind"] == "answer"]
+        self.assertEqual({r["ask_id"] for r in posted}, {"1700.40"})
+        self.assertEqual([m for m in items.chat("p1")], [])
+        calls = self.helper_calls(fake)
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(calls[0]["kind"], "one_shot")
+        self.assertEqual(calls[0]["opts"], driver_module.records_opts(self.cfg))
+        prompt = calls[0]["prompt"]
+        self.assertIn("```text\n" + self.ASKED + "\n```", prompt)
+        self.assertIn('"claim": "Span 1 is within the limit."', prompt)
+        self.assertNotIn("notes/findings.md", prompt)
+        self.assertIn("EV has no record of that yet.", prompt)
+        for call in fake.calls:
+            if call is not calls[0]:
+                self.assertNotIn("span 2", call["prompt"])
+        self.assertEqual([t for t in driver_module.turns().values()
+                          if str(t.get("purpose", "")).startswith(runner.RECORDS_PURPOSE)][0]["ok"], True)
+
+    def test_the_text_never_reaches_a_pi_prompt_also_after_more_turns(self) -> None:
+        channel, fake = self.setup_project()
+        self.ask(channel, fake)
+        channel.replies.append(self.reply("Please go on.", ref="1700.41"))
+        for _ in range(3):
+            self.tick(fake, [channel])
+        pi = [c for c in fake.calls if c["kind"] != "one_shot"]
+        self.assertTrue(any(c["purpose"].startswith("chat:") for c in pi))
+        for call in pi:
+            self.assertNotIn("span 2", call["prompt"])
+            self.assertNotIn("Lee", call["prompt"])
+
+    def test_at_most_the_cap_of_answers_per_thread_in_an_hour(self) -> None:
+        channel, fake = self.setup_project()
+        cap = runner.RECORDS_PER_THREAD
+        self.assertEqual((cap, runner.RECORDS_WINDOW_SECONDS), (3, 3600))
+        with self.assertLogs("ev.runner", "WARNING") as logs:
+            for n in range(cap + 1):
+                self.ask(channel, fake, f"Question number {n}?", ref=f"1700.5{n}")
+        self.assertEqual(len(self.helper_calls(fake)), cap)
+        self.assertEqual(len(items.feedback()), cap + 1)
+        self.assertEqual(len([t for t in self.texts(channel) if t.startswith(runner.RECORDS_LABEL)]), cap)
+        self.assertEqual(len([line for line in logs.output if "cap of 3" in line]), 1)
+
+    def test_no_helper_call_before_acceptance(self) -> None:
+        channel = self.channel(post=True)
+        fake = FakeDriver(self.cfg, [by_purpose(records=self.ANSWER)] * 10)
+        self.tick(fake, [channel])
+        self.ask(channel, fake)
+        self.assertEqual(self.helper_calls(fake), [])
+        self.assertEqual([f["text"] for f in items.feedback()], [self.ASKED])
+        item = items.item_by_ref(NAME, THREAD)
+        runner._offer_records(self.cfg, fake, channel, self.pool, item, self.reply("Why?", "U0009", "Lee", "1700.49"))
+        self.assertEqual(self.helper_calls(fake), [])
+
+    def test_no_helper_call_when_posting_is_off(self) -> None:
+        channel, fake = self.setup_project(post=False)
+        self.ask(channel, fake)
+        self.assertEqual(self.helper_calls(fake), [])
+        self.assertEqual([f["text"] for f in items.feedback()], [self.ASKED])
+
+    def test_a_failed_helper_call_posts_nothing_and_logs_one_error(self) -> None:
+        channel, fake = self.setup_project(helper=lambda call: Turn(ok=False, error="boom"))
+        with self.assertLogs("ev.runner", "ERROR") as logs:
+            self.ask(channel, fake)
+        self.assertEqual(len(self.helper_calls(fake)), 1)
+        self.assertEqual(len([line for line in logs.output if "records helper failed" in line]), 1)
+        self.assertEqual([t for t in self.texts(channel) if t.startswith(runner.RECORDS_LABEL)], [])
+        self.assertNotIn("answer", [json.loads(line)["kind"] for line in self.lines(paths.posts())])
+        self.assertEqual([f["text"] for f in items.feedback()], [self.ASKED])
+
+    def test_the_owners_reply_is_still_chat_and_gets_no_helper_call(self) -> None:
+        channel, fake = self.setup_project()
+        channel.replies.append(self.reply("How is span 2?", ref="1700.42"))
+        self.tick(fake, [channel])
+        self.assertEqual(self.helper_calls(fake), [])
+        self.assertEqual([m["text"] for m in items.chat("p1") if m["from"] == "owner"], ["How is span 2?"])
+
+
+class FindingsAtClose(FollowCase):
+    """Owner ruling 2026-12-03: no finding text in a thread unless a milestone (a loop step) or the project
+    closed. A close post carries the findings of that step, whole, never their source."""
+
+    SOURCE = "notes/findings.md:1"
+
+    def find(self, text: str, sure: str = "strong") -> None:
+        self.assertEqual(items.add_finding("p1", text, sure, self.SOURCE, "pi")[0], 200)
+
+    def step(self, fake: FakeDriver, channel: FakeChannel, at: int) -> None:
+        self.write_status("p1", state="waiting", step_boundary=True, next="read the gauge")
+        os.utime(paths.status("p1"), (at, at))
+        self.tick(fake, [channel])
+
+    def closes(self, channel: FakeChannel, start: str) -> list[str]:
+        return [t for t in self.texts(channel) if t.startswith(start)]
+
+    def test_a_finding_while_the_project_runs_posts_only_the_short_line(self) -> None:
+        channel, fake = self.channel_project()
+        self.find("The tide is late at the north pier.")
+        self.tick(fake, [channel])
+        found = [t for t in self.texts(channel) if t.startswith("A finding was recorded")]
+        self.assertEqual(found, [f"A finding was recorded (sure: strong).\nNow: waits for a decision.\n"
+                                 f"Posted by EV {ev.version()}"])
+
+    def test_a_step_close_posts_the_claims_since_the_last_close_once(self) -> None:
+        channel, fake = self.channel_project()
+        self.find("The tide is late at the north pier.")
+        self.find("The gauge reads 3 cm high.", "moderate")
+        now = int(time.time())
+        self.step(fake, channel, now + 10)
+        for _ in range(2):
+            self.tick(fake, [channel])
+        steps = self.closes(channel, "A loop step closed.")
+        self.assertEqual(len(steps), 1)
+        self.assertEqual(steps[0], "\n".join([
+            "A loop step closed.", "Findings:", "- The tide is late at the north pier. (sure: strong)",
+            "- The gauge reads 3 cm high. (sure: moderate)", "Now: waits for a decision.",
+            f"Posted by EV {ev.version()}"]))
+        self.find("Span 1 is within the limit.")
+        self.step(fake, channel, now + 20)
+        steps = self.closes(channel, "A loop step closed.")
+        self.assertEqual(len(steps), 2)
+        self.assertIn("- Span 1 is within the limit. (sure: strong)", steps[1])
+        self.assertNotIn("north pier", steps[1])
+        for text in self.texts(channel):
+            self.assertNotIn(self.SOURCE, text)
+            self.assertNotIn("notes/findings.md", text)
+
+    def test_done_posts_the_findings_since_the_last_step(self) -> None:
+        channel, fake = self.channel_project()
+        self.find("The tide is late at the north pier.")
+        self.step(fake, channel, int(time.time()) + 10)
+        self.find("Span 1 is within the limit.")
+        items.add_event("", "p1", "done", "The project is done.", items.RUNNER)
+        self.tick(fake, [channel])
+        done = self.closes(channel, "The project is done.")
+        self.assertEqual(len(done), 1)
+        self.assertTrue(done[0].startswith("The project is done.\nFindings:\n- Span 1 is within the limit. "
+                                           "(sure: strong)\nNow: "))
+        self.assertNotIn("north pier", done[0])
+
+    def test_a_stopped_project_posts_its_findings_like_done(self) -> None:
+        channel, fake = self.channel_project()
+        self.find("The tide is late at the north pier.")
+        self.tick(fake, [channel])
+        stopped = next(a for a in rows.read_all()[0] if a["kind"] == "stopped")
+        status, end = server.answer({"ask_id": stopped["id"], "key": "stop", "reason": "Enough for now."})
+        self.assertEqual(status, 200, end)
+        for _ in range(2):
+            self.tick(fake, [channel])
+        posts = self.closes(channel, "The project stopped.")
+        self.assertEqual(len(posts), 1)
+        self.assertIn("\nFindings:\n- The tide is late at the north pier. (sure: strong)\nNow: stopped.", posts[0])
+
+    def test_findings_that_do_not_fit_are_counted_and_none_is_cut(self) -> None:
+        channel, fake = self.channel_project()
+        claims = [f"Claim {n}: " + "x" * 560 + "." for n in range(8)]
+        for claim in claims:
+            self.find(claim)
+        self.step(fake, channel, int(time.time()) + 10)
+        post = self.closes(channel, "A loop step closed.")[0]
+        lines = post.splitlines()
+        whole = [line for line in lines if line.startswith("- Claim")]
+        self.assertGreater(len(whole), 0)
+        self.assertLess(len(whole), 8)
+        self.assertEqual(whole, [f"- {c} (sure: strong)" for c in claims[:len(whole)]])
+        self.assertEqual(lines[-3], f"{8 - len(whole)} more on the page: http://127.0.0.1:{self.cfg['port']}/")
+        self.assertLessEqual(len(post), base.MAX_POST + len(f"\nPosted by EV {ev.version()}"))
+        self.assertTrue(lines[-2].startswith("Now: "))
+
+    def test_a_finding_from_before_the_upgrade_is_never_posted(self) -> None:
+        channel, fake = self.channel_project()
+        rows.append(paths.findings(), {"project": "p1", "text": "An old claim.", "sure": "weak",
+                                       "source": self.SOURCE, "by": "pi", "at": rows.now()})
+        items.add_event("", "p1", "finding", "A finding was recorded (sure: weak).", items.AGENT)
+        self.find("A new claim.")
+        self.step(fake, channel, int(time.time()) + 10)
+        post = self.closes(channel, "A loop step closed.")[0]
+        self.assertNotIn("An old claim.", post)
+        self.assertIn("- A new claim. (sure: strong)", post)

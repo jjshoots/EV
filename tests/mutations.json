@@ -1284,16 +1284,10 @@
   "replace": "if False:\n            return False"
  },
  {
-  "test": "tests.test_channels.PostOn.test_post_to_a_live_intake_is_refused",
-  "file": "ev/channels/base.py",
-  "find": "        if end is None or end.get(\"end\") != \"answer\" or end.get(\"key\") != \"accept\":\n            return None",
-  "replace": "        if False:\n            return None"
- },
- {
   "test": "tests.test_channels.PostOn.test_post_to_a_dropped_intake_is_refused",
   "file": "ev/channels/base.py",
-  "find": "        if end is None or end.get(\"end\") != \"answer\" or end.get(\"key\") != \"accept\":\n            return None",
-  "replace": "        if False:\n            return None"
+  "find": "        if end is None or (end.get(\"end\") == \"answer\" and end.get(\"key\") == \"accept\") or kind == \"dropped\":\n            return stored\n        return None",
+  "replace": "        return stored"
  },
  {
   "test": "tests.test_channels.PostOn.test_same_post_key_is_sent_once_with_the_version_line",
@@ -1352,8 +1346,8 @@
  {
   "test": "tests.test_channels.Replies.test_page_answer_first_then_channel_answer_is_ignored",
   "file": "ev/channels/base.py",
-  "find": "extra=extra or None, **who)\n        if status == 200:\n            return \"answered\", \"\", item, \"\", True\n        if status == 409:",
-  "replace": "extra=extra or None, **who)\n        if status == 200:\n            return \"answered\", \"\", item, \"\", True\n        if False:"
+  "find": "extra=extra or None, **who)\n        if status == 200:\n            return \"answered\", \"\", item, \"\", True, False\n        if status == 409:",
+  "replace": "extra=extra or None, **who)\n        if status == 200:\n            return \"answered\", \"\", item, \"\", True, False\n        if False:"
  },
  {
   "test": "tests.test_channels.Replies.test_reply_in_an_unknown_thread_is_ignored",
@@ -1370,8 +1364,8 @@
  {
   "test": "tests.test_channels.Replies.test_end_ask_503_is_retry_and_unmarked",
   "file": "ev/channels/base.py",
-  "find": "            return \"question\", QUESTION_REASON, item, ask[\"id\"], True\n        if status == 503:\n            return \"retry\", \"\", None, \"\", False",
-  "replace": "            return \"question\", QUESTION_REASON, item, ask[\"id\"], True\n        if status == 503:\n            return \"ignored\", \"\", None, \"\", True"
+  "find": "            return \"question\", QUESTION_REASON, item, ask[\"id\"], True, False\n        if status == 503:\n            return \"retry\", \"\", None, \"\", False, False",
+  "replace": "            return \"question\", QUESTION_REASON, item, ask[\"id\"], True, False\n        if status == 503:\n            return \"ignored\", \"\", None, \"\", True, False"
  },
  {
   "test": "tests.test_channels.Replies.test_owner_id_with_a_space_is_the_owner",
@@ -3058,5 +3052,83 @@
   "file": "ev/channels/base.py",
   "find": "            if any((r[\"gate\"], r[\"thread\"], r[\"kind\"], r[\"ask_id\"]) == key for r in found):",
   "replace": "            if False:"
+ },
+ {
+  "test": "tests.test_channels.PostOn.test_after_a_drop_only_the_dropped_post_is_sent",
+  "file": "ev/channels/base.py",
+  "find": "or kind == \"dropped\":",
+  "replace": "or kind != \"\":"
+ },
+ {
+  "test": "tests.test_channels.PostOn.test_a_post_for_an_item_that_is_not_stored_is_refused",
+  "file": "ev/channels/base.py",
+  "find": "        if stored is None or not stored.get(\"ask_id\"):\n            return None\n        _asks, decisions, bad",
+  "replace": "        if stored is None:\n            stored = dict(item, ask_id=\"\")\n        _asks, decisions, bad"
+ },
+ {
+  "test": "tests.test_followups.FanOut.test_posting_off_at_intake_and_turning_it_on_later_sends_no_old_ask",
+  "file": "ev/runner.py",
+  "find": "    _set_cursor(name, str(fresh[-1][\"id\"]))\n\n\ndef tick",
+  "replace": "    if channel.gate.get(\"post\") is True:\n        _set_cursor(name, str(fresh[-1][\"id\"]))\n\n\ndef tick"
+ },
+ {
+  "test": "tests.test_followups.RecordsHelper.test_no_helper_call_when_posting_is_off",
+  "file": "ev/runner.py",
+  "find": "    if channel.gate.get(\"post\") is not True:\n        return\n    project = next(",
+  "replace": "    project = next("
+ },
+ {
+  "test": "tests.test_followups.RecordsHelper.test_no_helper_call_before_acceptance",
+  "file": "ev/runner.py",
+  "find": "    if not project:\n        return\n    thread = str(item.get(\"ref\", \"\"))",
+  "replace": "    thread = str(item.get(\"ref\", \"\"))"
+ },
+ {
+  "test": "tests.test_channels.Replies.test_records_hook_gets_only_another_persons_non_answer_on_a_project",
+  "file": "ev/channels/base.py",
+  "find": "records = outcome == \"feedback\" and project is not None and not owner",
+  "replace": "records = outcome == \"feedback\" and not owner"
+ },
+ {
+  "test": "tests.test_followups.RecordsHelper.test_at_most_the_cap_of_answers_per_thread_in_an_hour",
+  "file": "ev/runner.py",
+  "find": "    if _records_used(channel.name, thread) >= RECORDS_PER_THREAD:",
+  "replace": "    if False:"
+ },
+ {
+  "test": "tests.test_driver.OptionSets.test_records_set_holds_no_tool_at_all",
+  "file": "ev/driver.py",
+  "find": "    return SessionOpts(model=cfg.get(\"model\", \"\"), permission_mode=\"dontAsk\", mcp=\"none\", tools=\"\")",
+  "replace": "    return SessionOpts(model=cfg.get(\"model\", \"\"), permission_mode=\"dontAsk\", mcp=\"inherit\", tools=None)"
+ },
+ {
+  "test": "tests.test_followups.FindingsAtClose.test_a_step_close_posts_the_claims_since_the_last_close_once",
+  "file": "ev/runner.py",
+  "find": "(sure: {f['sure']})\" for f in findings_of_close(event)]",
+  "replace": "(sure: {f['sure']}) {f['source']}\" for f in findings_of_close(event)]"
+ },
+ {
+  "test": "tests.test_followups.FindingsAtClose.test_a_step_close_posts_the_claims_since_the_last_close_once",
+  "file": "ev/runner.py",
+  "find": "if e[\"id\"] > since and e[\"kind\"] == \"finding\"",
+  "replace": "if e[\"kind\"] == \"finding\""
+ },
+ {
+  "test": "tests.test_followups.FindingsAtClose.test_findings_that_do_not_fit_are_counted_and_none_is_cut",
+  "file": "ev/runner.py",
+  "find": "            lines.append(more(len(found) - place))\n            break",
+  "replace": "            lines.append(line[:room])\n            break"
+ },
+ {
+  "test": "tests.test_followups.FindingsAtClose.test_a_finding_from_before_the_upgrade_is_never_posted",
+  "file": "ev/runner.py",
+  "find": "    rows_of = [f for f in items.findings() if f.get(\"project\") == project]\n",
+  "replace": "    rows_of = [f for f in items.findings() if f.get(\"project\") == project]\n    places = list(range(1, len(rows_of) + 1))\n"
+ },
+ {
+  "test": "tests.test_followups.FanOut.test_a_new_item_gets_its_intake_ask_in_its_thread_once",
+  "file": "ev/items.py",
+  "find": "    if status == 200 and announce:",
+  "replace": "    if False:"
  }
 ]

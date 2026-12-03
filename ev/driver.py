@@ -453,6 +453,12 @@ def slack_post_opts(cfg: dict) -> SessionOpts:
                        mcp="inherit", tools="")
 
 
+def records_opts(cfg: dict) -> SessionOpts:
+    """The fixed records-helper set: no tools at all (no built-in tool, no allow rule), no MCP, project
+    settings only. Its whole input is the prompt; it can read no file and send nothing."""
+    return SessionOpts(model=cfg.get("model", ""), permission_mode="dontAsk", mcp="none", tools="")
+
+
 def is_turn_process(pid: int) -> bool:
     """True when this pid is alive, leads its own process group (a turn is started in a new session) and its
     command line runs `claude`. A recorded pid can be reused by another program after a crash or a reboot:

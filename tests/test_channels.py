@@ -7,7 +7,7 @@ from ev import asks, channels, config, items, paths, rows
 from ev.channels import base, slack
 from ev.channels.base import FakeChannel, Item, Reply, handle_reply, parse_answer
 from ev.driver import FakeDriver, Turn
-from tests.fakes import EvCase, good_intake
+from tests.fakes import EvCase, good_intake, make_repo
 
 CHANNEL = "C0000000001"
 OWNER = "U0000000001"
@@ -114,6 +114,15 @@ class ChannelCase(EvCase):
         self.assertEqual(status, 200, project)
         return item, ask, project
 
+    def accepted_from(self, item: dict) -> dict:
+        """Accept the intake ask of this item on the page; its project."""
+        status, answer = rows.end_ask(item["ask_id"], "answer", "accept", "", by="owner", via="page")
+        self.assertEqual(status, 200, answer)
+        ask = next(a for a in rows.read_all()[0] if a["id"] == item["ask_id"])
+        status, project = items.accept(ask, answer, self.cfg)
+        self.assertEqual(status, 200, project)
+        return project
+
     def project_ask(self, project: str, kind: str = "stopped", level: str = "interrupt") -> dict:
         status, row = asks.add(asks.runner_ask(project, kind, "The run stopped. Go on?", "No status came in.",
                                                level=level))
@@ -142,11 +151,30 @@ class PostOff(ChannelCase):
 class PostOn(ChannelCase):
     post = True
 
-    def test_post_to_a_live_intake_is_refused(self) -> None:
+    def test_post_to_a_live_intake_is_sent(self) -> None:
         item, ask = self.item()
-        self.assertFalse(self.channel.post(item, "accepted", ask["id"], "Started."))
+        self.assertTrue(self.channel.post(item, "ask", ask["id"], "Start this research?"))
+        self.assertEqual(self.channel.sent, [(PARENT_TS, f"Start this research?\nPosted by EV {ev.version()}")])
+
+    def test_after_a_drop_only_the_dropped_post_is_sent(self) -> None:
+        item, ask = self.item()
+        self.assertEqual(rows.end_ask(ask["id"], "answer", "drop", "", by="owner", via="page")[0], 200)
+        self.assertFalse(self.channel.post(item, "question", ask["id"], "Which repo?"))
+        self.assertTrue(self.channel.post(item, "dropped", ask["id"], "Dropped on the page."))
+        self.assertEqual([text.splitlines()[0] for _, text in self.channel.sent], ["Dropped on the page."])
+
+    def test_a_post_for_an_item_that_is_not_stored_is_refused(self) -> None:
+        self.assertFalse(self.channel.post({"gate": GATE, "ref": "1.000009"}, "ask", "x", "Hello."))
         self.assertEqual(self.channel.sent, [])
         self.assertFalse(paths.posts().exists())
+
+    def test_the_repo_question_before_acceptance_reaches_the_thread(self) -> None:
+        other = make_repo(self.tmp, "second")
+        cfg = {**self.cfg, "repos": [str(self.repo), str(other)]}
+        item, ask = self.item()
+        self.assertEqual(handle_reply(self.channel, self.reply("accept 20"), cfg), "question")
+        self.assertEqual(self.channel.sent, [(PARENT_TS, f"{base.QUESTION_REPO}\nPosted by EV {ev.version()}")])
+        self.assertEqual(self.decisions(), [])
 
     def test_post_to_a_dropped_intake_is_refused(self) -> None:
         item, ask = self.item()
@@ -162,7 +190,7 @@ class PostOn(ChannelCase):
         self.assertEqual(len(self.channel.sent), 1)
         thread, text = self.channel.sent[0]
         self.assertEqual(thread, PARENT_TS)
-        self.assertEqual(ev.version(), "0.2.0")
+        self.assertEqual(ev.version(), "0.3.0")
         self.assertEqual(text.splitlines()[-1], f"Posted by EV {ev.version()}")
         self.assertEqual(text.splitlines()[0], "Started.")
         found = self.posts()
@@ -257,6 +285,19 @@ class Replies(ChannelCase):
         found = items.chat(project["id"])
         self.assertEqual([(c["from"], c["text"], c["state"]) for c in found],
                          [("owner", "look at the south pier too", "queued")])
+
+    def test_records_hook_gets_only_another_persons_non_answer_on_a_project(self) -> None:
+        offered = []
+        item, _ask = self.item()
+        hook = lambda found, reply: offered.append(reply.ref)
+        self.assertEqual(handle_reply(self.channel, self.reply("what is this?", "U0000000002", "Ben", "1.1"),
+                                      self.cfg, hook), "feedback")
+        self.assertEqual(offered, [])
+        self.accepted_from(item)
+        self.assertEqual(handle_reply(self.channel, self.reply("how far along?", "U0000000002", "Ben", "1.2"),
+                                      self.cfg, hook), "feedback")
+        self.assertEqual(handle_reply(self.channel, self.reply("go on", ref="1.3"), self.cfg, hook), "chat")
+        self.assertEqual(offered, ["1.2"])
 
     def test_owner_non_answer_before_a_project_is_feedback(self) -> None:
         self.item()
@@ -557,21 +598,21 @@ class SlackChannel(ChannelCase):
         with self.assertLogs("ev.slack", "ERROR"):
             self.assertEqual(channel.read_replies([PARENT_TS], "{}"), ([], "{}"))
 
-    def send(self, text: str = "Started.\nPosted by EV 0.2.0", is_error: bool = False, **changes) -> dict:
+    def send(self, text: str = "Started.\nPosted by EV 0.3.0", is_error: bool = False, **changes) -> dict:
         tool_input = {"channel_id": CHANNEL, "thread_ts": PARENT_TS, "message": text, **changes}
         return {"type": "tool_result", "tool_name": SEND, "is_error": is_error, "tool_input": tool_input,
                 "content": "sent"}
 
     def posted(self, *results, ok: bool = True) -> tuple[bool, FakeDriver]:
         channel, driver = self.slack(Turn(ok=ok, tool_results=list(results)))
-        return channel._post(PARENT_TS, "Started.\nPosted by EV 0.2.0"), driver
+        return channel._post(PARENT_TS, "Started.\nPosted by EV 0.3.0"), driver
 
     def test_post_uses_the_post_set_and_holds_only_the_given_text(self) -> None:
         sent, driver = self.posted(self.send())
         self.assertTrue(sent)
         call = driver.calls[0]
         self.assertEqual(tuple(call["opts"].allowed_tools), (SEND,))
-        self.assertIn("Started.\nPosted by EV 0.2.0", call["prompt"])
+        self.assertIn("Started.\nPosted by EV 0.3.0", call["prompt"])
         self.assertIn(PARENT_TS, call["prompt"])
 
     def test_post_is_false_when_the_send_result_is_an_error(self) -> None:
@@ -594,7 +635,7 @@ class SlackChannel(ChannelCase):
 
     def test_post_is_false_when_the_text_was_reworded(self) -> None:
         with self.assertLogs("ev.slack", "ERROR"):
-            self.assertFalse(self.posted(self.send("Started!\nPosted by EV 0.2.0"))[0])
+            self.assertFalse(self.posted(self.send("Started!\nPosted by EV 0.3.0"))[0])
 
     def test_post_is_false_for_two_sends(self) -> None:
         with self.assertLogs("ev.slack", "ERROR"):

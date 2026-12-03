@@ -58,6 +58,7 @@ RUNNER = "runner"
 SURFACE_NAMES = {PAGE: "Page", CLAUDE: "Claude", AGENT: "Agent", RUNNER: "EV", "cli": "Command"}
 NOW = ("waits for acceptance", "running", "waits for a decision", "waits for a reply", "done", "stopped")
 CHAT_MIRROR = "The owner and the agent talked on the page."
+FINDING_REF = "finding:"
 
 
 def _text(value) -> str:
@@ -122,18 +123,24 @@ def _intake_ask(item: dict, question: str, usd: float) -> dict:
     }
 
 
-def _write_intake(item: dict, question: str, usd: float) -> tuple[int, dict]:
-    """Write the intake ask of an item row that exists. Fixes the item's ask_id when it differs."""
+def _write_intake(item: dict, question: str, usd: float, announce: bool = False) -> tuple[int, dict]:
+    """Write the intake ask of an item row that exists; with `announce`, also its event (kind `ask`, from the
+    runner, so that the item's own thread is told). Fixes the item's ask_id when it differs. Under the lock."""
     status, row = asks.add(_intake_ask(item, question, usd))
     if status == 200 and row["id"] != item.get("ask_id"):
         rows.append(paths.items(), {**item, "ask_id": row["id"], "at": rows.now()})
+    if status == 200 and announce:
+        add_event(item["id"], "", "ask", f"A new request waits for acceptance: {row['id']}.", RUNNER, row["id"])
     return status, row
 
 
-def add_item_with_intake(item: dict, question: str = "", budget_usd=None) -> tuple[int, dict]:
+def add_item_with_intake(item: dict, question: str = "", budget_usd=None,
+                         announce: bool = False) -> tuple[int, dict]:
     """Append an item and its intake ask under one lock. A second call for the same gate + ref is 409 with the
     first ask's id; when the item row exists with no intake ask, the ask is written and returned with 200.
-    An item may name a `repo`: the page offers it first, and accept uses it when the answer names none."""
+    An item may name a `repo`: the page offers it first, and accept uses it when the answer names none.
+    `announce` (the runner, for an item of a channel) also writes the intake ask's event under the same lock,
+    so that the fan-out asks it in the item's thread. A gate with no thread (manual, claude) does not."""
     if not isinstance(item, dict):
         return 400, {"error": "item: must be an object."}
     gate, ref = _text(item.get("gate")), _text(item.get("ref"))
@@ -171,7 +178,7 @@ def add_item_with_intake(item: dict, question: str = "", budget_usd=None) -> tup
             if ask is not None:
                 return 409, {"error": f"An item with gate {gate} and ref {ref} exists. Nothing was written.",
                              "ask_id": ask["id"]}
-            return _write_intake(first, question, usd)
+            return _write_intake(first, question, usd, announce)
         used = [int(i["id"][5:]) for i in known if re.fullmatch(r"item-\d+", i["id"])]
         row = {"id": f"item-{max(used, default=0) + 1}", "gate": gate, "ref": ref,
                "author_id": item.get("author_id", ""), "author": item.get("author", ""), "text": text,
@@ -183,7 +190,7 @@ def add_item_with_intake(item: dict, question: str = "", budget_usd=None) -> tup
             return 400, {"error": "Refused, nothing was written: " + "; ".join(why), "problems": why}
         row["at"] = rows.now()
         rows.append(paths.items(), row)
-        return _write_intake(row, question, usd)
+        return _write_intake(row, question, usd, announce)
 
 
 def resolve_repo(cfg: dict, repo: str) -> tuple[Path | None, str]:
@@ -290,7 +297,9 @@ def project_by_token(project: str, token: str) -> dict | None:
 
 
 def add_finding(project: str, text: str, sure: str, source: str, by: str) -> tuple[int, dict]:
-    """Append one finding of a project. Returns (status, row or refusal)."""
+    """Append one finding of a project, and its event with the ref `finding:<n>` (n: its place among the
+    project's findings, from 1), so that a close post can name the findings of a step. Returns (status, row
+    or refusal)."""
     text = _text(text)[:MAX_FINDING].strip()
     if not text:
         return 400, {"error": "text: a finding needs a text."}
@@ -305,9 +314,10 @@ def add_finding(project: str, text: str, sure: str, source: str, by: str) -> tup
             return 400, {"error": f"project: no project with the id {project!r}."}
         row = {"project": project, "text": text, "sure": sure, "source": _text(source), "by": _text(by),
                "at": rows.now()}
+        count = len([f for f in findings() if f.get("project") == project])
         rows.append(paths.findings(), row)
         add_event("", project, "finding", f"A finding was recorded (sure: {sure}).",
-                  AGENT if row["by"] == "pi" else "cli")
+                  AGENT if row["by"] == "pi" else "cli", f"{FINDING_REF}{count + 1}")
         return 200, row
 
 
@@ -471,7 +481,7 @@ def add_event(item_id: str, project: str, kind: str, text: str, source_surface: 
 
 def raise_ask(ask: dict, surface: str, replaces: str = "", once: bool = False) -> tuple[int, dict]:
     """asks.add (or asks.add_once), then the event of the new ask (kind `question` or `ask`), under one lock.
-    An intake ask has no event."""
+    An intake ask has no event here (add_item_with_intake writes one for a channel item)."""
     with rows.locked():
         status, row = asks.add_once(ask) if once else asks.add(ask, replaces)
         if status != 200 or row.get("kind") == asks.INTAKE:

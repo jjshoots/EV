@@ -15,7 +15,13 @@ question of an item that is not accepted yet is quoted in the first prompt.
 
 Updates. Every action writes one event (items.add_event) where its row is written. The last step of a tick
 tells each channel the events it has not seen (a cursor per channel in cursors.json), except those that came
-from that channel; the post key of the channel base keeps a post from being sent twice.
+from that channel; the post key of the channel base keeps a post from being sent twice. The intake ask of a
+channel item is such an event (from the runner), so it is asked in the item's thread. A close (step, done,
+stopped) carries the text of the step's findings; nothing else does.
+
+Records helper. Another person's reply on a project's thread that answers nothing is feedback; when the gate
+posts, one tool-less one-shot call answers it from EV's records (records_of), at most RECORDS_PER_THREAD per
+thread per hour. Its text never reaches a PI.
 The state-dir lock is never held across a driver call or a channel call.
 """
 import fcntl
@@ -40,9 +46,17 @@ MAX_FAILS = 2
 MAX_QUESTION = 200
 # An engine limit: at most one "talked on the page" post per item in this many seconds.
 CHAT_MIRROR_SECONDS = 600
+# An engine limit on the owner's quota: at most this many records-helper calls per thread in RECORDS_WINDOW.
+RECORDS_PER_THREAD = 3
+RECORDS_WINDOW_SECONDS = 3600
+RECORDS_PURPOSE = "records:"
+RECORDS_LABEL = "From EV's records:"
+MAX_RECORDS_ROWS = 30
 UNCLEAR_WHY = "The request is too unclear to propose a research question. The answer sets the question."
 NOW_ROOM = 60
 MIRROR_KEY = "mirror:"
+# The events that close a milestone (a loop step) or the project; their post carries the findings' text.
+CLOSE_KINDS = ("step", "done", "stopped")
 ACTIVE = ("start", "run")
 BUSY = "session busy"
 REFUSED = "The driver refused a turn"
@@ -50,6 +64,7 @@ REFUSED = "The driver refused a turn"
 _mem = threading.Lock()
 _turns_in_flight: set = set()
 _picks_in_flight: set = set()
+_records_in_flight: set = set()
 
 
 def _key(name: str) -> tuple[str, str]:
@@ -173,7 +188,7 @@ def _ingest(cfg: dict, driver, channel) -> None:
         item = {"gate": name, "ref": ref, "author_id": str(entry.author_id or ""), "author": str(entry.author or ""),
                 "text": str(entry.text or ""), "link": str(entry.link or "")}
         question, unclear = intake_call(cfg, driver, item["text"]) if cfg.get("decision_skill") else ("", "")
-        status, body = items.add_item_with_intake(item, question=question)
+        status, body = items.add_item_with_intake(item, question=question, announce=True)
         if status == 503:
             log.error("ingest %s: %s; the cursor stays", name, body.get("error"))
             return
@@ -206,15 +221,19 @@ def _open_threads(name: str) -> list[str]:
     return threads
 
 
-def _replies(cfg: dict, channel) -> None:
+def _replies(cfg: dict, driver, channel, pool) -> None:
     threads = _open_threads(channel.name)
     if not threads:
         return
     name = f"replies:{channel.name}"
     found, cursor = channel.read_replies(threads, _cursor(name))
     retry = []
+
+    def on_records(item: dict, reply) -> None:
+        _offer_records(cfg, driver, channel, pool, item, reply)
+
     for reply in found:
-        if channels_module.handle_reply(channel, reply, cfg) == "retry":
+        if channels_module.handle_reply(channel, reply, cfg, on_records) == "retry":
             retry.append(str(reply.ref))
     if retry:
         log.error("replies %s: reply %s left for a later tick; the cursor stays", channel.name, ", ".join(retry))
@@ -664,14 +683,28 @@ def _choice_line(choice: dict) -> str:
     return f"- {choice.get('key', '')}: {choice.get('text', '')} ({cost})"
 
 
+def _intake_hint(ask: dict) -> str:
+    """How to answer an intake ask in the thread, with the budget a bare `accept` grants."""
+    usd = next((c.get("usd") for c in ask.get("choices", []) if isinstance(c, dict) and c.get("key") == "accept"), None)
+    budget = f"${usd:g}" if isinstance(usd, (int, float)) and not isinstance(usd, bool) else "the default"
+    return (f"Reply in this thread: \"accept\" starts it with a {budget} budget, \"accept 20\" starts it with a $20 "
+            f"budget, \"drop\" does not start it.")
+
+
 def ask_post(ask: dict, pick_row: dict | None, port: int) -> str:
-    """The post of a raised ask: its sentence, its choices with cost, the pick, the page. Never source lines."""
+    """The post of a raised ask: its sentence, its choices with cost, the pick, the page. Never source lines.
+    An intake ask also gets its proposed research question and how to answer it in the thread."""
     lines = [f"Ask {ask['id']}: {ask.get('ask', '')}"]
+    intake = ask.get("kind") == asks.INTAKE
+    if intake:
+        lines.append(f"Research question: {ask.get('question', '')}")
     lines += [_choice_line(c) for c in ask.get("choices", []) if isinstance(c, dict)]
     if pick_row and pick_row.get("pick"):
         lines.append(f"Proxy pick: {pick_row['pick']}")
     elif ask.get("pick"):
         lines.append(f"Agent pick: {ask['pick']}")
+    if intake:
+        lines.append(_intake_hint(ask))
     lines.append(f"Answer on the page: http://127.0.0.1:{port}/")
     return "\n".join(lines)
 
@@ -680,6 +713,45 @@ def question_post(ask: dict) -> str:
     """The post of a follow-up question: the question, one line why, and where to reply."""
     why = " ".join(str(ask.get("why_now", "")).split())
     return "\n".join([f"Question {ask['id']}: {ask.get('ask', '')}", f"Why: {why}", "Reply in this thread."])
+
+
+def findings_of_close(event: dict) -> list[dict]:
+    """The findings a close event (step, done, stopped) of a project carries: those whose event came after
+    the project's previous close event and before this one. A finding event with no `finding:<n>` ref (one
+    written before 0.3) names no finding, so no old finding is posted."""
+    project = event.get("project") or ""
+    before = [e for e in items.events(project=project) if e["id"] < event["id"]]
+    since = max((e["id"] for e in before if e["kind"] in CLOSE_KINDS), default=0)
+    places = []
+    for e in before:
+        ref = str(e.get("ref") or "")
+        if e["id"] > since and e["kind"] == "finding" and ref.startswith(items.FINDING_REF):
+            place = ref[len(items.FINDING_REF):]
+            if place.isdigit():
+                places.append(int(place))
+    rows_of = [f for f in items.findings() if f.get("project") == project]
+    return [rows_of[n - 1] for n in sorted(set(places)) if 0 < n <= len(rows_of)]
+
+
+def close_post(event: dict, port: int, room: int) -> str:
+    """The post of a close event: its sentence, then each finding of the step whole (claim and how sure, never
+    its source), as many as fit in `room`; the rest are counted in a last line that points to the page."""
+    lines = [event["text"]]
+    found = [f"- {' '.join(str(f['text']).split())} (sure: {f['sure']})" for f in findings_of_close(event)]
+    if not found:
+        return lines[0]
+    lines.append("Findings:")
+
+    def more(n: int) -> str:
+        return f"{n} more on the page: http://127.0.0.1:{port}/"
+
+    for place, line in enumerate(found):
+        left = len(found) - place - 1
+        if len("\n".join(lines + [line] + ([more(left)] if left else []))) > room:
+            lines.append(more(len(found) - place))
+            break
+        lines.append(line)
+    return "\n".join(lines)
 
 
 def _mirror_due(channel, thread: str) -> bool:
@@ -693,7 +765,9 @@ def _mirror_due(channel, thread: str) -> bool:
 def _event_post(cfg: dict, channel, item: dict, event: dict, live: dict) -> str | None:
     """The body of the post that tells a thread about one event, or None when the event is not for it.
     An ask and a question are built from their ask row while it is live (never source lines); the agent's
-    answer to a reply of this thread is posted whole; page chat is posted as one line with no content."""
+    answer to a reply of this thread is posted whole; page chat is posted as one line with no content. A
+    finding is one short line with no text; a close (a step, done, stopped) carries the text of the findings
+    of that step (owner ruling 2026-12-03: no finding text unless a project or a milestone closed)."""
     kind, ref = event["kind"], str(event.get("ref") or "")
     if kind == "ask":
         ask = live.get(ref)
@@ -709,14 +783,81 @@ def _event_post(cfg: dict, channel, item: dict, event: dict, live: dict) -> str 
         return f"Agent reply:\n{message.get('text', '')}"
     if kind == "chat":
         return event["text"] if event["text"] == items.CHAT_MIRROR and _mirror_due(channel, str(item["ref"])) else None
+    if kind in CLOSE_KINDS and event.get("project"):
+        return close_post(event, cfg.get("port", 8765), channels_module.base.MAX_POST - NOW_ROOM)
     return event["text"]
+
+
+def records_of(project: str) -> dict:
+    """EV's records of one project, built in code for the records helper: the research question, the state
+    line, the events, the findings (claim and how sure) and the open asks' sentences. No source lines, no
+    chat text, no feedback."""
+    row = items.projects().get(project, {})
+    found, decisions, _bad = rows.read_all()
+    return {
+        "question": row.get("question", ""),
+        "now": items.now_state(row.get("item_id", ""), project),
+        "events": [e["text"] for e in items.events(project=project)][-MAX_RECORDS_ROWS:],
+        "findings": [{"claim": f["text"], "sure": f["sure"]} for f in items.findings()
+                     if f.get("project") == project][-MAX_RECORDS_ROWS:],
+        "open_asks": [a.get("ask", "") for a in rows.live_asks(found, decisions) if a.get("project") == project],
+    }
+
+
+def records_prompt(project: str, question: str) -> str:
+    """The records helper's prompt: the records as JSON, the person's question in a fenced data block."""
+    text = (PROMPTS / "records.md").read_text(encoding="utf-8")
+    records = _fence(json.dumps(records_of(project), ensure_ascii=False, indent=2))
+    return text.replace("{records}", records).replace("{question}", _fence(question))
+
+
+def _records_used(gate: str, thread: str) -> int:
+    """Records-helper calls of this thread in the last RECORDS_WINDOW_SECONDS, started or waiting to start."""
+    stem = f"{RECORDS_PURPOSE}{gate}:{thread}:"
+    since = time.time() - RECORDS_WINDOW_SECONDS
+    used = {str(row.get("purpose")) for row in driver_module.turns().values()
+            if str(row.get("purpose", "")).startswith(stem) and _epoch(row.get("started")) >= since}
+    with _mem:
+        used |= {k[1] for k in _records_in_flight if k[0] == str(paths.home()) and k[1].startswith(stem)}
+    return len(used)
+
+
+def _offer_records(cfg: dict, driver, channel, pool, item: dict, reply) -> None:
+    """Another person's reply on a project's thread that is no answer: one records-helper call, when the
+    thread can get its post and the cap allows. The call has no tools; the reply never reaches a PI."""
+    if channel.gate.get("post") is not True:
+        return
+    project = next((p["id"] for p in items.projects().values() if p.get("item_id") == item.get("id")), "")
+    if not project:
+        return
+    thread = str(item.get("ref", ""))
+    if _records_used(channel.name, thread) >= RECORDS_PER_THREAD:
+        log.warning("records helper: cap of %s per hour reached in %s thread %s; reply %s is feedback only",
+                    RECORDS_PER_THREAD, channel.name, thread, reply.ref)
+        return
+    purpose = f"{RECORDS_PURPOSE}{channel.name}:{thread}:{reply.ref}"
+    prompt = records_prompt(project, str(reply.text or "").strip()[:items.MAX_CHAT])
+
+    def job() -> None:
+        turn = driver.one_shot(prompt, purpose, driver_module.records_opts(cfg))
+        text = str(turn.text or "").strip()
+        if not turn.ok or not text:
+            log.error("records helper failed for %s thread %s reply %s: %s", channel.name, thread, reply.ref,
+                      turn.error or "no text")
+            return
+        now = items.now_state(str(item.get("id", "")), project)
+        body = f"{RECORDS_LABEL}\n{text}"[:channels_module.base.MAX_POST - NOW_ROOM]
+        channel.post(item, "answer", str(reply.ref), body + f"\nNow: {now}.")
+
+    _submit(pool, purpose, job, _key(purpose), _records_in_flight)
 
 
 def _fan_out(cfg: dict, channel) -> None:
     """Tell this channel the events it has not seen: each event of an item of this gate that did not come
     from this gate becomes one post in the item's thread, ending with the state line. The cursor moves past
     every event seen, also when posting is off, so that turning posting on later sends no old news. The
-    channel base still holds the post rules (post: true, an accepted item, once per key)."""
+    intake ask of a channel item is an event from the runner, so its own thread gets it. The channel base
+    still holds the post rules (post: true, an item of this gate that is not dropped, once per key)."""
     name = f"events:{channel.name}"
     seen = _cursor(name)
     fresh = items.events(since=int(seen) if seen.isdigit() else 0)
@@ -753,7 +894,7 @@ def tick(cfg: dict, driver, channels: list, pool) -> None:
     for channel in channels:
         _guard(f"ingest {channel.name}", _ingest, cfg, driver, channel)
     for channel in channels:
-        _guard(f"replies {channel.name}", _replies, cfg, channel)
+        _guard(f"replies {channel.name}", _replies, cfg, driver, channel, pool)
     _guard("refresh intake", _refresh_intake, cfg, driver)
     _guard("accept", _accept, cfg)
     _guard("item questions", _close_item_questions)
