@@ -5,6 +5,7 @@ Two files hold the truth of the asks, both append-only:
   decisions.jsonl  the only place an end of an ask exists (an answer, or a withdraw)
 
 read_rows   reads one file and returns (rows, bad lines).
+epoch       an ISO time in epoch seconds; merged_turns folds the rows of turns.jsonl by turn_id.
 locked      the one lock of the state dir; re-entrant in one thread.
 end_ask     appends an answer or a withdraw under the lock, and holds every refusal. An answer to an ask of
             kind `question` is a free text (`text`, no key); every other kind takes a choice key and no text.
@@ -39,6 +40,25 @@ _local = threading.local()
 def now() -> str:
     """Local time with its zone offset, to the second."""
     return datetime.now().astimezone().isoformat(timespec="seconds")
+
+
+def epoch(stamp: Any, default: float | None = 0.0) -> float | None:
+    """An ISO time (as `now()` writes it) in epoch seconds, or `default` when it cannot be read."""
+    try:
+        return datetime.fromisoformat(str(stamp)).timestamp()
+    except (TypeError, ValueError):
+        return default
+
+
+def merged_turns(found: list[dict]) -> dict[str, dict]:
+    """The rows of turns.jsonl folded by turn_id in file order (start, pid, end): {turn_id: merged row}.
+    Rows without a turn_id are skipped."""
+    merged: dict[str, dict] = {}
+    for row in found:
+        turn_id = row.get("turn_id")
+        if turn_id:
+            merged.setdefault(turn_id, {}).update(row)
+    return merged
 
 
 def read_rows(path: Path, need: tuple = ()) -> tuple[list[dict], list[dict]]:
@@ -99,10 +119,12 @@ def locked() -> Iterator[None]:
 
 
 def append(path: Path, row: dict) -> None:
-    """Append one JSON line under the lock, then flush and fsync. When the file ends in a partial line (a kill
-    in the middle of an append), a newline goes first, so that only the partial row is a bad line."""
+    """Append one JSON line under the lock, then flush and fsync. A new file is made with mode 0600. When the file
+    ends in a partial line (a kill in the middle of an append), a newline goes first, so that only the partial
+    row is a bad line."""
     with locked():
         path.parent.mkdir(parents=True, exist_ok=True)
+        paths.private(path)
         lead = ""
         if path.exists() and path.stat().st_size:
             with path.open("rb") as tail:

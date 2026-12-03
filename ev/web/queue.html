@@ -685,12 +685,16 @@ function keepFocus(draw, focusId) {
   if (back && back !== document.activeElement) back.focus();
 }
 const rowTitle = r => titleOf(r.project, r);
+// The project an answer counts under: an answer before acceptance counts under the project its item became;
+// else under its item.
+function answerProject(r) {
+  if (r.project !== "intake") return r.project;
+  const p = (state.projects || []).find(x => x.item_id && x.item_id === r.item_id);
+  return (p && p.id) || r.item_id || "intake";
+}
 function drawAnswers() {
-  // An answer before acceptance counts under the project its item became; else under its item.
-  const keyOf = r => r.project !== "intake" ? r.project
-    : ((state.projects || []).find(p => p.item_id && p.item_id === r.item_id) || {}).id || r.item_id || "intake";
-  const all = (state.answers || []).map(r => { const k = keyOf(r); return { project: k, at: r.at, title: titleOf(k, null) || r.title, item_id: r.item_id, r }; });
-  const list = filterSort(all, asel, sureValues(), rowTitle).map(x => x.r);
+  const all = (state.answers || []).map(r => { const k = answerProject(r); return { project: k, at: r.at, title: titleOf(k, null) || r.title, item_id: r.item_id, answer: r }; });
+  const list = filterSort(all, asel, sureValues(), rowTitle).map(w => w.answer);
   const redraw = id => keepFocus(drawAnswers, id);
   const head = el("div", { class: "sv-head" }, el("h1", null, "Answers"), closeBtn());
   if (!all.length) { $("answersview").replaceChildren(head, el("p", { class: "sv-none" }, "No answers yet.")); return; }
@@ -773,7 +777,7 @@ async function load() {
   loading = true;
   let s;
   try {
-    const r = await fetch("/api/state?project=" + encodeURIComponent(chatProject()), { cache: "no-store" });
+    const r = await fetch("/api/state?project=" + encodeURIComponent(chatProject()), { cache: "no-store", headers: { "X-EV-Token": TOKEN } });
     if (!r.ok) throw new Error();
     s = await r.json();
   } catch (e) {

@@ -6,17 +6,20 @@ It serves two files (queue.html and tokens.css; no folder listing) and three cal
                                   every intake ask and every answer carries a `title` (ev/titles.py).
   POST /api/answer  {ask_id, key, reason, budget_usd?, repo?}: the owner's answer to one live ask. Final.
                     {ask_id, text}: the owner's reply to a follow-up question (an ask of kind `question`).
+                    The answer of a `budget` ask also writes the grant of the chosen choice's usd
+                    (items.budget_grant, the writer of `ev pi answer --budget`; the page is not capped).
   POST /api/chat    {project, text}: one owner chat message to a project's PI (queued).
-Every request passes trusted() first. Every POST also needs the page token in the header X-EV-Token.
-The token is made at start, kept in a 0600 file, and placed in the served page.
-The server writes only through items.end_ask (rows.end_ask and its event), items.add_chat and items.add_event.
+Every request passes trusted() first. Every POST, and every GET of state data (/api/state), also needs the page
+token in the header X-EV-Token (owner ruling 2026-12-03, review call 9: "yes"); only the page and its style sheet
+are served without it. The token is made at start, kept in a 0600 file, and placed in the served page.
+The server writes only through items.end_ask (rows.end_ask and its event), items.add_chat, items.add_event and
+items.budget_grant.
 """
 import hmac
 import json
 import os
 import secrets
 import time
-from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path, PurePath
 from urllib.parse import parse_qs, urlsplit
@@ -73,10 +76,7 @@ def _seconds(at) -> float | None:
     """Epoch seconds of an ISO time or a number; None when it cannot be read."""
     if isinstance(at, (int, float)) and not isinstance(at, bool):
         return float(at)
-    try:
-        return datetime.fromisoformat(str(at)).timestamp()
-    except ValueError:
-        return None
+    return rows.epoch(at, None)
 
 
 def _load_config() -> tuple[dict, list[str]]:
@@ -169,15 +169,15 @@ def current_state(project: str = "") -> dict:
     pick_rows, _ = rows.read_rows(paths.picks(), ("ask_id",))
     picks = rows.latest(pick_rows, "ask_id")
     item_rows = items.items()
-    refreshed = {i["id"]: i["question"] for i in item_rows if i.get("question")}
+    proposed = {i["id"]: i["question"] for i in item_rows if i.get("question")}
     by_item = {i["id"]: i for i in item_rows}
     project_rows = items.projects()
     # One title per project and per item (design section 13): the project's own, else built from the request.
     named = {i["id"]: titles.title_of({}, i, cfg) for i in item_rows}
     named.update({p["id"]: titles.title_of(p, by_item.get(p.get("item_id")), cfg) for p in project_rows.values()})
     for one in live:
-        if one.get("kind") == asks.INTAKE and one.get("item_id") in refreshed:
-            one["question"] = refreshed[one["item_id"]]
+        if one.get("kind") == asks.INTAKE and one.get("item_id") in proposed:
+            one["question"] = proposed[one["item_id"]]
         repo = asks.project_repo(one.get("project", ""))
         for item in one.get("rests_on") or []:
             if isinstance(item, dict) and item.get("type") == "claim":
@@ -254,8 +254,15 @@ def answer(body: dict) -> tuple[int, dict]:
         if given:
             extra["repo"] = str(repo)
     text = body.get("text", "")
-    return items.end_ask(ask_id, "answer", key, str(body.get("reason", "")), by="owner", via=items.PAGE,
-                         extra=extra or None, text=text if isinstance(text, str) else "")
+    status, row = items.end_ask(ask_id, "answer", key, str(body.get("reason", "")), by="owner", via=items.PAGE,
+                                extra=extra or None, text=text if isinstance(text, str) else "")
+    # A budget answer grants the chosen choice's usd, through the same writer as `ev pi answer --budget`.
+    usd = items.budget_choice_usd(ask, key)
+    if status == 200 and usd is not None:
+        grant_status, grant = items.budget_grant(str(ask.get("project", "")), usd)
+        if grant_status != 200:
+            return grant_status, {"error": f"The answer is recorded; the grant was refused: {grant.get('error')}"}
+    return status, row
 
 
 def chat(body: dict) -> tuple[int, dict]:
@@ -298,6 +305,9 @@ class Handler(BaseHTTPRequestHandler):
         parts = urlsplit(self.path)
         path = parts.path
         if path == "/api/state":
+            if not token_ok(self.headers, self.token):
+                self.send_json(403, {"error": "This call needs the page token. Load the page again."})
+                return
             project = parse_qs(parts.query).get("project", [""])[0]
             self.send_json(200, current_state(project))
             return

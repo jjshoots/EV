@@ -362,8 +362,8 @@ TOOLS = {
     },
     "ev_reply": {
         "call": tool_reply,
-        "description": ("Answer one follow-up question that EV or its agent asked about a request that a Claude "
-                        "session made with ev_request. Take ask_id from the `questions` of ev_status. It can "
+        "description": ("Answer one follow-up question that the project's agent asked about a request that a "
+                        "Claude session made with ev_request. Take ask_id from the `questions` of ev_status. It can "
                         "answer only such a question: it cannot answer a decision, accept a request, or reply "
                         "to a question of a request that came from somewhere else. Reply with facts the user "
                         "gave or that you can check; if you do not know, ask the user first. The first reply "
@@ -499,7 +499,7 @@ def _log_setup() -> None:
         if paths.home().is_dir():
             path = paths.log_file("mcp")
             path.parent.mkdir(mode=0o700, exist_ok=True)
-            handler = logging.FileHandler(path, encoding="utf-8")
+            handler = logging.FileHandler(paths.private(path), encoding="utf-8")
             handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(name)s %(message)s"))
     except OSError:
         handler = logging.NullHandler()

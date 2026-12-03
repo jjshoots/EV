@@ -3,8 +3,9 @@
 Each operation is one `driver.one_shot` with a fixed option set: the read set (the connector's read tools
 only) for ingest and replies, the post set (the send tool only) for a post. The prompt says which tool to
 call with which arguments and to reply `done`. Facts come only from `turn.tool_results`, parsed in code;
-the model's text is never read. Anything of the expected tool that does not parse makes the whole
-operation an empty result with the cursor unchanged, and one logged line (fail closed).
+the model's text is never read. Anything of the expected tool that does not parse is dropped with one logged
+line (fail closed): for ingest, the whole read is empty with the cursor unchanged; for replies, per thread,
+that thread gives no replies and keeps its mark, and the threads that parsed are read.
 """
 import json
 import logging
@@ -206,7 +207,7 @@ class SlackViaClaude(Channel):
         self.driver = driver
         self._warned = False
 
-    def reply_epoch(self, reply: Reply) -> float | None:
+    def _reply_epoch(self, reply: Reply) -> float | None:
         """A Slack reply's ref is its message ts: the epoch seconds when it was written."""
         key = ts_key(reply.ref)
         return None if key is None else key[0] + key[1] / 1e6
@@ -247,7 +248,8 @@ class SlackViaClaude(Channel):
         oldest = f"- `oldest`: `{cursor}`\n" if ts_key(cursor) else ""
         prompt = _prompt("slack_ingest.md", {"TOOL": tool, "CHANNEL": self.gate["channel"],
                                              "LIMIT": str(INGEST_LIMIT), "OLDEST_LINE": oldest})
-        turn = self.driver.one_shot(prompt, f"slack ingest {self.name}", driver_module.slack_read_opts(self.cfg))
+        opts = driver_module.slack_read_opts(self.cfg, self.gate["channel"])
+        turn = self.driver.one_shot(prompt, f"slack ingest {self.name}", opts)
         results = self._results(turn, READ_CHANNEL, "ingest")
         if results is None:
             return [], cursor
@@ -285,11 +287,14 @@ class SlackViaClaude(Channel):
         wanted = [every[(start + n) % len(every)] for n in range(count)]
         prompt = _prompt("slack_replies.md", {"TOOL": tool, "CHANNEL": self.gate["channel"],
                                               "THREADS": "\n".join(f"- `{t}`" for t in wanted)})
-        turn = self.driver.one_shot(prompt, f"slack replies {self.name}", driver_module.slack_read_opts(self.cfg))
+        opts = driver_module.slack_read_opts(self.cfg, self.gate["channel"])
+        turn = self.driver.one_shot(prompt, f"slack replies {self.name}", opts)
         results = self._results(turn, READ_THREAD, "replies")
         if results is None:
             return [], cursor
         found: dict[tuple[str, str], Reply] = {}
+        failed: set[str] = set()
+        parsed = 0
         for result in results:
             thread = str(result["tool_input"].get("message_ts", ""))
             if thread not in wanted:
@@ -298,15 +303,22 @@ class SlackViaClaude(Channel):
             payload = tool_payload(result)
             messages = parse_thread(payload) if payload is not None else None
             if messages is None:
-                log.error("%s: replies result not in the known format; nothing read", self.name)
-                return [], cursor
+                if thread not in failed:
+                    log.error("%s: replies result of thread %s not in the known format; that thread not read",
+                              self.name, thread)
+                failed.add(thread)
+                continue
+            parsed += 1
             for m in messages:
                 if m["ts"] == thread or not _newer(m["ts"], str(marks.get(thread, ""))):
                     continue
                 found.setdefault((thread, m["ts"]), Reply(gate=self.name, thread=thread, ref=m["ts"],
                                                           author_id=m["author_id"], author=m["author"],
                                                           text=m["text"], at=m["at"]))
-        replies = sorted(found.values(), key=lambda r: ts_key(r.ref))
+        if failed and not parsed:
+            log.error("%s: no replies result parsed; the whole read is empty", self.name)
+            return [], cursor
+        replies = sorted((r for r in found.values() if r.thread not in failed), key=lambda r: ts_key(r.ref))
         new_marks = dict(marks)
         new_marks[NEXT] = (start + count) % len(every)
         for reply in replies:
@@ -321,7 +333,8 @@ class SlackViaClaude(Channel):
         fence = _fence(text)
         prompt = _prompt("slack_post.md", {"TOOL": tool, "CHANNEL": self.gate["channel"], "THREAD": thread,
                                            "FENCE": fence, "TEXT": text})
-        turn = self.driver.one_shot(prompt, f"slack post {self.name}", driver_module.slack_post_opts(self.cfg))
+        opts = driver_module.slack_post_opts(self.cfg, self.gate["channel"])
+        turn = self.driver.one_shot(prompt, f"slack post {self.name}", opts)
         why = self._post_problem(turn, tool, thread, text)
         if why:
             log.error("%s: post to thread %s counted as not sent: %s", self.name, thread, why)

@@ -290,6 +290,29 @@ class ResolveRepo(ItemCase):
         self.assertEqual(items.resolve_repo(two, str(other) + "/")[0], other)
 
 
+class OpenTalk(ItemCase):
+    def item_of(self, ask: dict) -> dict:
+        return next(i for i in items.items() if i["ask_id"] == ask["id"])
+
+    def test_an_item_of_a_channel_thread_opens_a_talk_project(self) -> None:
+        status, project = items.open_talk(self.item_of(self.intake())["id"], self.cfg)
+        self.assertEqual((status, project["state"]), (200, items.TALK), project)
+
+    def test_an_item_whose_intake_ask_ended_is_409(self) -> None:
+        ask = self.intake()
+        self.answer(ask, "drop")
+        status, body = items.open_talk(self.item_of(ask)["id"], self.cfg)
+        self.assertEqual(status, 409, body)
+        self.assertEqual(body["error"], "item: its intake ask ended; nobody talks about it any more.")
+        self.assertEqual(items.projects(), {})
+
+    def test_a_manual_item_is_400(self) -> None:
+        ask = self.intake(gate=items.MANUAL, ref="")
+        status, body = items.open_talk(self.item_of(ask)["id"], self.cfg)
+        self.assertEqual((status, body), (400, {"error": "item: only an item of a channel thread can talk."}))
+        self.assertEqual(items.projects(), {})
+
+
 class Projects(ItemCase):
     def test_set_project_latest_wins(self) -> None:
         _, _, project = self.accepted()

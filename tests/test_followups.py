@@ -686,13 +686,18 @@ class FanOut(FollowCase):
         self.tick(fake, [channel])
         status, end = items.end_ask(choice["id"], "answer", "Close", "", by="agent", via=NAME, reply_ref="1700.20")
         self.assertEqual(status, 200, end)
+        own = items.add_event("", "p1", "answered", "Answered in the thread itself.", NAME, "thread-own")
         for _ in range(2):
             self.tick(fake, [channel])
-        self.assertEqual([e["surface"] for e in items.events() if e["kind"] == "answered"], [NAME])
+        # The thread's own reply event is not posted back to it. The agent's recording comes from the agent
+        # (owner ruling 2026-12-03, review call 6), so the thread gets that one code-built line, once.
+        self.assertEqual([e["surface"] for e in items.events() if e["kind"] == "answered"], [items.AGENT, NAME])
         news = self.texts(channel)[sent:]
-        self.assertEqual([t for t in news if "was answered" in t or "Reply in Slack" in t], [])
+        self.assertEqual([t for t in news if "Reply in Slack" in t or own["text"] in t], [])
+        line = f"The agent recorded the owner's reply as the answer to ask {choice['id']}: Close."
+        self.assertEqual([t.splitlines()[0] for t in news if "recorded" in t], [line])
         state = server.current_state("p1")
-        self.assertIn(f"Ask {choice['id']} was answered in Slack: Close.", [e["text"] for e in state["events"]])
+        self.assertIn(line, [e["text"] for e in state["events"]])
 
     def test_a_post_is_sent_once_across_ticks_a_restart_and_a_lost_cursor(self) -> None:
         channel, fake = self.channel_project()
@@ -833,115 +838,6 @@ class FanOut(FollowCase):
 if __name__ == "__main__":
     import unittest
     unittest.main()
-
-
-class RecordsHelper(FollowCase):
-    """Another person's question in a project's thread: feedback, and one answer from EV's records by a call
-    with no tools. The text never reaches the PI."""
-
-    ASKED = "Lee here: what did you find about span 2 so far?"
-    ANSWER = "EV has no record of that yet."
-
-    def setup_project(self, post: bool = True, helper=None) -> tuple[FakeChannel, FakeDriver]:
-        start = self.status_turn("waiting")
-        fake_entry = by_purpose(start=start, records=helper or self.ANSWER)
-        channel, fake = self.channel_project(post=post, script=[fake_entry] * 60)
-        self.assertEqual(items.add_finding("p1", "Span 1 is within the limit.", "strong", "notes/findings.md:1",
-                                           "pi")[0], 200)
-        return channel, fake
-
-    def ask(self, channel: FakeChannel, fake: FakeDriver, text: str = ASKED, ref: str = "1700.40") -> None:
-        channel.replies.append(self.reply(text, author_id="U0009", author="Lee", ref=ref))
-        self.tick(fake, [channel])
-
-    def helper_calls(self, fake: FakeDriver) -> list[dict]:
-        return [c for c in fake.calls if c["purpose"].startswith(runner.RECORDS_PURPOSE)]
-
-    def test_a_question_of_another_person_is_feedback_and_one_answer_from_the_records(self) -> None:
-        channel, fake = self.setup_project()
-        self.ask(channel, fake)
-        for _ in range(2):
-            self.tick(fake, [channel])
-        self.assertEqual([f["text"] for f in items.feedback()], [self.ASKED])
-        answers = [t for t in self.texts(channel) if t.startswith(runner.RECORDS_LABEL)]
-        self.assertEqual(len(answers), 1)
-        self.assertRegex(answers[0], r"^From EV's records:\n" + re.escape(self.ANSWER) + r"\nNow: [a-z ]+\.\n"
-                         r"Posted by EV " + re.escape(ev.version()) + "$")
-        posted = [r for r in (json.loads(line) for line in self.lines(paths.posts())) if r["kind"] == "answer"]
-        self.assertEqual({r["ask_id"] for r in posted}, {"1700.40"})
-        self.assertEqual([m for m in items.chat("p1")], [])
-        calls = self.helper_calls(fake)
-        self.assertEqual(len(calls), 1)
-        self.assertEqual(calls[0]["kind"], "one_shot")
-        self.assertEqual(calls[0]["opts"], driver_module.records_opts(self.cfg))
-        prompt = calls[0]["prompt"]
-        self.assertIn("```text\n" + self.ASKED + "\n```", prompt)
-        self.assertIn('"claim": "Span 1 is within the limit."', prompt)
-        self.assertNotIn("notes/findings.md", prompt)
-        self.assertIn("EV has no record of that yet.", prompt)
-        for call in fake.calls:
-            if call is not calls[0]:
-                self.assertNotIn("span 2", call["prompt"])
-        self.assertEqual([t for t in driver_module.turns().values()
-                          if str(t.get("purpose", "")).startswith(runner.RECORDS_PURPOSE)][0]["ok"], True)
-
-    def test_the_text_never_reaches_a_pi_prompt_also_after_more_turns(self) -> None:
-        channel, fake = self.setup_project()
-        self.ask(channel, fake)
-        channel.replies.append(self.reply("Please go on.", ref="1700.41"))
-        for _ in range(3):
-            self.tick(fake, [channel])
-        pi = [c for c in fake.calls if c["kind"] != "one_shot"]
-        self.assertTrue(any(c["purpose"].startswith("chat:") for c in pi))
-        for call in pi:
-            self.assertNotIn("span 2", call["prompt"])
-            self.assertNotIn("Lee", call["prompt"])
-
-    def test_at_most_the_cap_of_answers_per_thread_in_an_hour(self) -> None:
-        channel, fake = self.setup_project()
-        cap = runner.RECORDS_PER_THREAD
-        self.assertEqual((cap, runner.RECORDS_WINDOW_SECONDS), (3, 3600))
-        with self.assertLogs("ev.runner", "WARNING") as logs:
-            for n in range(cap + 1):
-                self.ask(channel, fake, f"Question number {n}?", ref=f"1700.5{n}")
-        self.assertEqual(len(self.helper_calls(fake)), cap)
-        self.assertEqual(len(items.feedback()), cap + 1)
-        self.assertEqual(len([t for t in self.texts(channel) if t.startswith(runner.RECORDS_LABEL)]), cap)
-        self.assertEqual(len([line for line in logs.output if "cap of 3" in line]), 1)
-
-    def test_no_helper_call_before_acceptance(self) -> None:
-        channel = self.channel(post=True)
-        fake = FakeDriver(self.cfg, [by_purpose(records=self.ANSWER)] * 10)
-        self.tick(fake, [channel])
-        self.ask(channel, fake)
-        self.assertEqual(self.helper_calls(fake), [])
-        self.assertEqual([f["text"] for f in items.feedback()], [self.ASKED])
-        item = items.item_by_ref(NAME, THREAD)
-        runner._offer_records(self.cfg, fake, channel, self.pool, item, self.reply("Why?", "U0009", "Lee", "1700.49"))
-        self.assertEqual(self.helper_calls(fake), [])
-
-    def test_no_helper_call_when_posting_is_off(self) -> None:
-        channel, fake = self.setup_project(post=False)
-        self.ask(channel, fake)
-        self.assertEqual(self.helper_calls(fake), [])
-        self.assertEqual([f["text"] for f in items.feedback()], [self.ASKED])
-
-    def test_a_failed_helper_call_posts_nothing_and_logs_one_error(self) -> None:
-        channel, fake = self.setup_project(helper=lambda call: Turn(ok=False, error="boom"))
-        with self.assertLogs("ev.runner", "ERROR") as logs:
-            self.ask(channel, fake)
-        self.assertEqual(len(self.helper_calls(fake)), 1)
-        self.assertEqual(len([line for line in logs.output if "records helper failed" in line]), 1)
-        self.assertEqual([t for t in self.texts(channel) if t.startswith(runner.RECORDS_LABEL)], [])
-        self.assertNotIn("answer", [json.loads(line)["kind"] for line in self.lines(paths.posts())])
-        self.assertEqual([f["text"] for f in items.feedback()], [self.ASKED])
-
-    def test_the_owners_reply_is_still_chat_and_gets_no_helper_call(self) -> None:
-        channel, fake = self.setup_project()
-        channel.replies.append(self.reply("How is span 2?", ref="1700.42"))
-        self.tick(fake, [channel])
-        self.assertEqual(self.helper_calls(fake), [])
-        self.assertEqual([m["text"] for m in items.chat("p1") if m["from"] == "owner"], ["How is span 2?"])
 
 
 class FindingsAtClose(FollowCase):

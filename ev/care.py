@@ -2,7 +2,11 @@
 
 Owner ruling 2026-12-03 (verbatim): "compaction should allow the main agent to decide, we only suggest."
 
-read_status      the PI's status.json, checked, or None.
+read_status      the PI's status.json, checked, or None. The runner reads it for the `step` event and to choose
+                 the next turn. `step_boundary: true` means a milestone closed (owner ruling 2026-12-03, review
+                 call 7): a step of the work is finished and its findings are recorded; the runner then posts
+                 that step's findings in the thread. Context care is tied to it: the suggestion tells the agent
+                 to compact at or after such a boundary, never in the middle of a step.
 blocked          a live `care` ask of the project exists; no suggestion while it does.
 hint             the suggestion text to add to the next prompt EV sends anyway, or "": the last turn is above
                  `compact_at_tokens`, and this is the first prompt above it since the last compact, or
@@ -22,12 +26,11 @@ import json
 import logging
 import math
 import time
-from datetime import datetime
 from pathlib import Path
 
 from ev import asks, config, driver as driver_module, items, paths, rows
 
-STATES = ("working", "waiting", "done")
+STATES = ("working", "waiting", "background", "done")
 NEXT_ACTION = "Next action:"
 MAX_FAILS = 2
 # After a suggestion, EV suggests again only after this many more turns of the project (above the mark).
@@ -93,9 +96,10 @@ def _hint_text(row: dict, cfg: dict, tokens: int) -> str:
     skill = repo_skill(cfg, "stash_skill", row.get("repo"))
     save = (f"run the skill `{skill}` (the Skill tool, or `/{skill}`), then write" if skill else "write")
     return (f"EV note (a suggestion, not an order): your context is {tokens:,} tokens, above EV's mark of "
-            f"{cfg['compact_at_tokens']:,}. At a point you judge good (a step boundary, not in the middle of a "
-            f"task), {save} the hand-off to {paths.handoff(project)} (sections Goal, State, Decisions, Open "
-            f"questions, Files, and a last line that starts `{NEXT_ACTION}`), then run `ev pi compact` and end "
+            f"{cfg['compact_at_tokens']:,}. At a point you judge good (at or after a step boundary: a milestone "
+            f"closed; not in the middle of a task), {save} the hand-off to {paths.handoff(project)} (sections "
+            f"Goal, State, Decisions, Open questions, Files, and a last line that starts `{NEXT_ACTION}`), then "
+            "run `ev pi compact` and end "
             "the turn. EV then compacts this session and sends a regain prompt. You decide when; until then, "
             "go on with the work.")
 
@@ -112,7 +116,7 @@ def request_compact(project: str) -> list[str]:
     live = [t for t in driver_module.live_turns() if t.get("project") == project]
     if not live:
         return ["turn: no live turn of this project; run ev pi compact inside your turn."]
-    started = max(_epoch(t.get("started")) for t in live)
+    started = max(rows.epoch(t.get("started")) for t in live)
     problems = verify_handoff(paths.handoff(project), math.floor(started))
     if problems:
         return problems
@@ -138,17 +142,10 @@ def verify_handoff(path: Path, since: float) -> list[str]:
     return problems
 
 
-def _epoch(stamp) -> float:
-    try:
-        return datetime.fromisoformat(str(stamp)).timestamp()
-    except ValueError:
-        return 0.0
-
-
 def _last_care_end(project: str) -> float:
-    """When the latest ended care turn of this project ended (epoch), or 0. A step boundary that was written
-    before that moment was already served by that care sequence: care is due again only for a newer one."""
-    ends = [_epoch(row.get("ended")) for row in driver_module.turns().values()
+    """When the latest ended care turn of this project ended (epoch), or 0. hint() counts a suggestion made
+    before this moment as spent: a compact resets the suggestion."""
+    ends = [rows.epoch(row.get("ended")) for row in driver_module.turns().values()
             if row.get("project") == project and str(row.get("purpose", "")).startswith("care:") and "ended" in row]
     return max(ends, default=0.0)
 
@@ -158,7 +155,7 @@ def _care_turns(project: str, purpose: str, since: float) -> list[dict]:
     floor = math.floor(since)
     return [row for row in driver_module.turns().values()
             if row.get("project") == project and row.get("purpose") == purpose
-            and _epoch(row.get("started")) >= floor]
+            and rows.epoch(row.get("started")) >= floor]
 
 
 def _care_turn(project: str, purpose: str, since: float) -> dict | None:
@@ -252,26 +249,37 @@ def step(project_row: dict, driver, cfg: dict) -> None:
     if isinstance(since, bool) or not isinstance(since, (int, float)):
         since = 0.0
     if care == "compact":
-        done = _care_turn(project, "care:compact", since)
-        if done is not None:
-            if "ended" in done:
-                _after_compact(project, done.get("ok"), done.get("compacted"))
-            return
-        turn = _send(row, driver, cfg, _compact_prompt(project), "care:compact")
-        if turn is not None:
-            _after_compact(project, turn.ok, turn.compacted)
+        _step_compact(row, driver, cfg, since)
+    else:
+        _step_regain(row, driver, cfg, since)
+
+
+def _step_compact(row: dict, driver, cfg: dict, since: float) -> None:
+    """The compact: one try; a compact turn that did not compact gives one care ask."""
+    project = row["id"]
+    done = _care_turn(project, "care:compact", since)
+    if done is not None:
+        if "ended" in done:
+            _after_compact(project, done.get("ok"), done.get("compacted"))
         return
-    if care == "regain":
-        regain = _progress(project, "care:regain", since)
-        if regain == "live":
-            return
-        if regain == "ok":
-            items.set_project(project, care="")
-            return
-        if regain == "failed":
-            _stop(project, "Context care stopped: the agent did not read the hand-off back. Continue?",
-                  f"The regain turn ended not ok {MAX_FAILS} times.")
-            return
-        turn = _send(row, driver, cfg, _regain_prompt(row, cfg), "care:regain")
-        if turn is not None and turn.ok:
-            items.set_project(project, care="")
+    turn = _send(row, driver, cfg, _compact_prompt(project), "care:compact")
+    if turn is not None:
+        _after_compact(project, turn.ok, turn.compacted)
+
+
+def _step_regain(row: dict, driver, cfg: dict, since: float) -> None:
+    """The regain: sent again until MAX_FAILS turns ended not ok, then one care ask."""
+    project = row["id"]
+    regain = _progress(project, "care:regain", since)
+    if regain == "live":
+        return
+    if regain == "ok":
+        items.set_project(project, care="")
+        return
+    if regain == "failed":
+        _stop(project, "Context care stopped: the agent did not read the hand-off back. Continue?",
+              f"The regain turn ended not ok {MAX_FAILS} times.")
+        return
+    turn = _send(row, driver, cfg, _regain_prompt(row, cfg), "care:regain")
+    if turn is not None and turn.ok:
+        items.set_project(project, care="")

@@ -227,7 +227,6 @@ class Loop(FollowCase):
         self.assertEqual(len([c for c in fake.calls if c["purpose"].startswith("chat:")]), 1)
         self.assertEqual(len([t for t in self.texts(channel) if t.startswith("Agent reply:")]), 1)
         self.assertEqual(items.feedback(), [])
-        self.assertEqual([c for c in fake.calls if c["purpose"].startswith(runner.RECORDS_PURPOSE)], [])
 
     def test_a_real_owner_reply_right_after_an_own_post_is_still_chat(self) -> None:
         script = [self.status_turn("waiting")] + [Turn(ok=True, text="ok")] * 10
@@ -244,9 +243,10 @@ class Loop(FollowCase):
         self.tick(fake, [channel])
         self.assertEqual([m["text"] for m in items.chat("p1") if m["from"] == "owner"], ["How is span 2?"])
 
-    def test_a_signed_reply_of_another_person_is_skipped_and_gets_no_records_call(self) -> None:
+    def test_a_signed_reply_of_another_person_is_skipped_and_gets_no_desk_call(self) -> None:
+        self.cfg["front_desk"] = True
         channel = self.plain()
-        fake = FakeDriver(self.cfg, [by_purpose(start=self.status_turn("waiting"), records="No record.")] * 20)
+        fake = FakeDriver(self.cfg, [by_purpose(start=self.status_turn("waiting"), desk="No record.")] * 20)
         self.tick(fake, [channel])
         intake = next(a for a in rows.read_all()[0] if a["kind"] == "intake")
         self.assertEqual(items.end_ask(intake["id"], "answer", "accept", "", by="owner", via=items.PAGE)[0], 200)
@@ -254,7 +254,8 @@ class Loop(FollowCase):
         channel.replies.append(self.reply("What about span 2?\nPosted by EV 0.2.0", "U0009", "Lee", "1800.960"))
         self.tick(fake, [channel])
         self.assertEqual(items.feedback(), [])
-        self.assertEqual([c for c in fake.calls if c["purpose"].startswith(runner.RECORDS_PURPOSE)], [])
+        self.assertEqual([c for c in fake.calls if c["purpose"].startswith("desk:")], [])
+        self.assertEqual(items.desk("p1"), [])
 
     def test_a_signed_message_in_the_gate_is_no_item(self) -> None:
         signed = Item(gate=NAME, ref="1700.05", author_id=OWNER, author="Sam",

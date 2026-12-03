@@ -54,9 +54,11 @@ class ServerCase(EvCase):
         return row["id"]
 
     def call(self, method: str, path: str, body: bytes | None = None, **headers) -> tuple[int, str]:
+        """One request. A GET carries the page token unless the test sets X_EV_Token (None sends none)."""
         conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
         conn.putrequest(method, path, skip_host=True)
-        for name, value in {"Host": f"127.0.0.1:{self.port}", **headers}.items():
+        token = {"X_EV_Token": self.token} if method == "GET" else {}
+        for name, value in {"Host": f"127.0.0.1:{self.port}", **token, **headers}.items():
             if value is not None:
                 conn.putheader(name.replace("_", "-"), value)
         if body is not None:

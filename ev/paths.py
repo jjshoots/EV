@@ -1,19 +1,27 @@
 """Where the state dir and its files are. The only module that builds a state path.
 
-The state dir is env `EV_HOME` when set, else `~/.ev`. It is read at each call.
+The state dir is env `EV_HOME` when set, else `~/.ev`. It is read at each call. Its folders are mode 0700 and the
+files EV makes in it 0600 (`private`): it is an approved place for PHI copies (owner ruling 2026-12-03).
+The CLI's own config folder (claude_dir) is env `CLAUDE_CONFIG_DIR` when set, else `~/.claude`.
 """
 import os
 import re
 from pathlib import Path
 
 _SAFE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,99}")
-_FOLDERS = ("chat", "handoff", "sessions", "run")
+_FOLDERS = ("chat", "handoff", "sessions", "run", "desk")
 
 
 def home() -> Path:
     """The state dir."""
     value = os.environ.get("EV_HOME", "")
     return Path(value) if value else Path.home() / ".ev"
+
+
+def claude_dir() -> Path:
+    """The CLI's config folder: env `CLAUDE_CONFIG_DIR` when set, else ~/.claude. Read at each call."""
+    value = os.environ.get("CLAUDE_CONFIG_DIR", "")
+    return Path(value) if value else Path.home() / ".claude"
 
 
 def safe_name(text: str, field: str = "name") -> str:
@@ -30,6 +38,14 @@ def ensure() -> Path:
         folder.mkdir(parents=True, exist_ok=True)
         os.chmod(folder, 0o700)
     return root
+
+
+def private(path: Path) -> Path:
+    """Create the file with mode 0600 when it does not exist (one that exists keeps its mode). Returns the path.
+    The state dir holds PHI copies (owner ruling 2026-12-03, review call 10), so a file EV makes there is
+    the owner's only."""
+    os.close(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600))
+    return path
 
 
 def lock() -> Path:
@@ -88,6 +104,16 @@ def chat(project: str) -> Path:
     return home() / "chat" / f"{safe_name(project, 'project')}.jsonl"
 
 
+def desk(project: str) -> Path:
+    """The front desk's messages of one project (latest row per id wins)."""
+    return home() / "desk" / f"{safe_name(project, 'project')}.jsonl"
+
+
+def desk_dir(project: str) -> Path:
+    """The front desk's working folder of one project; its `records/` holds the snapshot of EV's records."""
+    return home() / "desk" / safe_name(project, "project")
+
+
 def heartbeat() -> Path:
     return home() / "heartbeat.json"
 
@@ -120,8 +146,24 @@ def session_lock(session_id: str) -> Path:
     return home() / "sessions" / f"{safe_name(session_id, 'session_id')}.lock"
 
 
+def slack_bot_token() -> Path:
+    """The default place of the Slack bot token file (config `slack_bot_token_file` may name another)."""
+    return home() / "slack_bot_token"
+
+
 def page_token() -> Path:
     return home() / "page_token"
+
+
+def live_record(project: str) -> Path:
+    """The record of a project's live `claude` process (pid, session id), while the process runs."""
+    return home() / "run" / f"live-{safe_name(project, 'project')}.json"
+
+
+def live_records() -> list[Path]:
+    """Every live process record."""
+    folder = home() / "run"
+    return sorted(folder.glob("live-*.json")) if folder.is_dir() else []
 
 
 def pid_file(name: str) -> Path:

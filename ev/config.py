@@ -8,7 +8,6 @@ import copy
 import json
 import logging
 import math
-import os
 import re
 import subprocess
 from pathlib import Path
@@ -16,7 +15,9 @@ from typing import Any
 
 from ev import paths, rows
 
-GATE_KINDS = ("slack", "linear")
+GATE_KINDS = ("slack",)
+# A gate kind that was planned and removed, with the line that says so (owner ruling 2026-12-03, review call 11).
+REMOVED_KINDS = {"linear": "the Linear gate is not built (it was an unfinished stub and is removed); use slack."}
 PERMISSION_MODES = ("dontAsk", "acceptEdits", "default", "plan")
 # Fields of an older config that load and are dropped: `channel_answerers` lost its meaning in 0.4 (owner ruling
 # 2026-12-03: only the owner's thread replies reach the agent; nobody else steers).
@@ -26,9 +27,10 @@ LIST_FIELDS = ("repos", "proxy_may_answer", "pi_allowed_tools", "pi_disallowed_t
 _PLUGIN_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*@[A-Za-z0-9][A-Za-z0-9._-]*")
 log = logging.getLogger("ev.config")
 NUMBER_FIELDS = ("budget_default_usd", "budget_max_usd", "compact_at_tokens", "turn_limit_seconds", "tick_seconds")
-TEXT_FIELDS = ("decision_skill", "model")
+TEXT_FIELDS = ("decision_skill", "model", "slack_bot_token_file", "front_desk_model")
 SKILL_FIELDS = ("stash_skill", "regain_skill")
-READ_FIELDS = ("slack_ingest_seconds", "slack_replies_seconds", "slack_replies_waiting_seconds")
+READ_FIELDS = ("slack_ingest_seconds", "slack_replies_seconds", "slack_replies_waiting_seconds",
+               "slack_api_poll_seconds")
 MAX_TICK_SECONDS = 3600
 MAX_READ_SECONDS = 86400
 _SKILL_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
@@ -48,6 +50,11 @@ DEFAULTS: dict = {
     "slack_ingest_seconds": 0,
     "slack_replies_seconds": 300,
     "slack_replies_waiting_seconds": 60,
+    "slack_bot_token_file": "",
+    "slack_api_poll_seconds": 10,
+    "front_desk": True,
+    "front_desk_model": "sonnet",
+    "front_desk_per_thread_per_hour": 20,
     "stash_skill": "",
     "regain_skill": "",
     "model": "",
@@ -124,7 +131,9 @@ def _gate_problems(index: int, gate: Any) -> list[str]:
     if not isinstance(gate, dict):
         return [f"{name}: must be an object."]
     problems = []
-    if gate.get("kind") not in GATE_KINDS:
+    if isinstance(gate.get("kind"), str) and gate["kind"] in REMOVED_KINDS:
+        problems.append(f"{name}.kind: {REMOVED_KINDS[gate['kind']]}")
+    elif gate.get("kind") not in GATE_KINDS:
         problems.append(f"{name}.kind: {gate.get('kind')!r} is not on the list ({', '.join(GATE_KINDS)}).")
     if not isinstance(gate.get("owner_user_id"), str) or not gate.get("owner_user_id", "").strip():
         problems.append(f"{name}.owner_user_id: a gate needs the owner's user id.")
@@ -173,6 +182,10 @@ def validate(cfg: dict) -> list[str]:
     if (_is_number(cfg.get("budget_default_usd")) and _is_number(cfg.get("budget_max_usd"))
             and cfg["budget_default_usd"] > cfg["budget_max_usd"]):
         problems.append("budget_default_usd: must not be above budget_max_usd.")
+    if not isinstance(cfg.get("front_desk"), bool):
+        problems.append("front_desk: must be true or false.")
+    if not _is_int(cfg.get("front_desk_per_thread_per_hour")) or not 1 <= cfg["front_desk_per_thread_per_hour"] <= 1000:
+        problems.append("front_desk_per_thread_per_hour: must be a whole number from 1 to 1000.")
     if _is_number(cfg.get("tick_seconds")) and cfg["tick_seconds"] > MAX_TICK_SECONDS:
         problems.append(f"tick_seconds: must be {MAX_TICK_SECONDS} or less.")
     for key in READ_FIELDS:
@@ -235,8 +248,7 @@ def find_gate(cfg: dict, kind: str, channel: str) -> dict | None:
 
 def installed_plugins_file() -> Path:
     """The CLI's record of installed plugins (`CLAUDE_CONFIG_DIR`, else ~/.claude)."""
-    base = os.environ.get("CLAUDE_CONFIG_DIR") or str(Path.home() / ".claude")
-    return Path(base) / "plugins" / "installed_plugins.json"
+    return paths.claude_dir() / "plugins" / "installed_plugins.json"
 
 
 def resolve_plugin(entry: str) -> tuple[Path | None, str]:

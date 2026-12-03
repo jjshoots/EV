@@ -10,8 +10,8 @@ accept                an accepted intake ask becomes a project row (or moves the
 grant_problem         why a grant of the agent would pass `budget_max_usd`, or "".
 set_project           appends the latest project row merged with new fields (latest row wins).
 add_finding           one result of a project, with its source.
-add_chat, set_chat    chat rows of one project (latest row per id wins).
-add_feedback          a reply by someone that is not an answer; one per gate + ref.
+add_chat, set_chat    chat rows of one project (latest row per id wins); one per via + ref.
+add_feedback          a reply by someone who is not the owner; one per gate + ref.
 add_event             one row of events.jsonl: what happened to an item, on which surface. The one writer.
 raise_ask, end_ask    asks.add and rows.end_ask, each with its event, under one lock.
 now_state             where an item stands, as the words of the state line of a post.
@@ -229,9 +229,26 @@ def _has_grant(ask_id: str) -> bool:
     return any(r["type"] == "grant" and r["source"] == f"intake {ask_id}" for r in found)
 
 
+def _keeps_talk_session(project: dict, repo: Path | None) -> bool:
+    """True when the work may resume the talk session of a talk project: a turn of it ended ok and it ran in the
+    repo the work runs in."""
+    talk = project.get("talk_session_id", "")
+    if not repo or not talk or not _talked(talk):
+        return False
+    return Path(project.get("talk_repo", "")).resolve() == Path(repo).resolve()
+
+
+def _start_fields(repo: Path | None, why: str, title: str) -> dict:
+    """The fields an accept sets on a project row: its repo, state (stopped with the error when the repo cannot
+    be resolved), title when there is one, and the time."""
+    return {"repo": str(repo) if repo else "", **({"title": title} if title else {}),
+            "state": "start" if repo else "stopped", "error": why, "at": rows.now()}
+
+
 def accept(ask: dict, answer: dict, cfg: dict) -> tuple[int, dict]:
     """An intake ask answered accept: the project row (state start, a new session id), then its grant row.
-    Under one lock. A project for this item exists: (200, it), with only a missing grant written.
+    Under one lock. A talk project of the item moves on to start (it keeps the talk session when the work can
+    resume it). Any other project of the item: (200, it), with only a missing grant written.
     When the repo cannot be resolved, the project is written stopped with the error and no grant."""
     if not isinstance(ask, dict) or ask.get("kind") != asks.INTAKE:
         return 400, {"error": "kind: only an intake ask can be accepted."}
@@ -252,24 +269,17 @@ def accept(ask: dict, answer: dict, cfg: dict) -> tuple[int, dict]:
         title = answer.get("title") or (project or {}).get("title") or ""
         repo, why = resolve_repo(cfg, answer.get("repo") or item.get("repo", ""))
         if project is not None and project.get("state") == TALK:
-            talk = project.get("talk_session_id", "")
-            same = bool(repo) and talk and _talked(talk) and Path(project.get("talk_repo", "")).resolve() == \
-                Path(repo).resolve()
-            project = {**project, "repo": str(repo) if repo else "", **({"title": title} if title else {}),
-                       "session_id": talk if same else str(uuid.uuid4()), "state": "start" if repo else "stopped",
-                       "error": why, "at": rows.now()}
+            session_id = project["talk_session_id"] if _keeps_talk_session(project, repo) else str(uuid.uuid4())
+            project = {**project, **_start_fields(repo, why, title), "session_id": session_id}
             rows.append(paths.projects(), project)
-        if project is None:
+        elif project is None:
             used = [int(p["id"][1:]) for p in known if re.fullmatch(r"p\d+", p["id"])]
             project = {
                 "id": f"p{max(used, default=0) + 1}", "item_id": item_id, "ask_id": ask["id"],
-                "repo": str(repo) if repo else "", "question": item.get("question") or ask.get("question", ""),
-                "session_id": str(uuid.uuid4()), "token": secrets.token_hex(16),
-                "state": "start" if repo else "stopped", "care": "", "gate": item.get("gate", ""),
-                "thread": item.get("ref", ""), "error": why, "at": rows.now(),
+                "question": item.get("question") or ask.get("question", ""), "session_id": str(uuid.uuid4()),
+                "token": secrets.token_hex(16), "care": "", "gate": item.get("gate", ""),
+                "thread": item.get("ref", ""), **_start_fields(repo, why, title),
             }
-            if title:
-                project["title"] = title
             rows.append(paths.projects(), project)
         if project.get("state") != "stopped" and not project.get("error") and not _has_grant(ask["id"]):
             status, body = _grant(project["id"], ask, answer)
@@ -280,10 +290,7 @@ def accept(ask: dict, answer: dict, cfg: dict) -> tuple[int, dict]:
 
 def _talked(session_id: str) -> bool:
     """True when a turn of this session ended ok: the CLI has the session, so the work may resume it."""
-    merged: dict = {}
-    for row in rows.read_rows(paths.turns())[0]:
-        if row.get("turn_id"):
-            merged.setdefault(row["turn_id"], {}).update(row)
+    merged = rows.merged_turns(rows.read_rows(paths.turns())[0])
     return any(t.get("session_id") == session_id and t.get("ok") is True for t in merged.values())
 
 
@@ -344,6 +351,22 @@ def grant_problem(project: str, usd, cfg: dict) -> str:
         return (f"budget: ${had:g} granted plus ${usd:g} is above the cap of ${cap:g} per project "
                 f"(config budget_max_usd).")
     return ""
+
+
+def budget_grant(project: str, usd) -> tuple[int, dict]:
+    """The grant row of the owner's answer to a `budget` ask: by the owner, source `owner said`. The one writer
+    of that grant, for the page and for `ev pi answer --budget` (owner ruling 2026-12-03, review call 8: "yes").
+    The agent's path checks `grant_problem` first; the page's grant is the owner's own input and is not capped."""
+    return spend.add({"project": project, "type": "grant", "usd": usd, "source": spend.OWNER_SAID, "by": "owner"})
+
+
+def budget_choice_usd(ask: dict, key: str):
+    """The grant a page answer to a `budget` ask gives: the usd of the chosen choice when it is a number above 0;
+    else None (no grant)."""
+    if not isinstance(ask, dict) or ask.get("kind") != "budget":
+        return None
+    usd = next((c.get("usd") for c in ask.get("choices", []) if isinstance(c, dict) and c.get("key") == key), None)
+    return usd if _number(usd) and usd > 0 else None
 
 
 def projects() -> dict:
@@ -416,7 +439,8 @@ def add_chat(project: str, frm: str, text: str, reply_to: str = "", via: str = "
     `via` is the surface the message came from (the page, or a gate's name); a PI reply carries the surface
     of the messages it answers when they all came from one. An owner reply from a thread keeps its `ref` (the
     channel's id of the reply: what `ev pi begin|answer --reply` names) and `sent_at` (when it was written,
-    epoch seconds, when the channel knows it). A bad argument raises ValueError naming the field."""
+    epoch seconds, when the channel knows it). A second message with the same non-empty via + ref is not
+    written: the first comes back (latest row). A bad argument raises ValueError naming the field."""
     if frm not in CHAT_FROM:
         raise ValueError(f"frm: {frm!r} is not owner or pi.")
     text = _text(text)[:MAX_CHAT].strip()
@@ -429,6 +453,10 @@ def add_chat(project: str, frm: str, text: str, reply_to: str = "", via: str = "
     with rows.locked():
         if project not in projects():
             raise ValueError(f"project: no project with the id {project!r}.")
+        if via and ref:
+            first = next((m for m in chat(project) if m.get("via") == via and m.get("ref") == str(ref)), None)
+            if first is not None:
+                return first
         row = {"id": secrets.token_hex(6), "from": frm, "text": text,
                "state": "queued" if frm == "owner" else "answered", "reply_to": reply_to, "at": rows.now()}
         if via:
@@ -439,6 +467,23 @@ def add_chat(project: str, frm: str, text: str, reply_to: str = "", via: str = "
             row["sent_at"] = float(sent_at)
         rows.append(paths.chat(project), row)
         return row
+
+
+def answer_chat(project: str, ids: list[str], text: str, via: str = "") -> dict:
+    """The agent's answer to the owner's chat messages `ids`: one `pi` row (its `via` the surface of the messages
+    when they all came from one, so a thread gets it), its event, then each message `answered`. The one writer of
+    an answer: the runner (a turn's final text) and `ev pi reply` call it."""
+    vias = {m.get("via") or PAGE for m in chat(project) if m["id"] in ids}
+    via = via or (vias.pop() if len(vias) == 1 else PAGE)
+    reply = add_chat(project, "pi", str(text or "").strip() or "(no reply text)", reply_to=ids[-1] if ids else "",
+                     via=via)
+    if via == PAGE:
+        add_event("", project, "chat", CHAT_MIRROR, PAGE)
+    else:
+        add_event("", project, "chat", f"The agent answered a reply in {surface_name(via)}.", AGENT, reply["id"])
+    for chat_id in ids:
+        set_chat(project, chat_id, "answered")
+    return reply
 
 
 def set_chat(project: str, id: str, state: str) -> dict | None:
@@ -457,6 +502,75 @@ def set_chat(project: str, id: str, state: str) -> dict | None:
 def chat(project: str) -> list:
     """The chat of a project: latest row per id, in first-seen order."""
     return _fold(rows.read_rows(paths.chat(project), ("id",))[0])
+
+
+DESK_STATES = ("queued", "answered", "forwarded", "skipped")
+
+
+def desk(project: str) -> list:
+    """The front desk's messages of a project: latest row per id, in first-seen order."""
+    return _fold(rows.read_rows(paths.desk(project), ("id",))[0])
+
+
+def add_desk(project: str, via: str, ref: str, author_id: str, author: str, owner: bool, text: str,
+             sent_at: float | None = None) -> dict:
+    """One thread message of an accepted project for its front desk, `queued`. `owner` is True only when the
+    channel said the author is the gate's owner. A second message with the same via + ref is not written: the
+    first comes back. A bad argument raises ValueError naming the field."""
+    text = _text(text)[:MAX_CHAT].strip()
+    if not text:
+        raise ValueError("text: a message needs a text.")
+    if not via or not ref:
+        raise ValueError("via, ref: a desk message comes from a thread reply.")
+    with rows.locked():
+        if project not in projects():
+            raise ValueError(f"project: no project with the id {project!r}.")
+        first = next((m for m in desk(project) if m.get("via") == via and m.get("ref") == str(ref)), None)
+        if first is not None:
+            return first
+        row = {"id": secrets.token_hex(6), "via": via, "ref": str(ref), "author_id": str(author_id or ""),
+               "author": str(author or ""), "owner": owner is True, "text": text, "state": "queued", "at": rows.now()}
+        if isinstance(sent_at, (int, float)) and not isinstance(sent_at, bool) and math.isfinite(sent_at):
+            row["sent_at"] = float(sent_at)
+        rows.append(paths.desk(project), row)
+        return row
+
+
+def set_desk(project: str, id: str, state: str) -> dict | None:
+    """Append the latest row of a desk message with a new state. None for an unknown id."""
+    if state not in DESK_STATES:
+        raise ValueError(f"state: {state!r} is not on the list ({', '.join(DESK_STATES)}).")
+    with rows.locked():
+        current = next((m for m in desk(project) if m["id"] == id), None)
+        if current is None:
+            return None
+        row = {**current, "state": state, "at": rows.now()}
+        rows.append(paths.desk(project), row)
+        return row
+
+
+def desk_forward(project: str, ref: str) -> tuple[int, dict]:
+    """The front desk forwards the owner's thread message `ref` to the PI: it becomes an owner chat row of the
+    project (the PI path), and the desk row is `forwarded`. Under one lock. Refused: a ref that is not a desk
+    message of this project's thread, one that is not the owner's (only the owner steers), one already
+    forwarded."""
+    ref = _text(str(ref or ""))
+    with rows.locked():
+        row = projects().get(project)
+        if row is None:
+            return 400, {"error": f"project: no project with the id {project!r}."}
+        found = next((m for m in desk(project) if ref and m.get("ref") == ref and m.get("via") == row.get("gate")),
+                     None)
+        if found is None:
+            return 400, {"error": f"--reply: {ref!r} is not a message in this project's thread that EV has read."}
+        if found.get("owner") is not True:
+            return 403, {"error": f"--reply: {ref} is not the owner's message; only the owner can steer the "
+                                  "research, so it cannot be forwarded."}
+        if found.get("state") == "forwarded":
+            return 409, {"error": f"--reply: {ref} was already forwarded."}
+        add_chat(project, "owner", found["text"], via=found["via"], ref=found["ref"], sent_at=found.get("sent_at"))
+        set_desk(project, found["id"], "forwarded")
+        return 200, found
 
 
 def add_feedback(author_id: str, author: str, text: str, gate: str, ask_id: str = "", project: str = "",
@@ -588,16 +702,21 @@ def raise_ask(ask: dict, surface: str, replaces: str = "", once: bool = False) -
 
 def _end_event(ask: dict, row: dict, author: str) -> None:
     """The event of one new end row: answered, or dropped for an intake. A withdraw and an accept have none
-    here (the runner writes `accepted` when it makes the project)."""
+    here (the runner writes `accepted` when it makes the project). An answer the agent recorded from the
+    owner's thread reply comes from the `agent` source, not the thread, so the thread is told what was
+    recorded (owner ruling 2026-12-03, review call 6: "yes"), as for an agent's accept."""
     if row.get("end") != "answer":
         return
-    surface = row.get("via") or "cli"
-    where = surface_says(surface)
-    name = f" by {person_name(author)}" if author and surface not in (PAGE, CLAUDE) else ""
     project = "" if ask.get("project") == asks.INTAKE else ask.get("project", "")
     item_id = _text(ask.get("item_id"))
     if not item_id and not project:
         return
+    if row.get("by") == AGENT:
+        _agent_end_event(ask, row, item_id, project)
+        return
+    surface = row.get("via") or "cli"
+    where = surface_says(surface)
+    name = f" by {person_name(author)}" if author and surface not in (PAGE, CLAUDE) else ""
     if ask.get("kind") == asks.INTAKE:
         if row.get("key") == "drop":
             add_event(item_id, "", "dropped", f"Dropped {where}{name}.", surface, ask["id"])
@@ -613,6 +732,22 @@ def _end_event(ask: dict, row: dict, author: str) -> None:
     else:
         text = f"Ask {ask['id']} was answered {where}{name}: {row.get('key', '')}."
     add_event(item_id, project, "answered", text, surface, ask["id"])
+
+
+def _agent_end_event(ask: dict, row: dict, item_id: str, project: str) -> None:
+    """The code-built event of an answer the agent recorded from the owner's reply (`by: agent`): a drop of the
+    intake, or the answer to one of its asks or questions. Keyed by the ask id, so it is posted once. An
+    accept has none here (the runner's `accepted` event tells it)."""
+    if ask.get("kind") == asks.INTAKE:
+        if row.get("key") == "drop":
+            add_event(item_id, "", "dropped", "Dropped: the agent read the owner's reply as a drop.", AGENT,
+                      ask["id"])
+        return
+    if ask.get("kind") == asks.QUESTION:
+        text = f"The agent recorded the owner's reply as the answer to question {ask['id']}."
+    else:
+        text = f"The agent recorded the owner's reply as the answer to ask {ask['id']}: {row.get('key', '')}."
+    add_event(item_id, project, "answered", text, AGENT, ask["id"])
 
 
 def end_ask(ask_id: str, end: str, key: str = "", reason: str = "", by: str = "", via: str = "",

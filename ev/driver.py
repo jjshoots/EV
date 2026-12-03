@@ -49,6 +49,7 @@ class SessionOpts:
     env: dict = field(default_factory=dict)
     tools: str | None = None
     plugin_dirs: tuple = ()
+    live: bool = False  # one long-lived process per session (ev/live.py); a per-turn driver ignores it
 
 
 @dataclass
@@ -103,7 +104,7 @@ class Driver:
 
     def _turn(self, kind: str, project: str, session_id: str, cwd: Path, prompt: str, purpose: str,
               opts: SessionOpts, resume: bool) -> Turn:
-        if kind != "one_shot" and config.repo_of(self.cfg, cwd) is None:
+        if kind != "one_shot" and config.repo_of(self.cfg, cwd) is None and not in_desk(cwd):
             return _refused(session_id, f"cwd: {cwd} is not inside a configured repo")
         try:
             lock_path = paths.session_lock(session_id)
@@ -168,7 +169,13 @@ class Driver:
 def _stream_args(session_id: str, prompt: str, opts: SessionOpts, resume: bool, claude: str) -> list[str]:
     """The argv of one CLI turn."""
     argv = [claude, "-p", prompt, "--resume" if resume else "--session-id", session_id,
-            "--output-format", "stream-json", "--verbose", "--permission-mode", opts.permission_mode]
+            "--output-format", "stream-json", "--verbose"]
+    return argv + option_args(opts)
+
+
+def option_args(opts: SessionOpts) -> list[str]:
+    """The argv of a session's options (permission mode, model, tools, prompt, folders, settings, MCP, plugins)."""
+    argv = ["--permission-mode", opts.permission_mode]
     if opts.model:
         argv += ["--model", opts.model]
     if opts.allowed_tools:
@@ -272,6 +279,24 @@ class _Stream:
         return self.last_text
 
 
+def stream_turn(stream: "_Stream", code: int = 0, stderr_tail: str = "") -> Turn:
+    """The Turn that a parsed stream says: ok only with a result event that is not an error and exit code 0."""
+    if stream.bad:
+        error = "stream not JSON"
+    elif stream.mismatch:
+        error = "session id mismatch"
+    elif stream.result is None:
+        error = "no result event" + (f": {stderr_tail}" if stderr_tail else "")
+    elif stream.result.get("is_error") is not False:
+        error = "result is_error: " + str(stream.result.get("result", ""))[:300]
+    elif code != 0:
+        error = f"exit code {code}" + (f": {stderr_tail}" if stderr_tail else "")
+    else:
+        error = ""
+    return Turn(session_id=stream.session_id, ok=not error, text=stream.text(), tokens=stream.tokens,
+                compacted=stream.compacted, error=error, tool_results=stream.tool_results, init=stream.init)
+
+
 class ClaudeCliDriver(Driver):
     """Runs each turn with the installed `claude` CLI, headless."""
 
@@ -296,21 +321,7 @@ class ClaudeCliDriver(Driver):
                 code = proc.wait()
             err.seek(0)
             stderr_tail = err.read()[-300:].strip()
-        if stream.bad:
-            error = "stream not JSON"
-        elif stream.mismatch:
-            error = "session id mismatch"
-        elif stream.result is None:
-            error = "no result event" + (f": {stderr_tail}" if stderr_tail else "")
-        elif stream.result.get("is_error") is not False:
-            error = "result is_error: " + str(stream.result.get("result", ""))[:300]
-        elif code != 0:
-            error = f"exit code {code}" + (f": {stderr_tail}" if stderr_tail else "")
-        else:
-            error = ""
-        return Turn(session_id=session_id, ok=not error, text=stream.text(), tokens=stream.tokens,
-                    compacted=stream.compacted, error=error, tool_results=stream.tool_results,
-                    init=stream.init)
+        return stream_turn(stream, code, stderr_tail)
 
 
 class FakeDriver(Driver):
@@ -335,13 +346,7 @@ class FakeDriver(Driver):
 def turns() -> dict:
     """{turn_id: merged row}: the start row, its pid row and its end row folded in file order."""
     found, _bad = rows.read_rows(paths.turns())
-    merged: dict = {}
-    for row in found:
-        turn_id = row.get("turn_id")
-        if not turn_id:
-            continue
-        merged.setdefault(turn_id, {}).update(row)
-    return merged
+    return rows.merged_turns(found)
 
 
 def live_turns() -> list[dict]:
@@ -361,10 +366,11 @@ def last_turn(project: str) -> dict | None:
     return last
 
 
-def end_turn(turn_id: str, ok: bool, tokens: int = 0, compacted: bool = False, error: str = "") -> None:
-    """Append the end row of a turn."""
+def end_turn(turn_id: str, ok: bool, tokens: int = 0, compacted: bool = False, error: str = "", **extra) -> None:
+    """Append the end row of a turn. `extra` (a live turn's `cost_usd`, or a `purpose` that names what the turn
+    turned out to carry) is merged in."""
     rows.append(paths.turns(), {"turn_id": turn_id, "ended": rows.now(), "ok": bool(ok), "tokens": int(tokens),
-                                "compacted": bool(compacted), "error": str(error or "")})
+                                "compacted": bool(compacted), "error": str(error or ""), **extra})
 
 
 def kill_group(pid: int) -> None:
@@ -399,6 +405,17 @@ def _hook(command: str) -> list:
     return [{"type": "command", "command": command}]
 
 
+def _pi_env(project_row: dict) -> dict:
+    """The env of a PI or talk session: the project, its token, the state dir, and EV's bin first on PATH."""
+    return {"EV_PROJECT": project_row["id"], "EV_TOKEN": str(project_row.get("token", "")),
+            "EV_HOME": str(paths.home()), "PATH": str(ev.root() / "bin") + os.pathsep + os.environ.get("PATH", "")}
+
+
+def _plugin_dirs(cfg: dict) -> tuple:
+    """The folders of the configured plugins, for --plugin-dir."""
+    return tuple(str(folder) for _entry, folder in config.plugin_dirs(cfg))
+
+
 def pi_opts(cfg: dict, project_row: dict) -> SessionOpts:
     """The fixed PI option set: no MCP, project settings only, allow and deny lists, guard and PreCompact hooks."""
     project = project_row["id"]
@@ -410,14 +427,12 @@ def pi_opts(cfg: dict, project_row: dict) -> SessionOpts:
         "PreToolUse": [{"matcher": "Bash", "hooks": _hook(shlex.quote(str(bin_dir / "ev")) + " pi guard")}],
         "PreCompact": [{"matcher": "auto", "hooks": keep}, {"matcher": "manual", "hooks": copy.deepcopy(keep)}],
     }}
-    env = {"EV_PROJECT": project, "EV_TOKEN": str(project_row.get("token", "")), "EV_HOME": str(paths.home()),
-           "PATH": str(bin_dir) + os.pathsep + os.environ.get("PATH", "")}
     return SessionOpts(model=cfg.get("model", ""), permission_mode=cfg.get("pi_permission_mode", "dontAsk"),
                        allowed_tools=tuple(cfg.get("pi_allowed_tools", ())),
                        disallowed_tools=tuple(cfg.get("pi_disallowed_tools", ())),
                        system_prompt_file=str(ev.root() / "ev" / "prompts" / "pi.md"), add_dirs=(str(handoff),),
-                       settings_json=json.dumps(settings), mcp="none", env=env,
-                       plugin_dirs=tuple(str(folder) for _entry, folder in config.plugin_dirs(cfg)))
+                       settings_json=json.dumps(settings), mcp="none", env=_pi_env(project_row),
+                       plugin_dirs=_plugin_dirs(cfg), live=True)
 
 
 TALK_TOOLS = "Read,Glob,Grep,Skill,Bash"
@@ -429,21 +444,18 @@ def talk_opts(cfg: dict, project_row: dict) -> SessionOpts:
     (a skill still has only these tools) and Bash; Bash is allowed only for `ev pi begin|answer`, and the guard hook in talk mode refuses every other
     command (a repo's own allow rules cannot widen it). No Edit, no Write, no MCP, no web. The session runs in
     the project's `talk_repo` and may read the other configured repos (`--add-dir`)."""
-    project = project_row["id"]
     bin_dir = ev.root() / "bin"
     here = str(Path(project_row.get("talk_repo", "")).resolve())
     others = tuple(str(Path(r).resolve()) for r in cfg.get("repos", [])
                    if isinstance(r, str) and r and str(Path(r).resolve()) != here)
     settings = {"hooks": {"PreToolUse": [
         {"matcher": "*", "hooks": _hook(shlex.quote(str(bin_dir / "ev")) + " pi guard --talk")}]}}
-    env = {"EV_PROJECT": project, "EV_TOKEN": str(project_row.get("token", "")), "EV_HOME": str(paths.home()),
-           "PATH": str(bin_dir) + os.pathsep + os.environ.get("PATH", "")}
     allowed = ("Read", "Glob", "Grep", "Skill") + tuple(f"Bash(ev pi {name}*)" for name in TALK_COMMANDS)
     return SessionOpts(model=cfg.get("model", ""), permission_mode="dontAsk", allowed_tools=allowed,
                        disallowed_tools=("Edit", "Write", "NotebookEdit", "Agent", "WebFetch", "WebSearch"),
                        system_prompt_file=str(ev.root() / "ev" / "prompts" / "talk.md"), add_dirs=others,
-                       settings_json=json.dumps(settings), mcp="none", env=env, tools=TALK_TOOLS,
-                       plugin_dirs=tuple(str(folder) for _entry, folder in config.plugin_dirs(cfg)))
+                       settings_json=json.dumps(settings), mcp="none", env=_pi_env(project_row), tools=TALK_TOOLS,
+                       plugin_dirs=_plugin_dirs(cfg))
 
 
 def proxy_opts(cfg: dict) -> SessionOpts:
@@ -461,32 +473,81 @@ def proxy_opts(cfg: dict) -> SessionOpts:
                        add_dirs=add_dirs, mcp="none", tools="Read")
 
 
-def slack_read_opts(cfg: dict) -> SessionOpts:
-    """The fixed Slack read set: no built-in tools, only the connector's read tools; never the send tool."""
+def slack_lock(tools: tuple, channel: str) -> str:
+    """The settings JSON of a Slack one-shot session: a PreToolUse hook on every tool, `ev pi guard
+    --slack-channel <channel> --slack-tool <tool>...`, that refuses any tool but these and any channel but the
+    gate's (owner ruling 2026-12-03, review call 4). The session inherits the owner's settings and MCP servers,
+    so an allow rule added there later cannot widen it."""
+    words = [str(ev.root() / "bin" / "ev"), "pi", "guard", "--slack-channel", str(channel or "")]
+    for tool in tools:
+        words += ["--slack-tool", str(tool)]
+    command = " ".join(shlex.quote(word) for word in words)
+    return json.dumps({"hooks": {"PreToolUse": [{"matcher": "*", "hooks": _hook(command)}]}})
+
+
+def slack_read_opts(cfg: dict, channel: str) -> SessionOpts:
+    """The fixed Slack read set: no built-in tools, only the connector's read tools, only on the gate's
+    channel (the lock hook); never the send tool."""
     slack = cfg.get("slack", {})
     read_tools = tuple(slack.get("read_tools", ()))
     send = slack.get("send_tool", "")
     if send and send in read_tools:
         raise ValueError(f"slack.read_tools: holds the send tool {send!r}; the read set never sends")
     # The connector needs the owner's settings (measured: project-only settings drop it), so an allow rule in
-    # those settings could add the send tool. A deny rule wins over any allow rule.
+    # those settings could add the send tool. A deny rule wins over any allow rule; the lock hook refuses the rest.
     return SessionOpts(model=cfg.get("model", ""), permission_mode="dontAsk", allowed_tools=read_tools,
-                       disallowed_tools=(send,) if send else (), mcp="inherit", tools="")
+                       disallowed_tools=(send,) if send else (), mcp="inherit", tools="",
+                       settings_json=slack_lock(read_tools, channel))
 
 
-def slack_post_opts(cfg: dict) -> SessionOpts:
-    """The fixed Slack post set: no built-in tools, only the connector's send tool."""
+def slack_post_opts(cfg: dict, channel: str) -> SessionOpts:
+    """The fixed Slack post set: no built-in tools, only the connector's send tool, only on the gate's channel
+    (the lock hook)."""
     send = cfg.get("slack", {}).get("send_tool", "")
     if not isinstance(send, str) or not send.strip():
         raise ValueError("slack.send_tool: empty; the post set holds only the send tool")
     return SessionOpts(model=cfg.get("model", ""), permission_mode="dontAsk", allowed_tools=(send,),
-                       mcp="inherit", tools="")
+                       mcp="inherit", tools="", settings_json=slack_lock((send,), channel))
 
 
-def records_opts(cfg: dict) -> SessionOpts:
-    """The fixed records-helper set: no tools at all (no built-in tool, no allow rule), no MCP, project
-    settings only. Its whole input is the prompt; it can read no file and send nothing."""
-    return SessionOpts(model=cfg.get("model", ""), permission_mode="dontAsk", mcp="none", tools="")
+DESK_TOOLS = "Read,Glob,Grep,Bash"
+DESK_COMMANDS = ("forward", "compact")
+
+
+def in_desk(cwd) -> bool:
+    """True when `cwd` is a front desk's own folder under the state dir (`desk/<project>`): the one place outside
+    the configured repos where a session may run; it holds only EV's snapshot of the project's records."""
+    try:
+        target = Path(cwd).resolve()
+        root = (paths.home() / "desk").resolve()
+    except (OSError, ValueError):
+        return False
+    return target.parent == root and target.name != ""
+
+
+def desk_opts(cfg: dict, project_row: dict, folder: str = "") -> SessionOpts:
+    """The fixed front-desk set (owner ruling 2026-12-03: "One front desk per PI"): Read, Glob, Grep, and Bash only
+    for `ev desk forward|compact`; a guard hook on every tool (`ev pi guard --desk <project>`) allows paths only in
+    the desk folder (the snapshot of EV's records) and the project's experiment folder, and refuses blocked parts;
+    no Edit, Write, Agent, web, MCP or skill. Model `front_desk_model`. The env names the project and the desk's
+    own token, never the PI's."""
+    project = project_row["id"]
+    bin_dir = ev.root() / "bin"
+    settings = {"hooks": {"PreToolUse": [
+        {"matcher": "*", "hooks": _hook(shlex.quote(str(bin_dir / "ev")) + " pi guard --desk " + shlex.quote(project))}]}}
+    allowed = ("Read", "Glob", "Grep") + tuple(f"Bash(ev desk {name}*)" for name in DESK_COMMANDS)
+    env = {"EV_PROJECT": project, "EV_DESK_TOKEN": str(project_row.get("desk_token", "")), "EV_HOME": str(paths.home()),
+           "PATH": str(bin_dir) + os.pathsep + os.environ.get("PATH", "")}
+    return SessionOpts(model=cfg.get("front_desk_model", "sonnet"), permission_mode="dontAsk", allowed_tools=allowed,
+                       disallowed_tools=("Edit", "Write", "NotebookEdit", "Agent", "WebFetch", "WebSearch", "Skill"),
+                       system_prompt_file=str(ev.root() / "ev" / "prompts" / "desk.md"),
+                       add_dirs=(folder,) if folder else (), settings_json=json.dumps(settings), mcp="none", env=env,
+                       tools=DESK_TOOLS)
+
+
+def probe_opts(cfg: dict) -> SessionOpts:
+    """The init probe set (`ev init` learns the Slack connector): no built-in tools, the owner's MCP servers."""
+    return SessionOpts(model=cfg.get("model", ""), mcp="inherit", tools="")
 
 
 def is_turn_process(pid: int) -> bool:

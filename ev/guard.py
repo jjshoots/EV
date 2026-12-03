@@ -699,6 +699,7 @@ def refusal(command: str, cwd: Path, deploy_commands: list[str] = ()) -> str:
 
 
 TALK_COMMANDS = ("begin", "answer")
+TALK_TOOLS = ("Bash", "Read", "Glob", "Grep", "Skill")
 _TALK_UNSAFE = set(";&|()<>\n\r`$\\{}*?![]~#")
 
 
@@ -720,6 +721,31 @@ def talk_refusal(command: str) -> str:
     return ""
 
 
+def slack_hook(stdin_text: str, tools: list[str], channel: str) -> tuple[int, str]:
+    """The PreToolUse hook of a Slack one-shot session (owner ruling 2026-12-03, review call 4: "yes"): (0, "")
+    only for a tool of the session's own set (`tools`: the read tools, or the send tool) called with
+    `channel_id` equal to the gate's channel; every other call, and any input that cannot be read, is
+    (2, message)."""
+    try:
+        data = json.loads(stdin_text)
+    except (ValueError, TypeError):
+        return 2, "EV: the hook input is not JSON, so the call is refused."
+    try:
+        if not isinstance(data, dict):
+            return 2, "EV: the hook input is not a JSON object, so the call is refused."
+        allowed = {t for t in tools or () if isinstance(t, str) and t}
+        name = data.get("tool_name")
+        if name not in allowed:
+            return 2, f"EV: this Slack session has no tool {name!r}, so it is refused."
+        tool_input = data.get("tool_input")
+        given = tool_input.get("channel_id") if isinstance(tool_input, dict) else None
+        if not isinstance(channel, str) or not channel or given != channel:
+            return 2, f"EV: this Slack session may use only the gate's channel, not {given!r}; refused."
+        return 0, ""
+    except Exception as error:
+        return 2, f"EV: the guard failed ({type(error).__name__}), so the call is refused."
+
+
 def hook(stdin_text: str, deploy_commands: list[str] = (), talk: bool = False) -> tuple[int, str]:
     """(0, "") to allow the tool call, (2, message) to refuse it. Reads the PreToolUse JSON input. With `talk`,
     any tool but Read, Glob, Grep and Skill is refused, and Bash only runs `ev pi begin|answer`."""
@@ -730,7 +756,7 @@ def hook(stdin_text: str, deploy_commands: list[str] = (), talk: bool = False) -
     try:
         if not isinstance(data, dict):
             return 2, "EV: the hook input is not a JSON object, so the command is refused."
-        if talk and data.get("tool_name") not in ("Bash", "Read", "Glob", "Grep", "Skill"):
+        if talk and data.get("tool_name") not in TALK_TOOLS:
             return 2, f"EV: talk mode has no tool {data.get('tool_name')!r}, so it is refused."
         if data.get("tool_name") != "Bash":
             return 0, ""
@@ -746,3 +772,104 @@ def hook(stdin_text: str, deploy_commands: list[str] = (), talk: bool = False) -
         return (2, message) if message else (0, "")
     except Exception as error:
         return 2, f"EV: the guard failed ({type(error).__name__}), so the command is refused."
+
+
+DESK_TOOLS = ("Read", "Glob", "Grep", "Bash")
+DESK_COMMANDS = ("forward", "compact")
+MAX_WALK = 20000
+
+
+def _inside(path: Path, roots: list[Path]) -> bool:
+    return any(path == root or root in path.parents for root in roots)
+
+
+def _blocked_part(path: Path, roots: list[Path], blocked: set[str]) -> str:
+    """The first blocked part in the path below its root (or in the root itself), or ""."""
+    return next((part for part in path.parts if part in blocked), "")
+
+
+def _blocked_below(folder: Path, blocked: set[str]) -> str:
+    """A blocked folder somewhere under `folder` (a search there would read it), "" when none; "?" when the walk
+    is too large to tell (fail closed)."""
+    count = 0
+    for here, dirs, files in os.walk(folder):
+        count += len(dirs) + len(files)
+        if count > MAX_WALK:
+            return "?"
+        hit = next((d for d in dirs if d in blocked), "")
+        if hit:
+            return str(Path(here) / hit)
+    return ""
+
+
+def desk_refusal(data: dict, roots: list[Path], blocked: list[str]) -> str:
+    """The front desk's PreToolUse rule (owner ruling 2026-12-03: the same read access for everyone: EV records and
+    the project's experiment folder, read-only; `blocked_parts` stay closed). "" when allowed, else the message.
+    Read, Glob and Grep only on paths inside `roots` (symlinks resolved), with no blocked part, and a search only in
+    a folder with no blocked folder under it; Bash only `ev desk forward|compact <words>` with no shell character.
+    Every other tool is refused."""
+    name = data.get("tool_name")
+    tool_input = data.get("tool_input") if isinstance(data.get("tool_input"), dict) else {}
+    if name not in DESK_TOOLS:
+        return f"EV: the front desk has no tool {name!r}; it only reads the records and the experiment folder."
+    if name == "Bash":
+        command = tool_input.get("command")
+        text = str(command or "").strip()
+        bad = sorted({c for c in text if c in _TALK_UNSAFE})
+        try:
+            words = shlex.split(text) if not bad else []
+        except ValueError:
+            words = []
+        if bad or len(words) < 3 or words[:2] != ["ev", "desk"] or words[2] not in DESK_COMMANDS:
+            return "EV: the front desk may run only `ev desk forward --reply <ref>` or `ev desk compact`."
+        return ""
+    roots = [Path(r).resolve() for r in roots if r]
+    blocked_set = {str(b) for b in blocked or () if b}
+    cwd = data.get("cwd") if isinstance(data.get("cwd"), str) and data.get("cwd") else ""
+    key = "file_path" if name == "Read" else "path"
+    given = tool_input.get(key)
+    if name == "Read" and not (isinstance(given, str) and given):
+        return "EV: Read needs a file_path."
+    if not isinstance(given, str) or not given:
+        given = cwd
+    if not given:
+        return f"EV: {name} needs a path inside the desk folder or the experiment folder."
+    target = Path(given) if Path(given).is_absolute() else Path(cwd or "/nonexistent") / given
+    try:
+        target = target.resolve()
+    except (OSError, RuntimeError):
+        return "EV: the path cannot be read, so it is refused."
+    if not _inside(target, roots):
+        return f"EV: {target} is outside the desk folder and the experiment folder; refused."
+    part = _blocked_part(target, roots, blocked_set)
+    if part:
+        return f"EV: {target} is in a blocked folder ({part}); refused."
+    for field in ("pattern", "glob") if name in ("Glob", "Grep") else ():
+        value = tool_input.get(field)
+        if name == "Grep" and field == "pattern":
+            continue
+        if isinstance(value, str) and (value.startswith(("/", "~")) or ".." in value
+                                       or any(b in re.split(r"[/\\]", value) for b in blocked_set)):
+            return f"EV: the {field} {value!r} may leave the folder or name a blocked folder; refused."
+    if name in ("Glob", "Grep") and target.is_dir():
+        below = _blocked_below(target, blocked_set)
+        if below:
+            return (f"EV: {target} holds a blocked folder ({below}); search a narrower folder."
+                    if below != "?" else f"EV: {target} is too large to check for blocked folders; search a "
+                                         "narrower folder.")
+    return ""
+
+
+def desk_hook(stdin_text: str, roots: list[Path], blocked: list[str]) -> tuple[int, str]:
+    """(0, "") to allow, (2, message) to refuse a front-desk tool call; input that cannot be read is refused."""
+    try:
+        data = json.loads(stdin_text)
+    except (ValueError, TypeError):
+        return 2, "EV: the hook input is not JSON, so the call is refused."
+    try:
+        if not isinstance(data, dict):
+            return 2, "EV: the hook input is not a JSON object, so the call is refused."
+        message = desk_refusal(data, roots, blocked)
+        return (2, message) if message else (0, "")
+    except Exception as error:
+        return 2, f"EV: the guard failed ({type(error).__name__}), so the call is refused."

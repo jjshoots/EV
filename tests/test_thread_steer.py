@@ -40,12 +40,3 @@ class Steer(FollowCase):
         self.assertEqual(handle_reply(channel, self.reply("North, I think.", "U0009", "Lee", "1700.50"), self.cfg),
                          "feedback")
         self.assertIsNone(self.end_of(ask["id"]))
-
-    def test_a_question_of_another_person_while_a_question_is_live_gets_the_records_helper(self) -> None:
-        start = self.status_turn("waiting")
-        channel, fake = self.channel_project(script=[by_purpose(start=start, records="No record.")] * 40)
-        ask = self.question()
-        channel.replies.append(self.reply("What did you find so far?", "U0009", "Lee", "1700.52"))
-        self.tick(fake, [channel])
-        self.assertIsNone(self.end_of(ask["id"]))
-        self.assertEqual(len([c for c in fake.calls if c["purpose"].startswith(runner.RECORDS_PURPOSE)]), 1)

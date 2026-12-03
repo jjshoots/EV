@@ -410,7 +410,7 @@ class Argv(DriverCase):
     def test_slack_read_set_argv(self) -> None:
         cfg = dict(self.cfg, slack={"server_key": "k", "read_tools": ["mcp__k__read_channel", "mcp__k__read_thread"],
                                      "send_tool": "mcp__k__send_message"})
-        opts = driver.slack_read_opts(cfg)
+        opts = driver.slack_read_opts(cfg, "C0TIDE")
         opts.env = self.opts(good_events()).env
         self.assertTrue(self.cli(cfg).one_shot("Read.", "slack:read", opts).ok)
         argv = self.record()["argv"]
@@ -429,28 +429,18 @@ class OptionSets(DriverCase):
     def test_slack_read_set_refuses_the_send_tool(self) -> None:
         cfg = self.slack_cfg(["mcp__k__read_channel", "mcp__k__send_message"], "mcp__k__send_message")
         with self.assertRaises(ValueError) as caught:
-            driver.slack_read_opts(cfg)
+            driver.slack_read_opts(cfg, "C0TIDE")
         self.assertIn("slack.read_tools", str(caught.exception))
-        good = driver.slack_read_opts(self.slack_cfg(["mcp__k__read_channel"], "mcp__k__send_message"))
+        good = driver.slack_read_opts(self.slack_cfg(["mcp__k__read_channel"], "mcp__k__send_message"), "C0TIDE")
         self.assertEqual((good.allowed_tools, good.tools, good.mcp), (("mcp__k__read_channel",), "", "inherit"))
 
     def test_slack_post_set_holds_only_the_send_tool(self) -> None:
-        opts = driver.slack_post_opts(self.slack_cfg(["mcp__k__read_channel"], "mcp__k__send_message"))
+        opts = driver.slack_post_opts(self.slack_cfg(["mcp__k__read_channel"], "mcp__k__send_message"), "C0TIDE")
         self.assertEqual((opts.allowed_tools, opts.tools, opts.mcp), (("mcp__k__send_message",), "", "inherit"))
         self.assertEqual(opts.disallowed_tools, ())
         with self.assertRaises(ValueError) as caught:
-            driver.slack_post_opts(self.slack_cfg(["mcp__k__read_channel"], ""))
+            driver.slack_post_opts(self.slack_cfg(["mcp__k__read_channel"], ""), "C0TIDE")
         self.assertIn("slack.send_tool", str(caught.exception))
-
-    def test_records_set_holds_no_tool_at_all(self) -> None:
-        opts = driver.records_opts(dict(self.cfg, decision_skill=str(self.repo), model="haiku"))
-        self.assertEqual((opts.allowed_tools, opts.disallowed_tools, opts.tools, opts.mcp, opts.add_dirs,
-                          opts.settings_json, opts.system_prompt_file, opts.env, opts.model),
-                         ((), (), "", "none", (), "", "", {}, "haiku"))
-        argv = driver._stream_args("s", "p", opts, False, "claude")
-        self.assertEqual(argv[argv.index("--tools") + 1], "")
-        self.assertNotIn("--allowedTools", argv)
-        self.assertIn("--strict-mcp-config", argv)
 
     def test_proxy_set(self) -> None:
         opts = driver.proxy_opts(dict(self.cfg, decision_skill=str(self.repo), model="haiku"))
@@ -464,7 +454,7 @@ class OptionSets(DriverCase):
             self.assertNotIn("Read", driver.proxy_opts(cfg).allowed_tools)
 
     def test_slack_read_set_denies_the_send_tool(self) -> None:
-        opts = driver.slack_read_opts(self.slack_cfg(["mcp__k__read_channel"], "mcp__k__send_message"))
+        opts = driver.slack_read_opts(self.slack_cfg(["mcp__k__read_channel"], "mcp__k__send_message"), "C0TIDE")
         self.assertEqual(opts.disallowed_tools, ("mcp__k__send_message",))
 
     def test_is_turn_process_needs_a_group_leader_that_runs_claude(self) -> None:

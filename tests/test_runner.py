@@ -47,6 +47,8 @@ class RunnerCase(EvCase):
         cfg["tick_seconds"] = 0.01
         cfg["compact_at_tokens"] = 1000
         cfg["slack_replies_seconds"] = 0
+        # These tests cover the owner's thread replies on the PI path; tests/test_desk.py turns the front desk on.
+        cfg["front_desk"] = False
         self.assertEqual(config.save(cfg), [])
         self.cfg = config.load()
         self.pool = InlinePool()

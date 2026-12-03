@@ -1,17 +1,19 @@
 """The channel base: the two-way adapter of a gate, and how a reply in a gate becomes a decision.
 
-Channel       ingest, read_replies, post, is_owner. The public methods hold every promise of design 5.8
-              and section 9; a subclass overrides only the hooks `_ingest`, `_read_replies`, `_post`.
+Channel       ingest, read_replies, reply_epoch, post, is_owner. The public methods hold every promise of
+              design 5.8 and section 9; a subclass overrides only the hooks `_ingest`, `_read_replies`, `_post`,
+              `_reply_epoch`.
 FakeChannel   a channel with scripted items and replies; it records what it sends. For tests.
-handle_reply  one reply becomes an owner chat row, a feedback row, nothing, or a retry (the state could not
-              be read; the reply is not marked and must be offered again).
-              A feedback row of another person on a project is also offered to `on_records` (the runner's
-              records helper, which answers from EV's records with no tools); the text never reaches a PI.
+handle_reply  one reply becomes "chat" (an owner chat row), "desk" (a message for the project's front desk),
+              "feedback" (a feedback row), "own" (EV's own post: marked, nothing else), "ignored", or "retry" (the
+              state could not be read; the reply is not marked and must be offered again).
+              On a running project whose gate posts, with `front_desk` on, every reply goes to the front desk first
+              (owner ruling 2026-12-03: "One front desk per PI"); only the owner's can be forwarded to the PI.
 
 No reply answers an ask by itself (section 14, owner ruling 2026-12-03: "Main agent handles all of it."). The
 owner's reply (author id = the gate's owner id) goes to the item's agent as chat, with its ref, and the agent
 records an answer with `ev pi begin|answer --reply <ref>`; an item with no project gets its talk project first.
-Anyone else's reply is feedback and never reaches an agent.
+Anyone else's reply is feedback and never reaches the PI (on a running project its front desk may answer it).
 Every reply is handled at most once: the handled reply refs are kept in cursors.json under the key
 `handled:<channel name>` (the last 2000), written under the same lock as the reply's effect.
 EV's own post is never a reply (EV posts as the owner, so its posts come back as the owner's replies): a
@@ -20,9 +22,10 @@ reply whose ref is the ref of an EV post in that thread (posts.jsonl), or whose 
 of the gate with the signature is no item.
 """
 import logging
+import math
 import re
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, NamedTuple
 
 import ev
 from ev import asks, items, paths, rows
@@ -69,7 +72,8 @@ class Reply:
 
 
 class Channel:
-    """The base. Public methods hold the promises; `_ingest`, `_read_replies`, `_post` are the hooks."""
+    """The base. Public methods hold the promises; `_ingest`, `_read_replies`, `_post`, `_reply_epoch` are the
+    hooks."""
 
     def __init__(self, gate: dict, cfg: dict) -> None:
         self.gate = gate
@@ -87,7 +91,7 @@ class Channel:
         found = [item for item in found if not signed(item.text)]
         mention = str(self.gate.get("mention") or "").strip().casefold()
         if mention:
-            found = [item for item in found if mention in str(item.text).casefold()]
+            found = [item for item in found if mention in str(item.text).casefold() or self._mentioned(item.text)]
         return list(found), cursor
 
     def read_replies(self, threads: list[str], cursor: str) -> tuple[list[Reply], str]:
@@ -96,8 +100,26 @@ class Channel:
         return list(found), cursor
 
     def reply_epoch(self, reply: Reply) -> float | None:
-        """When the reply was written, in epoch seconds, when the channel knows it; else None."""
+        """When the reply was written, in epoch seconds, when the channel knows it (a finite number); else None."""
+        value = self._reply_epoch(reply)
+        if isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value):
+            return value
         return None
+
+    def read_every(self, what: str) -> float:
+        """How often the runner reads this gate (`what`: `ingest` or `replies`), in seconds; 0 is every tick. The
+        connector's intervals (`slack_ingest_seconds`, `slack_replies_seconds`); a channel with cheap reads
+        overrides it."""
+        value = self.cfg.get(f"slack_{what}_seconds", 0)
+        return float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else 0.0
+
+    def wake_every(self) -> float | None:
+        """The longest the runner may sleep between ticks for this channel, or None (the tick interval)."""
+        return None
+
+    def _mentioned(self, text: str) -> bool:
+        """The hook: True when the text mentions EV in the channel's own way, besides the gate's mention text."""
+        return False
 
     def is_owner(self, reply) -> bool:
         """True only when the author id of a reply, an Item or an item row is the gate's owner id, and it is not
@@ -177,6 +199,10 @@ class Channel:
         knows it, True when it was sent, else False."""
         raise NotImplementedError
 
+    def _reply_epoch(self, reply: Reply) -> float | None:
+        """The hook: when the reply was written, in epoch seconds, when the channel knows it; else None."""
+        return None
+
 
 class FakeChannel(Channel):
     """Scripted items and replies. `.sent` holds each (thread, text) sent. Like real Slack, each post comes
@@ -252,51 +278,76 @@ def _own(channel: Channel, reply: Reply) -> bool | None:
                              and r.get("ref") == ref for r in found)
 
 
-def _decide(channel: Channel, reply: Reply, cfg: dict) -> tuple[str, dict | None, bool, bool]:
-    """The effect of one reply: (outcome, item, mark as handled, a question for EV's records). The caller
-    holds the lock. No reply answers an ask by itself (owner ruling 2026-12-03: the main agent handles the
-    replies). The owner's reply goes to the item's agent as chat: an item that has no project yet and whose
-    intake ask is live gets its talk project first. Anyone else's reply is feedback."""
+class _Decision(NamedTuple):
+    """The effect of one reply: its outcome and its item."""
+    outcome: str
+    item: dict | None = None
+
+
+def _desk_on(channel: Channel, project: dict | None, cfg: dict) -> bool:
+    """True when a reply on this project goes to its front desk: the project runs (start or run), the gate posts
+    (the desk answers in the thread) and `front_desk` is on."""
+    return (project is not None and project.get("state") in ("start", "run") and channel.gate.get("post") is True
+            and cfg.get("front_desk", True) is True)
+
+
+def _decide(channel: Channel, reply: Reply, cfg: dict) -> _Decision:
+    """The effect of one reply. The caller holds the lock. No reply answers an ask by itself (owner ruling
+    2026-12-03: the main agent handles the replies). The owner's reply goes to the item's agent as chat: an item
+    that has no project yet and whose intake ask is live gets its talk project first; a talk project keeps
+    talking until its intake ask ends in a drop or a withdraw (after the agent's accept it talks until the
+    runner starts it). Anyone else's reply is feedback."""
     item = items.item_by_ref(channel.name, reply.thread)
     if item is None:
-        return "ignored", None, True, False
+        return _Decision("ignored")
     _asks, decisions, bad = rows.read_all()
     if bad:
-        return "retry", None, False, False
+        return _Decision("retry")
+    intake_end = next((d for d in decisions if d["ask_id"] == item.get("ask_id")), None)
+    accepted_end = intake_end is not None and intake_end.get("end") == "answer" and intake_end.get("key") == "accept"
     project = _project_of(item)
-    if (project is not None and project.get("state") == items.TALK
-            and any(d["ask_id"] == item.get("ask_id") for d in decisions)):
-        project = None  # its intake ask ended while it talked (a drop on the page): nobody talks any more
+    if project is not None and project.get("state") == items.TALK and intake_end is not None and not accepted_end:
+        project = None  # its intake ask was dropped or withdrawn while it talked: nobody talks any more
     project_id = project["id"] if project else ""
+    if _desk_on(channel, project, cfg) and str(reply.text or "").strip():
+        owner = channel.is_owner(reply)
+        if not owner:
+            _feedback(channel, reply, "", project_id, item["id"])
+        try:
+            items.add_desk(project_id, channel.name, str(reply.ref or ""), str(reply.author_id or "").strip(),
+                           reply.author, owner, reply.text, channel.reply_epoch(reply))
+        except ValueError:
+            return _Decision("ignored", item)
+        if owner:
+            _reply_event(channel, reply, item["id"], project_id)
+        return _Decision("desk", item)
     if channel.is_owner(reply) and str(reply.text or "").strip():
-        if project is None and not any(d["ask_id"] == item.get("ask_id") for d in decisions):
+        if project is None and intake_end is None:
             status, body = items.open_talk(item["id"], cfg)
             if status == 503:
-                return "retry", None, False, False
+                return _Decision("retry")
             project = body if status == 200 else None
         if project is not None:
             try:
                 items.add_chat(project["id"], "owner", reply.text, via=channel.name, ref=str(reply.ref or ""),
                                sent_at=channel.reply_epoch(reply))
             except ValueError:
-                return "ignored", item, True, False
+                return _Decision("ignored", item)
             _reply_event(channel, reply, item["id"], project["id"])
-            return "chat", item, True, False
+            return _Decision("chat", item)
     accepted = project is not None and project.get("state") != items.TALK
     ask_id = "" if accepted else str(item.get("ask_id", ""))
-    outcome = _feedback(channel, reply, ask_id, project_id, item["id"])
-    records = (outcome == "feedback" and accepted and not channel.is_owner(reply)
-               and bool(str(reply.text or "").strip()))
-    return outcome, item, True, records
+    return _Decision(_feedback(channel, reply, ask_id, project_id, item["id"]), item)
 
 
-def handle_reply(channel: Channel, reply: Reply, cfg: dict, on_records=None) -> str:
-    """Apply one reply (design section 14). Returns "chat", "feedback", "own", "ignored" or "retry". A reply ref handled before is "ignored" and writes nothing.
-    EV's own post is "own": marked handled, nothing else written. "retry":
-    the state files could not be read (or end_ask said 503); nothing was written and the reply is not
-    marked, so the caller must not move its cursor past it. A reply in an unknown thread is "ignored"
-    and marked. A reply of another person on a project that is no answer is feedback; after the lock is
-    let go it is also given to `on_records(item, reply)`, once (the reply is marked handled first)."""
+def handle_reply(channel: Channel, reply: Reply, cfg: dict) -> str:
+    """Apply one reply (design sections 14 and 20). Returns "chat", "desk", "feedback", "own", "ignored" or
+    "retry". A reply ref
+    handled before is "ignored" and writes nothing. EV's own post is "own": marked handled, nothing else
+    written. "retry": the state files could not be read (or items.open_talk said 503); nothing was written and
+    the reply is not marked, so the caller must not move its cursor past it. Every other reply is marked
+    handled. A reply in an unknown thread is "ignored". A reply of another person is feedback (and, on a running
+    project with the front desk, also a desk message)."""
     with rows.locked():
         try:
             state = rows.read_json(paths.cursors(), {})
@@ -312,17 +363,15 @@ def handle_reply(channel: Channel, reply: Reply, cfg: dict, on_records=None) -> 
             return "ignored"
         own = _own(channel, reply)
         if own is None:
-            outcome, item, mark, records = "retry", None, False, False
+            outcome, _item = _Decision("retry")
         elif own:
-            outcome, item, mark, records = "own", None, True, False
+            outcome, _item = _Decision("own")
         else:
-            outcome, item, mark, records = _decide(channel, reply, cfg)
+            outcome, _item = _decide(channel, reply, cfg)
         if outcome == "retry":
             log.error("retry: %s thread %s reply %s (state not readable)", channel.name, reply.thread, reply.ref)
-        if mark:
+        else:
             state = rows.read_json(paths.cursors(), {})
             state[_handled_key(channel)] = (handled + [reply.ref])[-HANDLED_CAP:]
             rows.write_json(paths.cursors(), state)
-    if records and item is not None and on_records is not None:
-        on_records(item, reply)
     return outcome

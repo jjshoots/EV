@@ -128,3 +128,19 @@ One short call with the real CLI (2.1.336), in an empty temp folder, with the fl
 | Result | `is_error: false`, text "ok" |
 
 So a user-scope plugin is not loaded by `--setting-sources project`, and `--plugin-dir` loads it for the one session. Not checked: that the agent runs such a skill with the Skill tool inside a PI turn; that a plugin's hooks load (the CLI documents none of this; EV treats a listed plugin as trusted code).
+
+## 2026-12-03: Slack Web API, one read-only check (EV 0.4.1, section 18)
+
+Through `ev.channels.slack_api.SlackApi` from the review worktree, with the real bot token file (`~/.ev/slack_bot_token`, mode 600; `read_token` accepted it). Only counts and ok flags were printed; nothing was posted.
+
+| Call | Result |
+|---|---|
+| `auth.test` | ok; `user_id` and `bot_id` present |
+| `conversations.history` gate channel, `limit` 3 | ok; 3 messages, 3 with `user`, 2 with `latest_reply` (thread parents: the change scan works on real data) |
+| `conversations.replies` thread 1796327641.974409 | ok; 21 messages, one page, 0 with `bot_id` (all earlier posts were made as the owner through the connector) |
+
+Not checked: `chat.postMessage` (the coordinator makes the first real post after the upgrade), `users.info`, a 429.
+
+## 2026-12-03: `/compact` as a stream-json stdin line (EV 0.4.1, section 19)
+
+CLI 2.1.336, `--model haiku`, `-p --input-format stream-json --output-format stream-json --verbose --replay-user-messages`, no tools, no MCP. Three lines in one live process: "Remember the word PELICAN. Reply OK." (result "OK"), then `/compact Keep the word.`, then "What word did I ask you to remember?". The `/compact` line gave `system/init`, `system/compact_boundary` (manual, 3,824 to 679 tokens), a non-replay user event (the summary), one replayed user event whose content is `<local-command-stdout>Compacted </local-command-stdout>` (not the text sent), and a `result` with empty text. The next line answered "PELICAN". So the compact runs in the live process; EV matches replayed lines to sent lines in order (FIFO), not by text. A second call checked that closing stdin after a `result` ends the process with exit 0 in 0.5 s. Cost of both calls: about $0.002.

@@ -6,6 +6,7 @@ page for each scene and reads the page after its script ran. It never touches th
 Exit 0 when every check passes; 1 when one fails or no browser is found.
 """
 import html
+import http.client
 import json
 import os
 import re
@@ -132,6 +133,18 @@ def _git(repo: Path, *args: str) -> None:
                    cwd=repo, check=True, capture_output=True)
 
 
+def state_status(port: int, token: str | None) -> int:
+    """The status of one GET /api/state, with the page token in X-EV-Token or none."""
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+    try:
+        conn.request("GET", "/api/state", headers={server.TOKEN_HEADER: token} if token is not None else {})
+        response = conn.getresponse()
+        response.read()
+        return response.status
+    finally:
+        conn.close()
+
+
 class Scene:
     """One temp state dir, one temp git repo, one server on a spare port."""
 
@@ -204,8 +217,12 @@ def check_scene(browser: str) -> None:
                                     "skill": "decide", "error": "", "at": rows.now()})
         items.add_finding(project["id"], "The north pier tide runs 12 minutes late.", "strong", "notes/tides.md:2", "pi")
 
+        token = paths.page_token().read_text()
+        expect(state_status(scene.port, None) == 403 and state_status(scene.port, token) == 200,
+               "GET /api/state needs the page token: 403 without it, 200 with it")
         dom = dump(browser, scene.port)
-        expect(not is_hidden(dom, "app") and is_hidden(dom, "calm"), "the three panes show, and no empty state")
+        expect(not is_hidden(dom, "app") and is_hidden(dom, "calm"),
+               "the three panes show, and no empty state (the page sends its token on GET /api/state)")
         expect(bool(chip("stop", "1 stopped").search(dom)) and bool(chip("need", "3 waiting").search(dom)),
                "the queue counts asks by level: 1 stopped, 3 waiting")
         expect(stop["ask"] in body(dom) and '<span class="req">needed</span>' in dom, "the interrupt is first and needs a reason")

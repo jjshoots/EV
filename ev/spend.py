@@ -14,7 +14,6 @@ import math
 import os
 import re
 import time
-from datetime import datetime
 from pathlib import Path, PurePath
 
 from ev import config, paths, rows
@@ -163,7 +162,7 @@ def left(project: str, spend_rows: list[dict]) -> float:
 
 def transcripts_root() -> Path:
     """The folder that holds one folder of session transcripts per working folder."""
-    return Path.home() / ".claude" / "projects"
+    return paths.claude_dir() / "projects"
 
 
 def _stat_files(folder: str) -> list[float]:
@@ -196,24 +195,19 @@ def _quiet_sessions(turn_rows: list[dict], at: float) -> set[str]:
     """The session ids whose turns all ended more than ACTIVE_SECONDS (+ QUIET_MARGIN) before `at`. A transcript
     is written only while a turn of its session runs, so no file of such a session can count as active: its
     files need no os.stat. A session with a live turn, an end time that cannot be read, or no turn is not quiet."""
-    ends: dict[str, float | None] = {}
-    for turn in _merged_turns(turn_rows).values():
+    not_quiet: set[str] = set()
+    last_end: dict[str, float] = {}
+    for turn in rows.merged_turns(turn_rows).values():
         session_id = turn.get("session_id")
         if not session_id:
             continue
-        ended = _when(turn["ended"]) if turn.get("ended") else None
-        if ended is None or ends.get(session_id, 0.0) is None:
-            ends[session_id] = None
+        ended = rows.epoch(turn["ended"], None) if turn.get("ended") else None
+        if ended is None:
+            not_quiet.add(session_id)
         else:
-            ends[session_id] = max(ended, ends.get(session_id, 0.0))
-    return {sid for sid, ended in ends.items() if ended is not None and at - ended > ACTIVE_SECONDS + QUIET_MARGIN}
-
-
-def _when(text) -> float | None:
-    try:
-        return datetime.fromisoformat(str(text)).timestamp()
-    except ValueError:
-        return None
+            last_end[session_id] = max(ended, last_end.get(session_id, 0.0))
+    return {sid for sid, ended in last_end.items()
+            if sid not in not_quiet and at - ended > ACTIVE_SECONDS + QUIET_MARGIN}
 
 
 def _session_times(session_id: str, folders: list[str] | None = None) -> list[float] | None:
@@ -236,15 +230,8 @@ def _session_times(session_id: str, folders: list[str] | None = None) -> list[fl
     return times if seen else None
 
 
-def _merged_turns(turn_rows: list[dict]) -> dict[str, dict]:
-    merged: dict[str, dict] = {}
-    for row in turn_rows:
-        merged.setdefault(row["turn_id"], {}).update(row)
-    return merged
-
-
 def _live_turns(turn_rows: list[dict]) -> list[dict]:
-    return [row for row in _merged_turns(turn_rows).values() if row.get("started") and not row.get("ended")]
+    return [row for row in rows.merged_turns(turn_rows).values() if row.get("started") and not row.get("ended")]
 
 
 def agents(at: float | None = None) -> dict:

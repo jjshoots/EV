@@ -10,31 +10,34 @@ agent read it; the only two a talk-mode agent may run), all checked against EV_P
 (the PreToolUse hook; it needs no token).
 """
 import argparse
+import hmac
 import json
 import logging
 import os
 import re
 import shutil
+import signal
 import stat
 import subprocess
 import sys
+import time
 from collections import Counter
 from pathlib import Path
 
 import ev
-from datetime import datetime
 
-from ev import asks, care, config, driver, guard, items, paths, rows, server, spend
+from ev import asks, care, config, desk, driver, guard, items, paths, rows, server, spend, titles
 from ev.channels import slack as slack_channel
+from ev.channels import slack_api
 
 PREFIX = "Refused, nothing was written: "
 PROBE_PROMPT = "Reply with the one word: ok"
 SLACK_NOT_SET = "Slack is not set up: ingest and replies are off; run ev init"
 DAEMONS = ("run", "serve")
-MAX_TITLE = 60
 MIN_PYTHON = (3, 11)
 _OURS = re.compile(r"(^|\s)-m ev(\s|$)")
 LOG_FORMAT = "%(asctime)s %(levelname)s %(name)s %(message)s"
+STOP_MARGIN_SECONDS = 15
 
 
 class Refused(Exception):
@@ -117,7 +120,7 @@ def slack_missing(slack) -> list[str]:
 
 def _probe_slack(cfg: dict) -> None:
     """One tool-less call to learn the Slack connector; stores it in config. Never fatal."""
-    opts = driver.SessionOpts(model=cfg.get("model", ""), mcp="inherit", tools="")
+    opts = driver.probe_opts(cfg)
     turn = driver.ClaudeCliDriver(cfg).one_shot(PROBE_PROMPT, "init:slack", opts)
     found = slack_from_init(turn.init)
     if found is None:
@@ -265,7 +268,7 @@ def launch(name: str) -> tuple[list[str], dict]:
 def _spawn(name: str) -> int:
     """Start one detached process; its output goes to its log file. Returns its pid."""
     argv, env = launch(name)
-    with open(paths.log_file(name), "ab") as log:
+    with open(paths.private(paths.log_file(name)), "ab") as log:
         proc = subprocess.Popen(argv, start_new_session=True, stdin=subprocess.DEVNULL, stdout=log,
                                 stderr=log, env=env, cwd=str(paths.home()))
     return proc.pid
@@ -286,11 +289,31 @@ def cmd_start(args) -> int:
     return 0
 
 
+def _stop_runner(pid: int) -> None:
+    """SIGTERM to the runner, which closes every live session (stdin closed, so background subagents may finish)
+    and waits up to live.CLOSE_WAIT_SECONDS; after that and a margin, its group is killed."""
+    from ev import live
+    try:
+        os.kill(pid, signal.SIGTERM)
+    except (ProcessLookupError, PermissionError):
+        return
+    print(f"run: closing the agents' sessions (up to {live.CLOSE_WAIT_SECONDS}s)")
+    deadline = time.monotonic() + live.CLOSE_WAIT_SECONDS + STOP_MARGIN_SECONDS
+    while time.monotonic() < deadline and is_ours(pid):
+        time.sleep(0.2)
+    if is_ours(pid):
+        driver.kill_group(pid)
+
+
 def cmd_stop(args) -> int:
+    from ev import live
     for name in DAEMONS:
         pid = recorded_pid(name)
         if pid > 1 and is_ours(pid):
-            driver.kill_group(pid)
+            if name == "run":
+                _stop_runner(pid)
+            else:
+                driver.kill_group(pid)
             print(f"{name}: stopped (pid {pid})")
         else:
             print(f"{name}: not running")
@@ -305,6 +328,11 @@ def cmd_stop(args) -> int:
             driver.kill_group(pid)
         driver.end_turn(turn["turn_id"], ok=False, error="stopped by ev stop")
         ended += 1
+    for record in live.leftover():
+        pid = record.get("pid")
+        if isinstance(pid, int) and pid > 1 and driver.is_turn_process(pid):
+            driver.kill_group(pid)
+        record["path"].unlink(missing_ok=True)
     print(f"Live turns ended: {ended}")
     return 0
 
@@ -350,6 +378,9 @@ def cmd_status(args) -> int:
 
 def slack_reads(cfg: dict) -> str:
     """How often the runner reads a Slack gate, in one line."""
+    if slack_api.configured(cfg):
+        return (f"through the bot token (no model call), new messages and changed threads every "
+                f"{cfg.get('slack_api_poll_seconds', 10):g}s")
     def every(key: str) -> str:
         value = cfg.get(key)
         return f"every {value:g}s" if isinstance(value, (int, float)) and value > 0 else "every tick"
@@ -419,12 +450,15 @@ def doctor_lines() -> list[tuple[bool, str]]:
         for index, repo in enumerate(repos):
             mine = [p for p in repo_problems if p.startswith(f"repos[{index}]")]
             check(not mine, f"repo {repo}", "; ".join(mine))
-        for gate in cfg.get("gates") if isinstance(cfg.get("gates"), list) else []:
-            if isinstance(gate, dict) and gate.get("kind") == "slack":
-                what = f"slack gate {gate.get('channel', '')}"
-                missing = slack_missing(cfg.get("slack"))
-                check(not missing, what, f"{SLACK_NOT_SET} (missing: {', '.join(missing)}); "
-                                         "manual ev item add still works")
+        slack_gates = [g for g in (cfg.get("gates") if isinstance(cfg.get("gates"), list) else [])
+                       if isinstance(g, dict) and g.get("kind") == "slack"]
+        if slack_gates:
+            out.extend(slack_api.doctor_lines(cfg))
+        for gate in slack_gates if not slack_api.configured(cfg) else []:
+            what = f"slack gate {gate.get('channel', '')}"
+            missing = slack_missing(cfg.get("slack"))
+            check(not missing, what, f"{SLACK_NOT_SET} (missing: {', '.join(missing)}); "
+                                     "manual ev item add still works")
         for entry in cfg.get("pi_plugins") if isinstance(cfg.get("pi_plugins"), list) else []:
             folder, why = config.resolve_plugin(entry)
             check(folder is not None, f"pi plugin {entry}" + (f" ({folder})" if folder else ""),
@@ -619,20 +653,13 @@ def cmd_pi_spend(args) -> int:
     return 0
 
 
-def _epoch(stamp) -> float:
-    try:
-        return datetime.fromisoformat(str(stamp)).timestamp()
-    except ValueError:
-        return 0.0
-
-
 def _title(text) -> str:
-    """A project title: one line, stripped, 1 to MAX_TITLE characters, no control character. Else Refused."""
+    """A project title: one line, stripped, 1 to titles.MAX characters, no control character. Else Refused."""
     if not isinstance(text, str) or "\n" in text or "\r" in text:
         raise Refused("--title: must be one line")
     title = text.strip()
-    if not 1 <= len(title) <= MAX_TITLE:
-        raise Refused(f"--title: must be 1 to {MAX_TITLE} characters (it has {len(title)})")
+    if not 1 <= len(title) <= titles.MAX:
+        raise Refused(f"--title: must be 1 to {titles.MAX} characters (it has {len(title)})")
     if any(ord(c) < 32 or ord(c) == 127 for c in title):
         raise Refused("--title: no control characters")
     return title
@@ -650,8 +677,8 @@ def _owner_reply(row: dict, ref: str, ask: dict) -> dict:
         raise Refused(f"--reply: {ref!r} is not a reply of the owner in this request's thread that EV has read")
     reply = found[-1]
     if ask.get("kind") != asks.INTAKE:
-        when = reply.get("sent_at") if isinstance(reply.get("sent_at"), (int, float)) else _epoch(reply.get("at"))
-        if when < _epoch(ask.get("at")):
+        when = reply.get("sent_at") if isinstance(reply.get("sent_at"), (int, float)) else rows.epoch(reply.get("at"))
+        if when < rows.epoch(ask.get("at")):
             raise Refused(f"--reply: {ref} was written before ask {ask['id']} was raised; it cannot answer it")
     return reply
 
@@ -738,12 +765,70 @@ def cmd_pi_answer(args) -> int:
         raise Refused(_why(body))
     if args.budget is not None:
         # The grant is the owner's (spend allows no other granter); the decision row says the agent read it.
-        status, body = spend.add({"project": row["id"], "type": "grant", "usd": args.budget,
-                                  "source": spend.OWNER_SAID, "by": "owner"})
+        status, body = items.budget_grant(row["id"], args.budget)
         if status != 200:
             print(f"Answer recorded; the grant was refused: {_why(body)}", file=sys.stderr)
             return 1
     print(f"Answer recorded for {ask['id']}" + (f": {args.key}" if args.key else "") + ".")
+    return 0
+
+
+def cmd_pi_reply(args) -> int:
+    """The agent answers one of the owner's chat messages by its id: the answer is posted where the message came
+    from (a Slack thread, or the page), and the message is `answered`. For a message that reached the agent in the
+    middle of its work (section 19)."""
+    row = _pi_row()
+    text = str(args.text or "").strip()
+    if not text:
+        raise Refused("--text: an answer needs a text")
+    message = next((m for m in items.chat(row["id"]) if m["id"] == str(args.chat or "").strip()), None)
+    if message is None or message.get("from") != "owner":
+        raise Refused(f"--chat: {args.chat!r} is not a message of the owner to this project")
+    if message.get("state") == "answered":
+        raise Refused(f"--chat: {message['id']} is already answered")
+    items.answer_chat(row["id"], [message["id"]], text[:items.MAX_CHAT])
+    print(f"Answer recorded for {message['id']}; EV posts it where the message came from. Go on with the work.")
+    return 0
+
+
+def cmd_pi_folder(args) -> int:
+    """The agent names its experiment folder: the front desk may read it (owner ruling 2026-12-03)."""
+    row = _pi_row()
+    folder, why = desk.folder_problem(row, args.path, _load())
+    if why:
+        raise Refused(why)
+    items.set_project(row["id"], folder=folder)
+    print(f"Folder recorded: {folder}. The front desk may read it.")
+    return 0
+
+
+def _desk_row() -> dict:
+    """The project of the calling front desk: EV_PROJECT, checked against EV_DESK_TOKEN. Else Refused."""
+    project = os.environ.get("EV_PROJECT", "")
+    token = os.environ.get("EV_DESK_TOKEN", "")
+    row = items.projects().get(project) if project else None
+    mine = row.get("desk_token") if row else None
+    if not token or not isinstance(mine, str) or not mine or not hmac.compare_digest(mine.encode(), token.encode()):
+        raise Refused("EV_PROJECT, EV_DESK_TOKEN: missing or not the desk token of this project; only a front desk "
+                      "that EV runs may use ev desk")
+    return row
+
+
+def cmd_desk_forward(args) -> int:
+    """The front desk forwards the owner's thread message to the PI (only the owner's: code checks it)."""
+    row = _desk_row()
+    status, body = items.desk_forward(row["id"], args.reply)
+    if status != 200:
+        raise Refused(_why(body))
+    print("Forwarded to the PI. End with one short line; EV posts \"Sent to the PI.\" in the thread.")
+    return 0
+
+
+def cmd_desk_compact(args) -> int:
+    """The front desk asks EV to compact its session after this message."""
+    row = _desk_row()
+    items.set_project(row["id"], desk_care="compact")
+    print("Compact requested. EV compacts your session after this message.")
     return 0
 
 
@@ -765,6 +850,26 @@ def cmd_pi_title(args) -> int:
 
 
 def cmd_pi_guard(args) -> int:
+    if getattr(args, "desk", None) is not None:
+        try:
+            cfg = config.load()
+        except (ValueError, OSError):
+            cfg = config.DEFAULTS
+        row = items.projects().get(args.desk)
+        roots = [paths.desk_dir(args.desk)] if row is not None else []
+        folder = desk.folder_of(row, cfg) if row is not None else ""
+        if folder:
+            roots.append(Path(folder))
+        blocked = cfg.get("blocked_parts") if isinstance(cfg.get("blocked_parts"), list) else []
+        guard_code, message = guard.desk_hook(sys.stdin.read(), roots, blocked or config.DEFAULTS["blocked_parts"])
+        if message:
+            print(message, file=sys.stderr)
+        return guard_code
+    if getattr(args, "slack_channel", None) is not None:
+        guard_code, message = guard.slack_hook(sys.stdin.read(), list(args.slack_tool or []), args.slack_channel)
+        if message:
+            print(message, file=sys.stderr)
+        return guard_code
     try:
         cfg = config.load()
     except (ValueError, OSError):
@@ -876,7 +981,7 @@ def _parser() -> argparse.ArgumentParser:
     p = pi.add_parser("begin", help="record the owner's go from a thread reply: start in a repo with a budget")
     p.add_argument("--repo", required=True, help="a configured repo, by name or path")
     p.add_argument("--budget", type=float, required=True, metavar="USD")
-    p.add_argument("--title", required=True, help=f"the project's short title, one line, at most {MAX_TITLE}")
+    p.add_argument("--title", required=True, help=f"the project's short title, one line, at most {titles.MAX}")
     p.add_argument("--reply", required=True, metavar="REF", help="the owner's thread reply this rests on")
     p.set_defaults(func=cmd_pi_begin)
     p = pi.add_parser("answer", help="record the owner's thread reply as the answer to one of your asks")
@@ -886,6 +991,13 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("--reason", default="")
     p.add_argument("--budget", type=float, metavar="USD", help="for a budget ask: the grant the owner gave")
     p.set_defaults(func=cmd_pi_answer)
+    p = pi.add_parser("folder", help="name the project's experiment folder (the front desk may read it)")
+    p.add_argument("--path", required=True)
+    p.set_defaults(func=cmd_pi_folder)
+    p = pi.add_parser("reply", help="answer one of the owner's chat messages by its chat id")
+    p.add_argument("--chat", required=True, metavar="ID")
+    p.add_argument("--text", required=True)
+    p.set_defaults(func=cmd_pi_reply)
     pi.add_parser("compact", help="ask EV to compact this session after the turn (hand-off written first)"
                   ).set_defaults(func=cmd_pi_compact)
     p = pi.add_parser("title", help="set the project's short title")
@@ -893,7 +1005,17 @@ def _parser() -> argparse.ArgumentParser:
     p.set_defaults(func=cmd_pi_title)
     p = pi.add_parser("guard", help="the PreToolUse hook; reads the hook JSON on stdin")
     p.add_argument("--talk", action="store_true", help="talk mode: only Read, Glob, Grep and ev pi begin|answer")
+    p.add_argument("--slack-channel", metavar="ID",
+                   help="a Slack one-shot session: only the --slack-tool tools, only on this channel")
+    p.add_argument("--slack-tool", action="append", metavar="NAME", help="a tool the Slack session may call")
+    p.add_argument("--desk", metavar="PROJECT", help="the front desk of a project: read only, in its folders")
     p.set_defaults(func=cmd_pi_guard)
+    dk = sub.add_parser("desk", help="the commands a front desk may run").add_subparsers(dest="action", required=True)
+    p = dk.add_parser("forward", help="forward the owner's thread message to the PI")
+    p.add_argument("--reply", required=True, metavar="REF")
+    p.set_defaults(func=cmd_desk_forward)
+    dk.add_parser("compact", help="ask EV to compact the desk's session after this message"
+                  ).set_defaults(func=cmd_desk_compact)
     return parser
 
 

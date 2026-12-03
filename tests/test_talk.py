@@ -19,7 +19,7 @@ from ev.channels import FakeChannel, Item, Reply, handle_reply
 from ev.driver import FakeDriver, Turn
 from tests.fakes import make_repo
 from tests.test_followups import NAME, THREAD, FollowCase
-from tests.test_runner import GATE, OWNER
+from tests.test_runner import GATE, OWNER, an_item
 
 REQUEST = "Hey EV, are the bridge loads within the limit? Budget $1 for now."
 FIRST = "I read it as: check the bridge loads. Repo: repo. Budget: $1. Say go to start."
@@ -74,6 +74,20 @@ class TalkCase(FollowCase):
 
     def begin(self, ref: str, repo: str = "repo", budget: str = "1", title: str = "Bridge loads"):
         return self.agent("pi", "begin", "--repo", repo, "--budget", budget, "--title", title, "--reply", ref)
+
+    def as_agent(self, *argv: str, project: str = "p1") -> tuple[int, str, str]:
+        """Run `ev <argv>` with the agent variables of `project`, outside a turn."""
+        row = items.projects()[project]
+        return run_ev({"opts": mock.Mock(env={"EV_PROJECT": row["id"], "EV_TOKEN": row["token"]})}, *argv)
+
+    def said(self, text: str, project: str = "p1") -> str:
+        """An owner reply in the thread that EV has read, written after every ask so far. Returns its ref."""
+        ref = f"{time.time() + 1:.6f}"
+        items.add_chat(project, "owner", text, via=NAME, ref=ref, sent_at=float(ref))
+        return ref
+
+    def grants(self) -> list:
+        return [r["usd"] for r in rows.read_rows(paths.spend(), spend.SPEND_NEED)[0] if r["type"] == "grant"]
 
 
 class Talk(TalkCase):
@@ -267,7 +281,37 @@ class Refusals(TalkCase):
 
     def test_begin_with_a_bad_title_is_refused(self) -> None:
         self.assertIn("--title", self.refused(*self.args(title="x" * 61)))
-        self.ran.clear()
+
+    def test_begin_with_a_budget_of_zero_is_refused(self) -> None:
+        self.assertIn("budget: must be a number above 0.", self.refused(*self.args(budget="0")))
+
+    def test_an_answer_to_the_intake_ask_of_another_item_is_refused(self) -> None:
+        self.talking()
+        status, other = items.add_item_with_intake(an_item(2))
+        self.assertEqual(status, 200, other)
+        ref = self.said("Drop the other one.")
+        code, _out, err = self.as_agent("pi", "answer", "--ask", other["id"], "--key", "drop", "--reply", ref)
+        self.assertEqual(code, 1, err)
+        self.assertIn(f"--ask: {other['id']} is not the intake ask of this project", err)
+        self.assertEqual(rows.read_all()[1], [])
+
+    def test_accept_on_the_intake_ask_is_refused_toward_begin(self) -> None:
+        self.talking()
+        ref = self.said("Start it.")
+        code, _out, err = self.as_agent("pi", "answer", "--ask", self.project()["ask_id"], "--key", "accept",
+                                        "--reply", ref)
+        self.assertEqual(code, 1, err)
+        self.assertIn("--key: a start is recorded with ev pi begin (it names the repo and the budget)", err)
+        self.assertEqual(rows.read_all()[1], [])
+
+    def test_a_key_other_than_drop_on_the_intake_ask_is_refused(self) -> None:
+        self.talking()
+        ref = self.said("Close it.")
+        code, _out, err = self.as_agent("pi", "answer", "--ask", self.project()["ask_id"], "--key", "Close",
+                                        "--reply", ref)
+        self.assertEqual(code, 1, err)
+        self.assertIn("--key: the intake ask takes drop here", err)
+        self.assertEqual(rows.read_all()[1], [])
 
     def test_talk_mode_cannot_run_the_other_pi_commands(self) -> None:
         err = self.refused("pi", "finding", "--text", "x", "--sure", "weak", "--source", "notes/findings.md:1")
@@ -347,6 +391,70 @@ class Answers(TalkCase):
         self.assertIsNone(self.end_of(ask["id"]))
         self.assertEqual(spend.left("p1", rows.read_rows(paths.spend(), spend.SPEND_NEED)[0]), 1)
 
+    def test_an_agent_cannot_answer_an_ask_of_another_project(self) -> None:
+        self.running()
+        status, intake = items.add_item_with_intake(an_item(2))
+        self.assertEqual(status, 200, intake)
+        status, answer = rows.end_ask(intake["id"], "answer", "accept", "", by="owner", via=items.PAGE)
+        self.assertEqual(status, 200, answer)
+        status, other = items.accept(intake, answer, self.cfg)
+        self.assertEqual((status, other["id"]), (200, "p2"), other)
+        ask = self.pi_ask("p2")
+        ref = self.said("Close it.")
+        code, _out, err = self.as_agent("pi", "answer", "--ask", ask["id"], "--key", "Close", "--reply", ref)
+        self.assertEqual(code, 1, err)
+        self.assertIn(f"--ask: {ask['id']} is not an ask of this project", err)
+        self.assertIsNone(self.end_of(ask["id"]))
+
+    def test_a_budget_with_the_answer_of_another_kind_of_ask_is_refused(self) -> None:
+        self.running()
+        ask = self.pi_ask()
+        ref = self.said("Close it, and take two dollars more.")
+        code, _out, err = self.as_agent("pi", "answer", "--ask", ask["id"], "--key", "Close", "--reply", ref,
+                                        "--budget", "2")
+        self.assertEqual(code, 1, err)
+        self.assertIn("--budget: only the answer to a budget ask grants budget", err)
+        self.assertIsNone(self.end_of(ask["id"]))
+        self.assertEqual(self.grants(), [1])
+
+    def test_a_key_on_the_answer_to_a_question_is_refused(self) -> None:
+        self.running()
+        ask = self.question()
+        ref = self.said("Two weeks.")
+        code, _out, err = self.as_agent("pi", "answer", "--ask", ask["id"], "--key", "Close", "--reply", ref)
+        self.assertEqual(code, 1, err)
+        self.assertIn("--key: a question takes no key; its answer is the reply's own text", err)
+        self.assertIsNone(self.end_of(ask["id"]))
+
+    def test_a_second_begin_after_the_start_is_refused(self) -> None:
+        self.running()
+        ref = self.said("Start it again with two dollars.")
+        code, _out, err = self.as_agent("pi", "begin", "--repo", "repo", "--budget", "2", "--title", "Again",
+                                        "--reply", ref)
+        self.assertEqual(code, 1, err)
+        self.assertIn("begin: this project already started", err)
+        self.assertEqual((self.project()["title"], self.grants()), ("Bridge loads", [1]))
+
+    def test_the_agent_sets_the_title_stripped(self) -> None:
+        self.running()
+        code, out, err = self.as_agent("pi", "title", "--text", "  Span loads ")
+        self.assertEqual((code, out), (0, "Title set.\n"), err)
+        self.assertEqual(self.project()["title"], "Span loads")
+
+    def test_a_title_of_two_lines_is_refused(self) -> None:
+        self.running()
+        code, _out, err = self.as_agent("pi", "title", "--text", "Span\nloads")
+        self.assertEqual(code, 1, err)
+        self.assertIn("must be one line", err)
+        self.assertEqual(self.project()["title"], "Bridge loads")
+
+    def test_a_title_with_a_control_character_is_refused(self) -> None:
+        self.running()
+        code, _out, err = self.as_agent("pi", "title", "--text", "Span\x07loads")
+        self.assertEqual(code, 1, err)
+        self.assertIn("no control characters", err)
+        self.assertEqual(self.project()["title"], "Bridge loads")
+
     def pi_ask_body(self) -> dict:
         from tests.fakes import good_ask
         return good_ask(project="p1")
@@ -377,6 +485,12 @@ class Guard(TalkCase):
             self.assertEqual(self.hook("Bash", command)[0], 2, command)
         for tool in ("Edit", "Write", "NotebookEdit", "WebFetch", "Agent"):
             self.assertEqual(self.hook(tool)[0], 2, tool)
+
+    def test_the_cli_passes_talk_to_the_hook(self) -> None:
+        data = json.dumps({"tool_name": "Bash", "tool_input": {"command": "ls"}, "cwd": str(self.repo)})
+        for argv, code in ((["pi", "guard", "--talk"], 2), (["pi", "guard"], 0)):
+            with mock.patch("sys.stdin", io.StringIO(data)), redirect_stderr(io.StringIO()):
+                self.assertEqual(cli.main(argv), code, argv)
 
     def test_without_talk_the_pi_guard_is_unchanged(self) -> None:
         data = {"tool_name": "Bash", "tool_input": {"command": "ls"}, "cwd": str(self.repo)}
@@ -421,8 +535,8 @@ class Plugins(TalkCase):
 
     def test_no_other_set_carries_it(self) -> None:
         self.cfg["slack"] = {"server_key": "s", "read_tools": ["mcp__s__read"], "send_tool": "mcp__s__send"}
-        for opts in (driver_module.proxy_opts(self.cfg), driver_module.records_opts(self.cfg),
-                     driver_module.slack_read_opts(self.cfg), driver_module.slack_post_opts(self.cfg)):
+        for opts in (driver_module.proxy_opts(self.cfg), driver_module.desk_opts(self.cfg, self.row),
+                     driver_module.slack_read_opts(self.cfg, "C1"), driver_module.slack_post_opts(self.cfg, "C1")):
             self.assertNotIn("--plugin-dir", self.argv(opts))
 
     def test_an_unresolved_id_is_skipped_and_logged(self) -> None:
@@ -441,6 +555,24 @@ class Plugins(TalkCase):
             {"scope": "user", "installPath": str(newer), "lastUpdated": "2026-12-09T00:00:00.000Z"})
         path.write_text(json.dumps(record), encoding="utf-8")
         self.assertEqual(config.resolve_plugin("jet-skills@jet-skills"), (newer, ""))
+
+    def test_an_install_at_project_scope_does_not_resolve(self) -> None:
+        path = self.claude / "plugins" / "installed_plugins.json"
+        record = json.loads(path.read_text(encoding="utf-8"))
+        record["plugins"]["jet-skills@jet-skills"][0]["scope"] = "project"
+        path.write_text(json.dumps(record), encoding="utf-8")
+        self.assertEqual(config.resolve_plugin("jet-skills@jet-skills"),
+                         (None, "jet-skills@jet-skills is not installed at user scope"))
+
+    def test_a_path_that_is_not_a_folder_does_not_resolve(self) -> None:
+        gone = self.tmp / "gone"
+        self.assertEqual(config.resolve_plugin(str(gone)), (None, f"{gone} is not a folder"))
+
+    def test_a_folder_with_no_manifest_and_no_skills_does_not_resolve(self) -> None:
+        bare = self.tmp / "bare"
+        bare.mkdir()
+        self.assertEqual(config.resolve_plugin(str(bare)),
+                         (None, f"{bare} has no .claude-plugin/plugin.json and no skills/ folder"))
 
     def test_a_plugin_skill_is_found_with_its_prefix_and_the_repos_own_copy_wins(self) -> None:
         from ev import care

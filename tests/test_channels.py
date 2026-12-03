@@ -286,19 +286,6 @@ class Replies(ChannelCase):
                          [("owner", "continue, the gauge is fixed", "queued")])
         self.assertEqual(self.decisions()[1:], [])
 
-    def test_records_hook_gets_only_another_persons_reply_on_an_accepted_project(self) -> None:
-        offered = []
-        item, _ask = self.item()
-        hook = lambda found, reply: offered.append(reply.ref)
-        self.assertEqual(handle_reply(self.channel, self.reply("what is this?", "U0000000002", "Ben", "1.1"),
-                                      self.cfg, hook), "feedback")
-        self.assertEqual(offered, [])
-        self.accepted_from(item)
-        self.assertEqual(handle_reply(self.channel, self.reply("how far along?", "U0000000002", "Ben", "1.2"),
-                                      self.cfg, hook), "feedback")
-        self.assertEqual(handle_reply(self.channel, self.reply("go on", ref="1.3"), self.cfg, hook), "chat")
-        self.assertEqual(offered, ["1.2"])
-
     def test_owner_reply_after_a_drop_is_feedback(self) -> None:
         _, ask = self.item()
         self.assertEqual(rows.end_ask(ask["id"], "answer", "drop", "", by="owner", via="page")[0], 200)
@@ -597,13 +584,6 @@ class SlackChannel(ChannelCase):
     def test_make_builds_each_kind_and_refuses_an_unknown_one(self) -> None:
         driver = FakeDriver(self.cfg)
         self.assertIsInstance(channels.make(self.gate, self.cfg, driver), channels.SlackViaClaude)
-        linear = channels.make({**self.gate, "kind": "linear"}, self.cfg, driver)
-        self.assertIsInstance(linear, channels.LinearChannel)
-        with self.assertRaisesRegex(ValueError, "gate.kind"):
-            channels.make({**self.gate, "kind": "pager"}, self.cfg, driver)
-
-    def test_linear_stub_returns_empty(self) -> None:
-        linear = channels.LinearChannel({**self.gate, "kind": "linear"}, self.cfg)
-        self.assertEqual(linear.ingest("c"), ([], "c"))
-        self.assertEqual(linear.read_replies(["1.1"], "c"), ([], "c"))
-        self.assertFalse(linear._post("1.1", "x"))
+        for kind in ("linear", "pager"):  # the Linear stub is removed (owner ruling 2026-12-03, review call 11)
+            with self.assertRaisesRegex(ValueError, "gate.kind"):
+                channels.make({**self.gate, "kind": kind}, self.cfg, driver)
