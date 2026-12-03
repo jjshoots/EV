@@ -1,6 +1,7 @@
 """Who answers an ask: the floor in code, then the proxy's pick.
 
-route   code only: "owner" or "proxy". Never calls a model. In 0.1 nothing acts on "proxy".
+route   code only: "owner" or "proxy". Never calls a model. Nothing acts on "proxy" yet. A follow-up
+        question (kind `question`) is always "owner", and `pick` makes no call for it.
 pick    the proxy call: one `driver.one_shot` per ask, when a decision skill is set. It always appends
         exactly one picks.jsonl row, also when the call fails, so it is tried once.
 picks   {ask_id: the pick row}.
@@ -39,7 +40,10 @@ def _yes(value) -> bool:
 
 
 def route(ask: dict, cfg: dict, spend_rows: list[dict]) -> str:
-    """"owner" or "proxy", in code, in the order of the floor. Reads picks.jsonl; calls no model."""
+    """"owner" or "proxy", in code, in the order of the floor. Reads picks.jsonl; calls no model.
+    A follow-up question (kind `question`) always goes to the owner or the requester, whatever the config says."""
+    if ask.get("kind") == asks.QUESTION:
+        return "owner"
     if ask.get("kind") not in (cfg.get("proxy_may_answer") or []):
         return "owner"
     if ask.get("level") == "interrupt":
@@ -124,7 +128,10 @@ def parse(text: str, ask: dict) -> tuple[dict, str]:
 
 def pick(ask: dict, cfg: dict, driver) -> dict | None:
     """The pick row of an ask. Once per ask: an existing row comes back and nothing is called.
-    No decision skill: None, nothing written. The model call runs outside the state-dir lock."""
+    No decision skill: None, nothing written. A follow-up question: None, nothing written and no call (the
+    proxy never answers one). The model call runs outside the state-dir lock."""
+    if ask.get("kind") == asks.QUESTION:
+        return None
     ask_id = ask.get("id", "")
     with rows.locked():
         found = picks().get(ask_id)

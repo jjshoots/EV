@@ -32,6 +32,7 @@ _CHANNEL_LINE = re.compile(r"Channel: .*")
 _PARENT = re.compile(r"=== THREAD PARENT MESSAGE ===")
 _REPLIES = re.compile(r"=== THREAD REPLIES \(\d+ total\) ===")
 _REPLY = re.compile(r"--- Reply \d+ of \d+ ---")
+_NO_REPLIES = re.compile(r"No thread messs?ages")
 _THREAD_TAIL = re.compile(r"Thread: \d+ repl(?:y|ies) \(latest: .*\)")
 _REACTIONS_TAIL = re.compile(r"Reactions: .*")
 _EMAIL = re.compile(r"\s*<[^<>]*>\s*$")
@@ -113,16 +114,24 @@ def parse_channel(text: str) -> list[dict] | None:
 
 def parse_thread(text: str) -> list[dict] | None:
     """The parent and replies of a slack_read_thread "messages" text, each {author, author_id, ts, text, at}.
-    None when any line is not in the known format."""
+    A thread with no replies ends with the line "No thread messsages" (the connector's spelling) after the
+    parent; nothing may follow it. None when any line is not in the known format."""
     if not isinstance(text, str):
         return None
     out: list[dict] = []
     message: dict | None = None
+    closed = False
     for raw in text.splitlines():
         line = raw.rstrip()
         if not line:
             continue
-        if _PARENT.fullmatch(line) or _REPLY.fullmatch(line):
+        if closed:
+            return None
+        if _NO_REPLIES.fullmatch(line) and not out and message is not None and message["lines"]:
+            if not _finish(message, out):
+                return None
+            message, closed = None, True
+        elif _PARENT.fullmatch(line) or _REPLY.fullmatch(line):
             if not _finish(message, out):
                 return None
             message = {"author": "", "author_id": "", "at": "", "ts": "", "lines": []}

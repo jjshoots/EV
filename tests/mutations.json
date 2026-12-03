@@ -374,8 +374,8 @@
  {
   "test": "tests.test_asks.AddRefusals.test_non_intake_with_empty_rests_on",
   "file": "ev/asks.py",
-  "find": "low = 0 if kind == INTAKE else 1",
-  "replace": "low = 0"
+  "find": "    why += _rests_refusals(ask, 0 if kind == INTAKE else 1, blocked)",
+  "replace": "    why += _rests_refusals(ask, 0, blocked)"
  },
  {
   "test": "tests.test_asks.AddRefusals.test_link_that_is_not_http_or_local",
@@ -392,7 +392,7 @@
  {
   "test": "tests.test_asks.AddRefusals.test_non_intake_on_the_intake_project",
   "file": "ev/asks.py",
-  "find": "why.append(f\"project: {INTAKE} is only for kind intake\")",
+  "find": "why.append(f\"project: {INTAKE} is only for kind intake or question\")",
   "replace": "pass"
  },
  {
@@ -614,8 +614,8 @@
  {
   "test": "tests.test_items.Projects.test_set_project_fixed_fields",
   "file": "ev/items.py",
-  "find": "        if name in fields:\n",
-  "replace": "        if False:\n"
+  "find": "        if name in fields:\n            raise ValueError(f\"{name}: a project's {name} never changes.\")",
+  "replace": "        if False:\n            raise ValueError(f\"{name}: a project's {name} never changes.\")"
  },
  {
   "test": "tests.test_items.Projects.test_project_by_token",
@@ -728,8 +728,8 @@
  {
   "test": "tests.test_server.Server.test_second_answer_gets_409_and_the_owner_is_set_by_the_server",
   "file": "ev/server.py",
-  "find": "by=\"owner\", via=\"page\",",
-  "replace": "by=str(body.get(\"by\") or \"owner\"), via=\"page\","
+  "find": "by=\"owner\", via=items.PAGE,",
+  "replace": "by=str(body.get(\"by\") or \"owner\"), via=items.PAGE,"
  },
  {
   "test": "tests.test_server.Token.test_post_without_the_page_token_is_refused",
@@ -1052,8 +1052,8 @@
  {
   "test": "tests.test_care.Sequence.test_verify_failing_twice_is_still_one_live_care_ask",
   "file": "ev/care.py",
-  "find": "asks.add_once(asks.runner_ask(",
-  "replace": "asks.add(asks.runner_ask("
+  "find": "items.raise_ask(asks.runner_ask(project, \"care\", ask, why_now), items.RUNNER, once=True)",
+  "replace": "items.raise_ask(asks.runner_ask(project, \"care\", ask, why_now), items.RUNNER)"
  },
  {
   "test": "tests.test_care.Sequence.test_compact_without_compacted_is_one_care_ask_and_no_regain",
@@ -1190,7 +1190,7 @@
  {
   "test": "tests.test_runner.Status.test_done_sets_done_and_no_more_turns",
   "file": "ev/runner.py",
-  "find": "    items.set_project(project, state=\"done\")\n    return None",
+  "find": "    items.set_project(project, state=\"done\")\n    items.add_event(\"\", project, \"done\", \"The project is done.\", items.RUNNER)\n    return None",
   "replace": "    return None"
  },
  {
@@ -1334,8 +1334,8 @@
  {
   "test": "tests.test_channels.Replies.test_owner_only_answerers_turn_a_non_owner_answer_into_feedback",
   "file": "ev/channels/base.py",
-  "find": "if not owner and cfg.get(\"channel_answerers\") != \"everyone\":",
-  "replace": "if False:"
+  "find": "        ask, (key, reason, extra) = matches[0]\n        if not owner and cfg.get(\"channel_answerers\") != \"everyone\":",
+  "replace": "        ask, (key, reason, extra) = matches[0]\n        if False:"
  },
  {
   "test": "tests.test_channels.Replies.test_non_owner_non_answer_is_feedback_and_never_chat",
@@ -1352,8 +1352,8 @@
  {
   "test": "tests.test_channels.Replies.test_page_answer_first_then_channel_answer_is_ignored",
   "file": "ev/channels/base.py",
-  "find": "if status == 409:",
-  "replace": "if False:"
+  "find": "extra=extra or None, **who)\n        if status == 200:\n            return \"answered\", \"\", item, \"\", True\n        if status == 409:",
+  "replace": "extra=extra or None, **who)\n        if status == 200:\n            return \"answered\", \"\", item, \"\", True\n        if False:"
  },
  {
   "test": "tests.test_channels.Replies.test_reply_in_an_unknown_thread_is_ignored",
@@ -1370,8 +1370,8 @@
  {
   "test": "tests.test_channels.Replies.test_end_ask_503_is_retry_and_unmarked",
   "file": "ev/channels/base.py",
-  "find": "if status == 503:\n            return \"retry\", \"\", None, \"\", False",
-  "replace": "if status == 503:\n            return \"ignored\", \"\", None, \"\", True"
+  "find": "            return \"question\", QUESTION_REASON, item, ask[\"id\"], True\n        if status == 503:\n            return \"retry\", \"\", None, \"\", False",
+  "replace": "            return \"question\", QUESTION_REASON, item, ask[\"id\"], True\n        if status == 503:\n            return \"ignored\", \"\", None, \"\", True"
  },
  {
   "test": "tests.test_channels.Replies.test_owner_id_with_a_space_is_the_owner",
@@ -2724,13 +2724,13 @@
   "replace": "        if paths.ensure():"
  },
  {
-  "test": "tests.test_mcp.NoWriteTools.test_the_tool_list_is_exactly_the_four",
+  "test": "tests.test_mcp.NoWriteTools.test_the_tool_list_is_exactly_the_five",
   "file": "ev/mcp.py",
   "find": "TOOLS = {\n",
   "replace": "TOOLS = {\n    \"ev_accept\": {\"call\": tool_asks, \"description\": \"x\", \"inputSchema\": _schema({})},\n"
  },
  {
-  "test": "tests.test_mcp.Protocol.test_tools_list_is_exactly_the_four_tools",
+  "test": "tests.test_mcp.Protocol.test_tools_list_is_exactly_the_five_tools",
   "file": "ev/mcp.py",
   "find": "TOOLS = {\n",
   "replace": "TOOLS = {\n    \"ev_accept\": {\"call\": tool_asks, \"description\": \"x\", \"inputSchema\": _schema({})},\n"
@@ -2764,5 +2764,299 @@
   "file": "ev/items.py",
   "find": "    if not isinstance(item.get(\"repo\", \"\"), str):",
   "replace": "    if False:"
+ },
+ {
+  "test": "tests.test_followups.QuestionAsk.test_a_question_over_600_characters_is_refused",
+  "file": "ev/asks.py",
+  "find": "    elif len(text.strip()) > MAX_QUESTION_ASK:",
+  "replace": "    elif False:"
+ },
+ {
+  "test": "tests.test_followups.QuestionAsk.test_a_question_with_no_text_is_refused",
+  "file": "ev/asks.py",
+  "find": "    if not isinstance(text, str) or not text.strip():\n        why.append(\"no ask\")",
+  "replace": "    if False:\n        why.append(\"no ask\")"
+ },
+ {
+  "test": "tests.test_followups.QuestionAsk.test_a_question_with_no_why_is_refused",
+  "file": "ev/asks.py",
+  "find": "    if not isinstance(ask.get(\"why_now\"), str) or not ask[\"why_now\"].strip():",
+  "replace": "    if False:"
+ },
+ {
+  "test": "tests.test_followups.QuestionAsk.test_a_question_with_choices_is_refused",
+  "file": "ev/asks.py",
+  "find": "    if ask.get(\"choices\") != []:",
+  "replace": "    if False:"
+ },
+ {
+  "test": "tests.test_followups.QuestionAsk.test_a_question_without_free_text_is_refused",
+  "file": "ev/asks.py",
+  "find": "    if ask.get(\"free_text\") is not True:",
+  "replace": "    if False:"
+ },
+ {
+  "test": "tests.test_followups.QuestionAsk.test_a_question_with_a_pick_is_refused",
+  "file": "ev/asks.py",
+  "find": "    if ask.get(\"pick\") or ask.get(\"pick_by\", \"none\") != \"none\":",
+  "replace": "    if False:"
+ },
+ {
+  "test": "tests.test_followups.QuestionAsk.test_a_question_that_is_an_interrupt_is_refused",
+  "file": "ev/asks.py",
+  "find": "    if ask.get(\"level\") != \"planned\":",
+  "replace": "    if False:"
+ },
+ {
+  "test": "tests.test_followups.QuestionAsk.test_a_question_of_the_project_intake_names_its_item",
+  "file": "ev/asks.py",
+  "find": "    if ask.get(\"project\") == INTAKE and not str(ask.get(\"item_id\", \"\")).strip():",
+  "replace": "    if False:"
+ },
+ {
+  "test": "tests.test_followups.QuestionAsk.test_a_bad_evidence_item_of_a_question_is_refused",
+  "file": "ev/asks.py",
+  "find": "    return why + _rests_refusals(ask, 0, blocked)",
+  "replace": "    return why"
+ },
+ {
+  "test": "tests.test_followups.QuestionAsk.test_free_text_on_another_kind_is_refused",
+  "file": "ev/asks.py",
+  "find": "    if ask.get(\"free_text\"):",
+  "replace": "    if False:"
+ },
+ {
+  "test": "tests.test_followups.QuestionAsk.test_the_project_intake_is_still_refused_for_other_kinds",
+  "file": "ev/asks.py",
+  "find": "        if ask.get(\"project\") == INTAKE:\n            why.append(f\"project: {INTAKE} is only",
+  "replace": "        if False:\n            why.append(f\"project: {INTAKE} is only"
+ },
+ {
+  "test": "tests.test_followups.Caps.test_a_project_has_at_most_two_live_questions",
+  "file": "ev/asks.py",
+  "find": "    if len(same) >= MAX_LIVE_QUESTIONS:",
+  "replace": "    if False:"
+ },
+ {
+  "test": "tests.test_followups.Caps.test_the_agents_command_raises_a_question_and_says_why_a_third_is_refused",
+  "file": "ev/asks.py",
+  "find": "    if len(same) >= MAX_LIVE_QUESTIONS:",
+  "replace": "    if False:"
+ },
+ {
+  "test": "tests.test_followups.Caps.test_the_agents_command_raises_a_question_and_says_why_a_third_is_refused",
+  "file": "ev/cli.py",
+  "find": "    if pi_row is None:",
+  "replace": "    if False:"
+ },
+ {
+  "test": "tests.test_followups.Caps.test_an_item_that_is_not_accepted_has_one_live_question",
+  "file": "ev/asks.py",
+  "find": "        if len(same) >= MAX_ITEM_QUESTIONS:",
+  "replace": "        if False:"
+ },
+ {
+  "test": "tests.test_followups.QuestionAnswer.test_a_question_needs_a_text",
+  "file": "ev/rows.py",
+  "find": "        if not text.split():",
+  "replace": "        if False:"
+ },
+ {
+  "test": "tests.test_followups.QuestionAnswer.test_a_text_of_no_word_is_refused",
+  "file": "ev/rows.py",
+  "find": "        if not text.split():",
+  "replace": "        if False:"
+ },
+ {
+  "test": "tests.test_followups.QuestionAnswer.test_a_question_takes_no_key",
+  "file": "ev/rows.py",
+  "find": "        if key:\n            return 400, {\"error\": \"key: a question takes no key",
+  "replace": "        if False:\n            return 400, {\"error\": \"key: a question takes no key"
+ },
+ {
+  "test": "tests.test_followups.QuestionAnswer.test_a_text_over_4000_characters_is_refused",
+  "file": "ev/rows.py",
+  "find": "        if len(text) > MAX_ANSWER_TEXT:",
+  "replace": "        if False:"
+ },
+ {
+  "test": "tests.test_followups.QuestionAnswer.test_a_text_that_is_not_a_string_is_refused",
+  "file": "ev/rows.py",
+  "find": "    if not isinstance(text, str):\n        return 400, {\"error\": \"text: must be a string.\"}",
+  "replace": "    if False:\n        return 400, {\"error\": \"text: must be a string.\"}"
+ },
+ {
+  "test": "tests.test_followups.QuestionAnswer.test_another_kind_refuses_a_text_only_answer",
+  "file": "ev/rows.py",
+  "find": "    if text and not free:",
+  "replace": "    if False:"
+ },
+ {
+  "test": "tests.test_followups.QuestionAnswer.test_the_first_answer_wins",
+  "file": "ev/rows.py",
+  "find": "    if first is not None:\n        return 409,",
+  "replace": "    if False:\n        return 409,"
+ },
+ {
+  "test": "tests.test_followups.Page.test_the_owner_answers_on_the_page",
+  "file": "ev/rows.py",
+  "find": "    if first is not None:\n        return 409,",
+  "replace": "    if False:\n        return 409,"
+ },
+ {
+  "test": "tests.test_followups.Floor.test_the_floor_never_routes_a_question_to_the_proxy",
+  "file": "ev/floor.py",
+  "find": "    if ask.get(\"kind\") == asks.QUESTION:\n        return \"owner\"",
+  "replace": "    if False:\n        return \"owner\""
+ },
+ {
+  "test": "tests.test_followups.Floor.test_no_pick_call_and_no_pick_row_for_a_question",
+  "file": "ev/floor.py",
+  "find": "    if ask.get(\"kind\") == asks.QUESTION:\n        return None",
+  "replace": "    if False:\n        return None"
+ },
+ {
+  "test": "tests.test_followups.Thread.test_another_persons_reply_is_feedback_when_only_the_owner_may_answer",
+  "file": "ev/channels/base.py",
+  "find": "        ask = questions[0]\n        if not owner and cfg.get(\"channel_answerers\") != \"everyone\":",
+  "replace": "        ask = questions[0]\n        if False:"
+ },
+ {
+  "test": "tests.test_followups.Thread.test_a_reply_that_matches_a_choice_answers_the_choice_ask_not_the_question",
+  "file": "ev/channels/base.py",
+  "find": "    if not matches and questions and str(reply.text or \"\").strip():",
+  "replace": "    if questions and str(reply.text or \"\").strip():"
+ },
+ {
+  "test": "tests.test_followups.Thread.test_a_reply_answers_the_oldest_live_question",
+  "file": "ev/channels/base.py",
+  "find": "        ask = questions[0]\n",
+  "replace": "        ask = questions[-1]\n"
+ },
+ {
+  "test": "tests.test_followups.ClaudeSession.test_reply_is_refused_for_a_question_of_a_request_from_another_surface",
+  "file": "ev/mcp.py",
+  "find": "        if item is None or item.get(\"gate\") != items.CLAUDE:",
+  "replace": "        if False:"
+ },
+ {
+  "test": "tests.test_followups.ClaudeSession.test_reply_is_refused_for_an_ask_that_is_not_a_question",
+  "file": "ev/mcp.py",
+  "find": "        if ask.get(\"kind\") != asks.QUESTION:\n            raise Refused(f\"ask_id: {ask['id']} is a decision",
+  "replace": "        if False:\n            raise Refused(f\"ask_id: {ask['id']} is a decision"
+ },
+ {
+  "test": "tests.test_followups.ClaudeSession.test_reply_refuses_a_missing_id_an_empty_text_a_long_text_and_a_call_from_an_agent",
+  "file": "ev/mcp.py",
+  "find": "    if not isinstance(text, str) or not text.split():",
+  "replace": "    if False:"
+ },
+ {
+  "test": "tests.test_followups.ClaudeSession.test_the_tool_list_is_exactly_the_five_and_none_decides",
+  "file": "ev/mcp.py",
+  "find": "TOOLS = {\n",
+  "replace": "TOOLS = {\n    \"ev_accept\": {\"call\": tool_asks, \"description\": \"x\", \"inputSchema\": _schema({})},\n"
+ },
+ {
+  "test": "tests.test_followups.ClaudeSession.test_the_tool_list_is_exactly_the_five_and_none_decides",
+  "file": "ev/mcp.py",
+  "find": "    _only(args, (\"ask_id\", \"text\"))\n",
+  "replace": ""
+ },
+ {
+  "test": "tests.test_followups.ClaudeSession.test_status_gives_the_updates_since_the_cursor_and_not_its_own",
+  "file": "ev/mcp.py",
+  "find": "    if isinstance(since, bool) or not isinstance(since, int) or since < 0:",
+  "replace": "    if False:"
+ },
+ {
+  "test": "tests.test_followups.ClaudeSession.test_status_gives_the_updates_since_the_cursor_and_not_its_own",
+  "file": "ev/mcp.py",
+  "find": "    news = [e for e in found if e[\"surface\"] != items.CLAUDE][-MAX_UPDATES:]",
+  "replace": "    news = found[-MAX_UPDATES:]"
+ },
+ {
+  "test": "tests.test_followups.ClaudeSession.test_the_second_answer_gets_the_first_back",
+  "file": "ev/rows.py",
+  "find": "    if first is not None:\n        return 409,",
+  "replace": "    if False:\n        return 409,"
+ },
+ {
+  "test": "tests.test_followups.Page.test_the_chat_view_gets_the_events_of_other_surfaces_only",
+  "file": "ev/server.py",
+  "find": "for e in items.events(project=project) if e[\"surface\"] != items.PAGE]",
+  "replace": "for e in items.events(project=project)]"
+ },
+ {
+  "test": "tests.test_followups.FanOut.test_an_event_is_not_posted_to_the_surface_it_came_from",
+  "file": "ev/runner.py",
+  "find": "            if item is None or item.get(\"gate\") != channel.name or event[\"surface\"] == channel.name:",
+  "replace": "            if item is None or item.get(\"gate\") != channel.name:"
+ },
+ {
+  "test": "tests.test_followups.FanOut.test_page_chat_is_mirrored_with_no_content_at_most_once_in_ten_minutes",
+  "file": "ev/runner.py",
+  "find": "    return time.time() - last >= CHAT_MIRROR_SECONDS",
+  "replace": "    return True"
+ },
+ {
+  "test": "tests.test_followups.Intake.test_a_reply_that_is_not_the_unclear_object_raises_no_question",
+  "file": "ev/runner.py",
+  "find": "if isinstance(found, dict) and found.get(\"unclear\") is True else None",
+  "replace": "if isinstance(found, dict) else None"
+ },
+ {
+  "test": "tests.test_followups.Intake.test_a_failed_refresh_call_is_not_tried_again",
+  "file": "ev/runner.py",
+  "find": "        if item is None or item.get(\"refreshed\") or item.get(\"ask_id\") in ends:",
+  "replace": "        if item is None or item.get(\"ask_id\") in ends:"
+ },
+ {
+  "test": "tests.test_followups.Intake.test_the_reply_refreshes_the_proposed_question_once",
+  "file": "ev/runner.py",
+  "find": "        if item is None or item.get(\"refreshed\") or item.get(\"ask_id\") in ends:",
+  "replace": "        if item is None or item.get(\"ask_id\") in ends:"
+ },
+ {
+  "test": "tests.test_followups.Events.test_add_event_refuses_a_bad_kind_no_text_no_surface_and_no_item",
+  "file": "ev/items.py",
+  "find": "    if kind not in EVENT_KINDS:",
+  "replace": "    if False:"
+ },
+ {
+  "test": "tests.test_followups.Events.test_add_event_refuses_a_bad_kind_no_text_no_surface_and_no_item",
+  "file": "ev/items.py",
+  "find": "    if not text:\n        raise ValueError(\"text: an event needs a text.\")",
+  "replace": "    if False:\n        raise ValueError(\"text: an event needs a text.\")"
+ },
+ {
+  "test": "tests.test_followups.Events.test_add_event_refuses_a_bad_kind_no_text_no_surface_and_no_item",
+  "file": "ev/items.py",
+  "find": "    if not surface:",
+  "replace": "    if False:"
+ },
+ {
+  "test": "tests.test_followups.Events.test_add_event_refuses_a_bad_kind_no_text_no_surface_and_no_item",
+  "file": "ev/items.py",
+  "find": "        if not item_id and not project:",
+  "replace": "        if False:"
+ },
+ {
+  "test": "tests.test_followups.Events.test_add_event_refuses_a_bad_kind_no_text_no_surface_and_no_item",
+  "file": "ev/items.py",
+  "find": "        if ref:\n            for first in found:",
+  "replace": "        if False:\n            for first in found:"
+ },
+ {
+  "test": "tests.test_followups.Events.test_add_event_refuses_a_bad_kind_no_text_no_surface_and_no_item",
+  "file": "ev/items.py",
+  "find": "[:MAX_EVENT_TEXT].strip()",
+  "replace": ".strip()"
+ },
+ {
+  "test": "tests.test_followups.FanOut.test_a_post_is_sent_once_across_ticks_a_restart_and_a_lost_cursor",
+  "file": "ev/channels/base.py",
+  "find": "            if any((r[\"gate\"], r[\"thread\"], r[\"kind\"], r[\"ask_id\"]) == key for r in found):",
+  "replace": "            if False:"
  }
 ]

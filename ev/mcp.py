@@ -3,11 +3,14 @@
 serve        the loop: one JSON-RPC 2.0 message per line on stdin, one per line on stdout. Nothing else is
              written to stdout. Log lines go to `run/mcp.log` in the state dir.
 handle_line  one line in, the response line out (None for a notification or a response).
-TOOLS        the four tools. `ev_request` adds an item with the gate `claude` through
-             `items.add_item_with_intake`; the other three only read.
+TOOLS        the five tools. `ev_request` adds an item with the gate `claude` through
+             `items.add_item_with_intake`. `ev_reply` answers one follow-up question (an ask of kind
+             `question`) of a request that came in through the gate `claude`, and nothing else. The other
+             three only read; `ev_status` also returns the live follow-up questions and the updates (events
+             of the other surfaces) since the caller's cursor.
 
-No tool accepts an item, answers or withdraws an ask, writes spend, or chats to a PI: an agent must not approve
-its own request. The server holds no state: every call reads the files. It never imports the runner, the driver
+No tool accepts an item, answers a decision or withdraws an ask, writes spend, or chats to a PI: an agent must
+not approve its own request. The server holds no state: every call reads the files. It never imports the runner, the driver
 or the page server, and it makes no model call.
 """
 import hashlib
@@ -29,16 +32,20 @@ PARSE_ERROR, INVALID_REQUEST, METHOD_NOT_FOUND, INVALID_PARAMS, INTERNAL_ERROR =
 SESSION_ENV = ("CLAUDE_CODE_SESSION_ID", "CLAUDE_SESSION_ID")
 PI_ENV = ("EV_PROJECT", "EV_TOKEN")
 AUTHOR = "a Claude session"
+QUESTION_SAYS = ("A follow-up question waits for a reply (see questions). If this side made the request, answer "
+                 "with ev_reply.")
 WAITS = "Waits for the owner to accept."
 PREFIX = "Refused, nothing was written: "
 REPO_REFUSAL = ("repo: the folder is not inside a repo that EV is set up for. The owner names the repos with "
                 "`ev init --repo PATH`.")
 DEFAULT_FINDINGS, MAX_FINDINGS = 20, 100
+MAX_UPDATES = 200
 INSTRUCTIONS = (
     "EV is the owner's research server. Call ev_request to hand it a research question that needs long work "
     "in a repo; the request waits for the owner to accept it, so do not wait for a result in the same turn. "
-    "ev_status, ev_findings and ev_asks only read. No tool here accepts a request or answers an ask: the owner "
-    "does that on EV's page."
+    "ev_status, ev_findings and ev_asks only read. ev_status also lists follow-up questions that EV or its "
+    "agent asks about a request; answer one with ev_reply, only for a request this side made. No tool here "
+    "accepts a request or answers a decision: the owner does that on EV's page."
 )
 _SAFE_SESSION = re.compile(r"[A-Za-z0-9._-]{1,100}")
 
@@ -174,12 +181,17 @@ def _status(item_id: str, project: dict | None, state: _State) -> dict:
     intake = state.intake_of(item_id) if item_id else None
     end = state.ends.get(intake["id"]) if intake else None
     out = {"item_id": item_id, "project": project["id"] if project else "", "state": "", "says": "",
-           "asks": [], "spend_usd": 0, "budget_usd": None}
+           "asks": [], "questions": [], "spend_usd": 0, "budget_usd": None}
+    questions = [a for a in state.live if a.get("kind") == asks.QUESTION and (
+        (project is not None and a.get("project") == project["id"])
+        or (a.get("project") == asks.INTAKE and item_id and a.get("item_id") == item_id))]
+    out["questions"] = [{"ask_id": a["id"], "question": str(a.get("ask", "")), "why": str(a.get("why_now", ""))}
+                        for a in questions]
     if project is None:
         if end is None:
             accept = next((c for c in (intake or {}).get("choices", []) if c.get("key") == "accept"), {})
-            out.update(state="waits for acceptance", says=WAITS + " Nothing has started.",
-                       proposed_budget_usd=accept.get("usd"))
+            out.update(state="waits for acceptance", says=WAITS + " Nothing has started."
+                       + (" " + QUESTION_SAYS if questions else ""), proposed_budget_usd=accept.get("usd"))
         elif end.get("end") == "withdrawn" or end.get("key") != "accept":
             out.update(state="dropped", says="The owner did not start it. Nothing ran.")
         else:
@@ -189,7 +201,7 @@ def _status(item_id: str, project: dict | None, state: _State) -> dict:
     grants = [r for r in mine if r["type"] == "grant"]
     out["spend_usd"] = spend.money([r for r in mine if r["type"] == "spend"])
     out["budget_usd"] = spend.money(grants) if grants else None
-    waiting = [a for a in state.live if a.get("project") == project["id"]]
+    waiting = [a for a in state.live if a.get("project") == project["id"] and a.get("kind") != asks.QUESTION]
     if project.get("state") == "done":
         out.update(state="done", says="It is done. Read the results with ev_findings.")
     elif project.get("state") == "stopped":
@@ -198,19 +210,75 @@ def _status(item_id: str, project: dict | None, state: _State) -> dict:
         out["asks"] = [{"id": a["id"], "ask": str(a.get("ask", ""))} for a in waiting]
         out.update(state="waits for a decision",
                    says="Waits for the owner to decide: " + " / ".join(a["ask"] for a in out["asks"]))
+    elif questions:
+        out.update(state="waits for a reply", says=QUESTION_SAYS)
     else:
         out.update(state="running", says="An agent is working on it.")
     return out
 
 
+def _updates(item_id: str, project: dict | None, since: int) -> tuple[list[dict], int]:
+    """(the events of the item or project that did not come from a Claude session, newer than `since`;
+    the cursor to pass as `since` next time)."""
+    found = items.events(item_id=item_id, project=project["id"] if project else "", since=since)
+    cursor = max([since] + [e["id"] for e in found])
+    news = [e for e in found if e["surface"] != items.CLAUDE][-MAX_UPDATES:]
+    return [{"id": e["id"], "kind": e["kind"], "text": e["text"], "from": items.surface_name(e["surface"]),
+             "at": e["at"]} for e in news], cursor
+
+
 def tool_status(args: dict) -> dict:
     """Where one item or project stands. Reads only."""
-    _only(args, ("item_id", "project"))
+    _only(args, ("item_id", "project", "since"))
+    since = args.get("since", 0)
+    if isinstance(since, bool) or not isinstance(since, int) or since < 0:
+        raise Refused("since: must be a whole number of 0 or more (the cursor of an earlier ev_status).")
     state = _State()
     item_id, project = _target(args, state)
     if not item_id and project is None:
         raise Refused("item_id, project: give the item id that ev_request returned, or a project id.")
-    return _status(item_id, project, state)
+    out = _status(item_id, project, state)
+    out["updates"], out["cursor"] = _updates(item_id, project, since)
+    return out
+
+
+def tool_reply(args: dict) -> dict:
+    """Answer one follow-up question of a request that a Claude session made. It answers nothing else."""
+    _only(args, ("ask_id", "text"))
+    ask_id, text = args.get("ask_id"), args.get("text")
+    if not isinstance(ask_id, str) or not ask_id.strip():
+        raise Refused("ask_id: give the ask_id of a question that ev_status returned.")
+    if not isinstance(text, str) or not text.split():
+        raise Refused("text: say the reply in words.")
+    text = text.strip()
+    if len(text) > rows.MAX_ANSWER_TEXT:
+        raise Refused(f"text: {len(text)} characters; the limit is {rows.MAX_ANSWER_TEXT}.")
+    with rows.locked():
+        state = _State()
+        ask = next((a for a in state.asks if a["id"] == ask_id.strip()), None)
+        if ask is None:
+            raise Refused(f"ask_id: no ask with the id {ask_id.strip()!r}.")
+        if ask.get("kind") != asks.QUESTION:
+            raise Refused(f"ask_id: {ask['id']} is a decision, not a follow-up question. Only the owner answers "
+                          "a decision, on EV's page.")
+        item_id = str(ask.get("item_id") or state.projects.get(ask.get("project"), {}).get("item_id") or "")
+        item = state.items.get(item_id)
+        if item is None or item.get("gate") != items.CLAUDE:
+            raise Refused(f"ask_id: {ask['id']} belongs to a request that did not come from a Claude session. "
+                          "The person who made the request answers it where it was made.")
+        status, row = items.end_ask(ask["id"], "answer", by="person", via=items.CLAUDE, author=AUTHOR,
+                                    author_id=session_id() or items.CLAUDE, text=text)
+    if status == 409:
+        first = row.get("first") or {}
+        return {"ask_id": ask["id"], "recorded": False,
+                "says": "This question already ended. The first end stays; this reply was not recorded.",
+                "first": {"end": first.get("end", ""), "text": first.get("text", ""), "by": first.get("by", ""),
+                          "via": first.get("via", ""), "at": first.get("at", "")}}
+    if status != 200:
+        raise Refused(str(row.get("error") or "refused"))
+    return {"ask_id": ask["id"], "recorded": True,
+            "says": "Recorded. The agent gets the reply at its next turn; a question asked before acceptance "
+                    "goes into its first prompt."}
 
 
 def tool_findings(args: dict) -> dict:
@@ -236,14 +304,15 @@ def tool_findings(args: dict) -> dict:
 
 
 def tool_asks(args: dict) -> dict:
-    """The live asks. Reads only: an ask is answered by the owner on EV's page, never here."""
+    """The live decisions (asks with choices). Reads only: the owner answers them on EV's page, never here.
+    A follow-up question is not listed here: ev_status lists it for its item."""
     _only(args, ())
     state = _State()
     return {"asks": [{"id": a["id"], "project": a["project"], "ask": str(a.get("ask", "")),
                       "choices": [{"key": c.get("key", ""), "text": c.get("text", ""), "usd": c.get("usd")}
                                   for c in a.get("choices", []) if isinstance(c, dict)]}
-                     for a in state.live],
-            "says": "Only the owner answers an ask, on EV's page."}
+                     for a in state.live if a.get("kind") != asks.QUESTION],
+            "says": "Only the owner answers an ask, on EV's page. Follow-up questions are in ev_status."}
 
 
 def _schema(properties: dict, required: tuple = ()) -> dict:
@@ -278,9 +347,27 @@ TOOLS = {
     "ev_status": {
         "call": tool_status,
         "description": ("Where one EV item or project stands, in plain words: waits for acceptance, running, "
-                        "waits for a decision (with the ask), done, or dropped; with spend so far and budget. "
+                        "waits for a decision (with the ask), waits for a reply, done, or dropped; with spend "
+                        "so far and budget. `questions` lists the follow-up questions that wait for a reply "
+                        "(answer with ev_reply). `updates` lists what happened on EV's page or in the "
+                        "request's thread since `since`; pass the returned `cursor` as `since` next time. "
                         "Give item_id or project. Reads only."),
-        "inputSchema": _schema(dict(_ID)),
+        "inputSchema": _schema({**_ID, "since": {"type": "integer", "minimum": 0,
+                                                 "description": "The cursor an earlier ev_status returned. "
+                                                                "Default 0: every update."}}),
+    },
+    "ev_reply": {
+        "call": tool_reply,
+        "description": ("Answer one follow-up question that EV or its agent asked about a request that a Claude "
+                        "session made with ev_request. Take ask_id from the `questions` of ev_status. It can "
+                        "answer only such a question: it cannot answer a decision, accept a request, or reply "
+                        "to a question of a request that came from somewhere else. Reply with facts the user "
+                        "gave or that you can check; if you do not know, ask the user first. The first reply "
+                        "wins; a later one gets the first back."),
+        "inputSchema": _schema({
+            "ask_id": {"type": "string", "description": "The ask_id of the question, from ev_status."},
+            "text": {"type": "string", "maxLength": rows.MAX_ANSWER_TEXT, "description": "The reply, in words."},
+        }, ("ask_id", "text")),
     },
     "ev_findings": {
         "call": tool_findings,
@@ -343,7 +430,7 @@ def _tools_call(message_id, params: dict) -> dict:
     if ok:
         return _result(message_id, {"content": [{"type": "text", "text": json.dumps(body, ensure_ascii=False)}],
                                     "isError": False})
-    lead = PREFIX if name == "ev_request" else "Refused: "
+    lead = PREFIX if name in ("ev_request", "ev_reply") else "Refused: "
     return _result(message_id, {"content": [{"type": "text", "text": lead + str(body)}], "isError": True})
 
 

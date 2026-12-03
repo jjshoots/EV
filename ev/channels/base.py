@@ -7,6 +7,8 @@ parse_answer  code only: does a reply's first word answer an ask?
 handle_reply  one reply becomes an answer, an owner chat row, a feedback row, a question, nothing, or a
               retry (the state could not be read; the reply is not marked and must be offered again).
 
+A reply that matches no choice while a follow-up question of the item or project is live is the answer to
+the oldest live question (the owner; or anyone when `channel_answerers` is `everyone`).
 Before a project exists a reply may answer the item's intake ask (an ended one too: then end_ask's 409
 makes the first end win); after it, only the live asks of the project.
 Every reply is handled at most once: the handled reply refs are kept in cursors.json under the key
@@ -215,12 +217,21 @@ def _project_of(item: dict) -> dict | None:
     return next((p for p in items.projects().values() if p.get("item_id") == item.get("id")), None)
 
 
-def _feedback(channel: Channel, reply: Reply, ask_id: str, project: str) -> str:
+def _reply_event(channel: Channel, reply: Reply, item_id: str, project: str) -> None:
+    """The event of a reply that is not an answer: who replied and where, never what. Once per reply."""
+    items.add_event(item_id, project, "chat",
+                    f"Reply in {items.surface_name(channel.name)} from {items.person_name(reply.author)}.",
+                    channel.name, f"reply:{reply.ref}")
+
+
+def _feedback(channel: Channel, reply: Reply, ask_id: str, project: str, item_id: str = "") -> str:
     try:
         items.add_feedback(str(reply.author_id or "").strip(), reply.author, reply.text, channel.name, ask_id=ask_id,
                            project=project, ref=reply.ref)
     except ValueError:
         return "ignored"
+    if item_id or project:
+        _reply_event(channel, reply, item_id, project)
     return "feedback"
 
 
@@ -243,18 +254,36 @@ def _decide(channel: Channel, reply: Reply, cfg: dict) -> tuple[str, str, dict |
     matches = [(a, parsed) for a in candidates if (parsed := parse_answer(reply.text, a)) is not None]
     owner = channel.is_owner(reply)
     project_id = project["id"] if project else ""
+    who = {"by": "owner", "author": reply.author} if owner else {
+        "by": "person", "author_id": str(reply.author_id or "").strip(), "author": reply.author}
+    if project is not None:
+        questions = [a for a in live if a.get("project") == project_id and a.get("kind") == asks.QUESTION]
+    else:
+        questions = [a for a in live if a.get("project") == asks.INTAKE and a.get("kind") == asks.QUESTION
+                     and a.get("item_id") == item["id"]]
+    if not matches and questions and str(reply.text or "").strip():
+        ask = questions[0]
+        if not owner and cfg.get("channel_answerers") != "everyone":
+            return _feedback(channel, reply, ask["id"], project_id, item["id"]), "", item, "", True
+        status, body = items.end_ask(ask["id"], "answer", via=channel.name,
+                                     text=str(reply.text).strip()[:rows.MAX_ANSWER_TEXT], **who)
+        if status == 200:
+            return "answered", "", item, "", True
+        if status == 409:
+            return "ignored", "", item, "", True
+        if status == 503:
+            return "retry", "", None, "", False
+        return _feedback(channel, reply, ask["id"], project_id, item["id"]), "", item, "", True
     if len(matches) == 1:
         ask, (key, reason, extra) = matches[0]
         if not owner and cfg.get("channel_answerers") != "everyone":
-            return _feedback(channel, reply, ask["id"], project_id), "", item, "", True
+            return _feedback(channel, reply, ask["id"], project_id, item["id"]), "", item, "", True
         if ask.get("kind") == asks.INTAKE and key == "accept":
             repo, _why = items.resolve_repo(cfg, "")
             if repo is None:
-                _feedback(channel, reply, ask["id"], project_id)
+                _feedback(channel, reply, ask["id"], project_id, item["id"])
                 return "question", QUESTION_REPO, item, ask["id"], True
-        who = {"by": "owner"} if owner else {"by": "person", "author_id": str(reply.author_id or "").strip(),
-                                                       "author": reply.author}
-        status, body = rows.end_ask(ask["id"], "answer", key, reason, via=channel.name, extra=extra or None, **who)
+        status, body = items.end_ask(ask["id"], "answer", key, reason, via=channel.name, extra=extra or None, **who)
         if status == 200:
             return "answered", "", item, "", True
         if status == 409:
@@ -263,15 +292,16 @@ def _decide(channel: Channel, reply: Reply, cfg: dict) -> tuple[str, str, dict |
             return "question", QUESTION_REASON, item, ask["id"], True
         if status == 503:
             return "retry", "", None, "", False
-        return _feedback(channel, reply, ask["id"], project_id), "", item, "", True
+        return _feedback(channel, reply, ask["id"], project_id, item["id"]), "", item, "", True
     if owner and project is not None:
         try:
-            items.add_chat(project["id"], "owner", reply.text)
+            items.add_chat(project["id"], "owner", reply.text, via=channel.name)
         except ValueError:
             return "ignored", "", item, "", True
+        _reply_event(channel, reply, item["id"], project_id)
         return "chat", "", item, "", True
     ask_id = "" if project is not None else str(item.get("ask_id", ""))
-    return _feedback(channel, reply, ask_id, project_id), "", item, "", True
+    return _feedback(channel, reply, ask_id, project_id, item["id"]), "", item, "", True
 
 
 def handle_reply(channel: Channel, reply: Reply, cfg: dict) -> str:

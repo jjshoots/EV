@@ -8,6 +8,14 @@ set_project           appends the latest project row merged with new fields (lat
 add_finding           one result of a project, with its source.
 add_chat, set_chat    chat rows of one project (latest row per id wins).
 add_feedback          a reply by someone that is not an answer; one per gate + ref.
+add_event             one row of events.jsonl: what happened to an item, on which surface. The one writer.
+raise_ask, end_ask    asks.add and rows.end_ask, each with its event, under one lock.
+now_state             where an item stands, as the words of the state line of a post.
+set_item              appends the latest item row merged with new fields (latest row wins).
+
+Surfaces. An item has an origin surface: the page (a manual item), a channel thread (the gate's name, such
+as `slack:<channel>`) or a Claude session (`claude`). An event names the surface it came from; the runner
+tells the other surfaces of the item, once each. `agent` and `runner` are sources that are no surface.
 
 Each multi-row step writes its rows in an order that a re-run repairs: a step killed between two rows
 writes the missing row when it is called again, and never writes a row twice.
@@ -40,6 +48,16 @@ GATE_TEXT = {CLAUDE: MAX_REQUEST_QUESTION + MAX_REQUEST_WHY + 16}
 MAX_QUESTION = 200
 MAX_FINDING = 600
 MAX_CHAT = 8000
+EVENT_NEED = ("id", "kind", "text", "surface", "at")
+EVENT_KINDS = ("accepted", "dropped", "question", "answered", "ask", "finding", "step", "chat", "stopped", "done")
+MAX_EVENT_TEXT = 200
+MAX_NAME = 60
+PAGE = "page"
+AGENT = "agent"
+RUNNER = "runner"
+SURFACE_NAMES = {PAGE: "Page", CLAUDE: "Claude", AGENT: "Agent", RUNNER: "EV", "cli": "Command"}
+NOW = ("waits for acceptance", "running", "waits for a decision", "waits for a reply", "done", "stopped")
+CHAT_MIRROR = "The owner and the agent talked on the page."
 
 
 def _text(value) -> str:
@@ -224,7 +242,7 @@ def accept(ask: dict, answer: dict, cfg: dict) -> tuple[int, dict]:
             used = [int(p["id"][1:]) for p in known if re.fullmatch(r"p\d+", p["id"])]
             project = {
                 "id": f"p{max(used, default=0) + 1}", "item_id": item_id, "ask_id": ask["id"],
-                "repo": str(repo) if repo else "", "question": ask.get("question", ""),
+                "repo": str(repo) if repo else "", "question": item.get("question") or ask.get("question", ""),
                 "session_id": str(uuid.uuid4()), "token": secrets.token_hex(16),
                 "state": "start" if repo else "stopped", "care": "", "gate": item.get("gate", ""),
                 "thread": item.get("ref", ""), "error": why, "at": rows.now(),
@@ -288,6 +306,8 @@ def add_finding(project: str, text: str, sure: str, source: str, by: str) -> tup
         row = {"project": project, "text": text, "sure": sure, "source": _text(source), "by": _text(by),
                "at": rows.now()}
         rows.append(paths.findings(), row)
+        add_event("", project, "finding", f"A finding was recorded (sure: {sure}).",
+                  AGENT if row["by"] == "pi" else "cli")
         return 200, row
 
 
@@ -296,9 +316,10 @@ def findings() -> list:
     return rows.read_rows(paths.findings(), FINDING_NEED)[0]
 
 
-def add_chat(project: str, frm: str, text: str, reply_to: str = "") -> dict:
+def add_chat(project: str, frm: str, text: str, reply_to: str = "", via: str = "") -> dict:
     """Append one chat message. An owner message starts queued; a PI message is answered.
-    A bad argument raises ValueError naming the field."""
+    `via` is the surface the message came from (the page, or a gate's name); a PI reply carries the surface
+    of the messages it answers when they all came from one. A bad argument raises ValueError naming the field."""
     if frm not in CHAT_FROM:
         raise ValueError(f"frm: {frm!r} is not owner or pi.")
     text = _text(text)[:MAX_CHAT].strip()
@@ -306,11 +327,15 @@ def add_chat(project: str, frm: str, text: str, reply_to: str = "") -> dict:
         raise ValueError("text: a chat message needs a text.")
     if not isinstance(reply_to, str):
         raise ValueError("reply_to: must be a string.")
+    if not isinstance(via, str):
+        raise ValueError("via: must be a string.")
     with rows.locked():
         if project not in projects():
             raise ValueError(f"project: no project with the id {project!r}.")
         row = {"id": secrets.token_hex(6), "from": frm, "text": text,
                "state": "queued" if frm == "owner" else "answered", "reply_to": reply_to, "at": rows.now()}
+        if via:
+            row["via"] = via
         rows.append(paths.chat(project), row)
         return row
 
@@ -357,10 +382,176 @@ def feedback() -> list:
     return rows.read_rows(paths.feedback(), FEEDBACK_NEED)[0]
 
 
+def set_item(id: str, /, **fields) -> dict | None:
+    """Append the latest row of an item merged with the fields. None for an unknown id. The id, gate, ref and
+    text of an item never change."""
+    for name in ("id", "gate", "ref", "text"):
+        if name in fields:
+            raise ValueError(f"{name}: an item's {name} never changes.")
+    with rows.locked():
+        current = next((i for i in items() if i["id"] == id), None)
+        if current is None:
+            return None
+        row = {**current, **fields, "at": rows.now()}
+        rows.append(paths.items(), row)
+        return row
+
+
+def surface_name(surface: str) -> str:
+    """The short name of a surface for a chip: Page, Slack, Claude, Agent, EV. Never a channel id."""
+    surface = str(surface or "")
+    return SURFACE_NAMES.get(surface) or (surface.split(":", 1)[0].capitalize() or "EV")
+
+
+def surface_says(surface: str) -> str:
+    """Where something happened, in words: "on the page", "in Slack", "from a Claude session"."""
+    surface = str(surface or "")
+    if surface == PAGE:
+        return "on the page"
+    if surface == CLAUDE:
+        return "from a Claude session"
+    if ":" in surface:
+        return "in " + surface_name(surface)
+    return "by the owner's command" if surface == "cli" else "by EV"
+
+
+def person_name(name) -> str:
+    """A person's name as one short line, for an event text. "someone" when it is empty."""
+    return " ".join(str(name or "").split())[:MAX_NAME] or "someone"
+
+
+def events(item_id: str = "", project: str = "", since: int = 0) -> list:
+    """The events, in order; of one item or project when one is named; with an id over `since`."""
+    found, _ = rows.read_rows(paths.events(), EVENT_NEED)
+    out = []
+    for row in found:
+        if not isinstance(row["id"], int) or isinstance(row["id"], bool) or row["id"] <= since:
+            continue
+        if (item_id or project) and not ((item_id and row.get("item_id") == item_id)
+                                         or (project and row.get("project") == project)):
+            continue
+        out.append(row)
+    return out
+
+
+def add_event(item_id: str, project: str, kind: str, text: str, source_surface: str, ref: str = "") -> dict:
+    """Append one event, under the lock: something happened to an item on one surface. The one writer of
+    events.jsonl. `text` is one short plain sentence that the caller builds in code (never model prose); it
+    is cut at 200 characters. With a `ref`, a second event of the same item, kind and ref is not written:
+    the first comes back. A bad argument raises ValueError naming the field."""
+    if kind not in EVENT_KINDS:
+        raise ValueError(f"kind: {kind!r} is not on the list ({', '.join(EVENT_KINDS)}).")
+    text = " ".join(_text(text).split())[:MAX_EVENT_TEXT].strip()
+    if not text:
+        raise ValueError("text: an event needs a text.")
+    surface = _text(source_surface)
+    if not surface:
+        raise ValueError("source_surface: an event names the surface it came from.")
+    item_id, project, ref = _text(item_id), _text(project), _text(str(ref or ""))
+    with rows.locked():
+        known = projects()
+        if project and not item_id:
+            item_id = _text(known.get(project, {}).get("item_id"))
+        if item_id and not project:
+            project = next((p["id"] for p in known.values() if p.get("item_id") == item_id), "")
+        if not item_id and not project:
+            raise ValueError("item_id, project: an event needs one of them.")
+        found, _ = rows.read_rows(paths.events(), EVENT_NEED)
+        if ref:
+            for first in found:
+                same = (item_id and first.get("item_id") == item_id) or (project and first.get("project") == project)
+                if same and first["kind"] == kind and first.get("ref") == ref:
+                    return first
+        used = [e["id"] for e in found if isinstance(e["id"], int) and not isinstance(e["id"], bool)]
+        row = {"id": max(used, default=0) + 1, "item_id": item_id, "project": project, "kind": kind,
+               "text": text, "surface": surface, "ref": ref, "at": rows.now()}
+        rows.append(paths.events(), row)
+        return row
+
+
+def raise_ask(ask: dict, surface: str, replaces: str = "", once: bool = False) -> tuple[int, dict]:
+    """asks.add (or asks.add_once), then the event of the new ask (kind `question` or `ask`), under one lock.
+    An intake ask has no event."""
+    with rows.locked():
+        status, row = asks.add_once(ask) if once else asks.add(ask, replaces)
+        if status != 200 or row.get("kind") == asks.INTAKE:
+            return status, row
+        project = "" if row["project"] == asks.INTAKE else row["project"]
+        if row["kind"] == asks.QUESTION:
+            add_event(_text(row.get("item_id")), project, "question",
+                      f"A follow-up question waits for a reply: {row['id']}.", surface, row["id"])
+        else:
+            add_event("", project, "ask", f"A decision is needed: {row['id']}.", surface, row["id"])
+        return status, row
+
+
+def _end_event(ask: dict, row: dict, author: str) -> None:
+    """The event of one new end row: answered, or dropped for an intake. A withdraw and an accept have none
+    here (the runner writes `accepted` when it makes the project)."""
+    if row.get("end") != "answer":
+        return
+    surface = row.get("via") or "cli"
+    where = surface_says(surface)
+    name = f" by {person_name(author)}" if author and surface not in (PAGE, CLAUDE) else ""
+    project = "" if ask.get("project") == asks.INTAKE else ask.get("project", "")
+    item_id = _text(ask.get("item_id"))
+    if not item_id and not project:
+        return
+    if ask.get("kind") == asks.INTAKE:
+        if row.get("key") == "drop":
+            add_event(item_id, "", "dropped", f"Dropped {where}{name}.", surface, ask["id"])
+        return
+    if ask.get("kind") == asks.QUESTION:
+        if surface == PAGE:
+            text = f"Question {ask['id']} was answered on the page."
+        elif surface == CLAUDE:
+            text = f"Reply from a Claude session: recorded as the answer to {ask['id']}."
+        else:
+            text = (f"Reply in {surface_name(surface)} from {person_name(author)}: recorded as the answer to "
+                    f"{ask['id']}.")
+    else:
+        text = f"Ask {ask['id']} was answered {where}{name}: {row.get('key', '')}."
+    add_event(item_id, project, "answered", text, surface, ask["id"])
+
+
+def end_ask(ask_id: str, end: str, key: str = "", reason: str = "", by: str = "", via: str = "",
+            author_id: str = "", author: str = "", extra: dict | None = None, text: str = "") -> tuple[int, dict]:
+    """rows.end_ask, then the event of the end, under one lock. Every surface that answers an ask calls this."""
+    with rows.locked():
+        status, row = rows.end_ask(ask_id, end, key, reason, by, via, author_id, author, extra, text)
+        if status == 200:
+            ask = next((a for a in rows.read_all()[0] if a["id"] == ask_id), None)
+            if ask is not None:
+                _end_event(ask, row, author)
+        return status, row
+
+
+def now_state(item_id: str = "", project: str = "") -> str:
+    """Where an item or project stands, as one of NOW. Built in code from the rows."""
+    known = projects()
+    row = known.get(project) if project else next((p for p in known.values() if p.get("item_id") == item_id), None)
+    found, decisions, _bad = rows.read_all()
+    if row is None:
+        item = next((i for i in items() if i["id"] == item_id), {})
+        end = next((d for d in decisions if d["ask_id"] == item.get("ask_id")), None)
+        if end is None:
+            return NOW[0]
+        return NOW[1] if end.get("end") == "answer" and end.get("key") == "accept" else NOW[5]
+    if row.get("state") == "done":
+        return NOW[4]
+    if row.get("state") == "stopped":
+        return NOW[5]
+    live = [a for a in rows.live_asks(found, decisions) if a.get("project") == row["id"]]
+    if any(a.get("kind") != asks.QUESTION for a in live):
+        return NOW[2]
+    return NOW[3] if live else NOW[1]
+
+
 def bad_lines() -> list[dict]:
-    """The bad lines of the items, projects, findings and feedback files."""
+    """The bad lines of the items, projects, findings, feedback and events files."""
     out = []
     for path, need in ((paths.items(), ITEM_NEED), (paths.projects(), PROJECT_NEED),
-                       (paths.findings(), FINDING_NEED), (paths.feedback(), FEEDBACK_NEED)):
+                       (paths.findings(), FINDING_NEED), (paths.feedback(), FEEDBACK_NEED),
+                       (paths.events(), EVENT_NEED)):
         out += rows.read_rows(path, need)[1]
     return out

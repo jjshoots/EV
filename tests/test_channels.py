@@ -56,6 +56,16 @@ THREAD_TEXT = (
     "> drop\n"
 )
 
+EMPTY_THREAD_TEXT = (
+    "=== THREAD PARENT MESSAGE ===\n"
+    "From: Ada Low <ada@example.invalid> (U0000000001)\n"
+    "Time: 2026-01-05 09:10:11 PST\n"
+    "Message TS: 1767633011.000100\n"
+    "> @EV how often do spring tides exceed the table by 10 cm?\n"
+    "\n"
+    "No thread messsages\n"
+)
+
 
 def result(name: str, messages, channel: str = CHANNEL, is_error: bool = False, **tool_input) -> dict:
     """One tool result dict as the driver gives it, with a JSON payload {messages, pagination_info}."""
@@ -152,7 +162,7 @@ class PostOn(ChannelCase):
         self.assertEqual(len(self.channel.sent), 1)
         thread, text = self.channel.sent[0]
         self.assertEqual(thread, PARENT_TS)
-        self.assertEqual(ev.version(), "0.1.0")
+        self.assertEqual(ev.version(), "0.2.0")
         self.assertEqual(text.splitlines()[-1], f"Posted by EV {ev.version()}")
         self.assertEqual(text.splitlines()[0], "Started.")
         found = self.posts()
@@ -438,6 +448,17 @@ class SlackParser(EvCase):
                           ("U0000000001", "1767636000.000400", "drop")])
         self.assertEqual(found[1]["at"], "2026-01-05 09:30:00 PST")
 
+    def test_thread_with_no_replies_is_the_parent_only(self) -> None:
+        for text in (EMPTY_THREAD_TEXT, EMPTY_THREAD_TEXT.replace("messsages", "messages")):
+            found = slack.parse_thread(text)
+            self.assertEqual([(m["author_id"], m["ts"], m["text"]) for m in found],
+                             [("U0000000001", PARENT_TS, "@EV how often do spring tides exceed the table by 10 cm?")])
+        self.assertIsNone(slack.parse_thread(EMPTY_THREAD_TEXT + "stray line\n"))
+        self.assertIsNone(slack.parse_thread(EMPTY_THREAD_TEXT + "No thread messsages\n"))
+        self.assertIsNone(slack.parse_thread("No thread messsages\n"))
+        self.assertIsNone(slack.parse_thread(THREAD_TEXT + "No thread messsages\n"))
+        self.assertIsNone(slack.parse_thread(EMPTY_THREAD_TEXT.replace("messsages", "mesages")))
+
     def test_payload_not_json_is_none(self) -> None:
         self.assertIsNone(slack.tool_payload(result(READ_CHANNEL, "RAW:not json at all")))
 
@@ -522,27 +543,35 @@ class SlackChannel(ChannelCase):
         self.assertIn(PARENT_TS, driver.calls[0]["prompt"])
         self.assertNotIn("accept 20", driver.calls[0]["prompt"])
 
+    def test_replies_of_a_thread_with_no_replies_read_nothing_and_log_nothing(self) -> None:
+        turn = Turn(ok=True, tool_results=[result(READ_THREAD, EMPTY_THREAD_TEXT, message_ts=PARENT_TS)])
+        channel, _ = self.slack(turn)
+        with self.assertNoLogs("ev.slack", "ERROR"):
+            found, cursor = channel.read_replies([PARENT_TS], "{}")
+        self.assertEqual(found, [])
+        self.assertEqual(json.loads(cursor), {"_next": 0})
+
     def test_replies_unparseable_keep_the_cursor(self) -> None:
         turn = Turn(ok=True, tool_results=[result(READ_THREAD, "RAW:{}", message_ts=PARENT_TS)])
         channel, _ = self.slack(turn)
         with self.assertLogs("ev.slack", "ERROR"):
             self.assertEqual(channel.read_replies([PARENT_TS], "{}"), ([], "{}"))
 
-    def send(self, text: str = "Started.\nPosted by EV 0.1.0", is_error: bool = False, **changes) -> dict:
+    def send(self, text: str = "Started.\nPosted by EV 0.2.0", is_error: bool = False, **changes) -> dict:
         tool_input = {"channel_id": CHANNEL, "thread_ts": PARENT_TS, "message": text, **changes}
         return {"type": "tool_result", "tool_name": SEND, "is_error": is_error, "tool_input": tool_input,
                 "content": "sent"}
 
     def posted(self, *results, ok: bool = True) -> tuple[bool, FakeDriver]:
         channel, driver = self.slack(Turn(ok=ok, tool_results=list(results)))
-        return channel._post(PARENT_TS, "Started.\nPosted by EV 0.1.0"), driver
+        return channel._post(PARENT_TS, "Started.\nPosted by EV 0.2.0"), driver
 
     def test_post_uses_the_post_set_and_holds_only_the_given_text(self) -> None:
         sent, driver = self.posted(self.send())
         self.assertTrue(sent)
         call = driver.calls[0]
         self.assertEqual(tuple(call["opts"].allowed_tools), (SEND,))
-        self.assertIn("Started.\nPosted by EV 0.1.0", call["prompt"])
+        self.assertIn("Started.\nPosted by EV 0.2.0", call["prompt"])
         self.assertIn(PARENT_TS, call["prompt"])
 
     def test_post_is_false_when_the_send_result_is_an_error(self) -> None:
@@ -565,7 +594,7 @@ class SlackChannel(ChannelCase):
 
     def test_post_is_false_when_the_text_was_reworded(self) -> None:
         with self.assertLogs("ev.slack", "ERROR"):
-            self.assertFalse(self.posted(self.send("Started!\nPosted by EV 0.1.0"))[0])
+            self.assertFalse(self.posted(self.send("Started!\nPosted by EV 0.2.0"))[0])
 
     def test_post_is_false_for_two_sends(self) -> None:
         with self.assertLogs("ev.slack", "ERROR"):

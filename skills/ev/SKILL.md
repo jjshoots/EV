@@ -37,7 +37,7 @@ EV runs research projects with headless agents. It shows the owner only the deci
 
 ## Hand research to EV from this session
 
-EV gives every session four tools: `ev_request`, `ev_status`, `ev_findings` and `ev_asks`.
+EV gives every session five tools: `ev_request`, `ev_status`, `ev_reply`, `ev_findings` and `ev_asks`.
 
 Call `ev_request` and do not do the research yourself when one of these is true:
 
@@ -61,13 +61,30 @@ After the call:
 - In a later turn, call `ev_status` with the item id. When it says done, call `ev_findings`.
 - `ev_asks` shows the asks that wait for the owner. It only reads.
 
+## Follow-up questions
+
+EV or its agent can ask one free-text question about a request. Example: "Which pier does the request mean: north or south?"
+
+When you made the request with `ev_request`:
+
+- Call `ev_status` with the item id. Read `questions`: each has `ask_id`, `question` and `why`.
+- If you know the answer from the user or from the repo, call `ev_reply` with the `ask_id` and the `text`. If you do not know, ask the user first. Do not guess.
+- `ev_reply` answers only a follow-up question of a request that a Claude session made. It cannot answer a decision, and it cannot accept a request.
+- `ev_status` also returns `updates` and a `cursor`. Pass the cursor as `since` at the next call to get only what is new.
+
+When you are a PI (an agent that EV runs):
+
+- Ask a follow-up question when a missing fact would change the plan and you cannot find it in the repo. Do not guess the fact.
+- Do not ask what you can find or decide yourself. Ask one question at a time.
+- Run `ev pi question --ask "<question>" --why "<what the answer changes>"`. Then end the turn with status `waiting`.
+
 ## State
 
 State lives in the state dir. That is `$EV_HOME`, and the default is `.ev` in the home folder. State never lives in a repo.
 
 ## Rules
 
-- Never answer an ask for the owner. The owner answers on the page or in the gate. No tool accepts your own request, and you must not look for another way to accept it.
+- Never answer a decision for the owner. The owner answers on the page or in the gate. A follow-up question of your own request is the one thing you may answer, with `ev_reply`. No tool accepts your own request, and you must not look for another way to accept it.
 - Never edit a state file by hand. Use the `ev` commands.
 - Nothing starts until the owner accepts the intake ask.
 - To answer an ask, tell the owner to open the page that `ev status` prints.

@@ -6,7 +6,8 @@ Two files hold the truth of the asks, both append-only:
 
 read_rows   reads one file and returns (rows, bad lines).
 locked      the one lock of the state dir; re-entrant in one thread.
-end_ask     appends an answer or a withdraw under the lock, and holds every refusal.
+end_ask     appends an answer or a withdraw under the lock, and holds every refusal. An answer to an ask of
+            kind `question` is a free text (`text`, no key); every other kind takes a choice key and no text.
 add_ask     appends a new ask under the lock (and, for a replacement, the withdraw row of the old ask; a refused
             withdraw writes nothing).
 """
@@ -28,6 +29,8 @@ DECISION_NEED = ("ask_id", "end", "by", "at")
 ENDS = ("answer", "withdrawn")
 DECISION_BY = ("owner", "person", "rule", "proxy", "pi", "runner")
 MIN_REASON_WORDS = 3
+QUESTION = "question"
+MAX_ANSWER_TEXT = 4000
 EXTRA_KEYS = ("budget_usd", "repo")
 
 _local = threading.local()
@@ -172,7 +175,7 @@ def _check_extra(extra: Any) -> str:
 
 
 def _end_row(ask_id: str, end: str, key: str, reason: str, by: str, via: str = "",
-             author_id: str = "", author: str = "", extra: dict | None = None) -> tuple[int, dict]:
+             author_id: str = "", author: str = "", extra: dict | None = None, text: str = "") -> tuple[int, dict]:
     """Check one end row: (200, the row with no `at`) or the refusal. Writes nothing. The caller holds the lock."""
     asks, decisions, bad = read_all()
     if bad:
@@ -192,7 +195,20 @@ def _end_row(ask_id: str, end: str, key: str, reason: str, by: str, via: str = "
         return 409, {"error": "This ask already ended. The first end row stays.", "first": first}
     reason = str(reason or "").strip()
     short = len(reason.split()) < MIN_REASON_WORDS
-    if end == "answer":
+    if not isinstance(text, str):
+        return 400, {"error": "text: must be a string."}
+    text = text.strip()
+    free = end == "answer" and ask.get("kind") == QUESTION
+    if text and not free:
+        return 400, {"error": "text: only an answer to a question carries a text; any other ask takes a choice key."}
+    if free:
+        if key:
+            return 400, {"error": "key: a question takes no key; it takes a text."}
+        if not text.split():
+            return 400, {"error": "text: a question needs a reply of at least one word."}
+        if len(text) > MAX_ANSWER_TEXT:
+            return 400, {"error": f"text: {len(text)} characters; the limit is {MAX_ANSWER_TEXT}."}
+    elif end == "answer":
         if key not in [choice.get("key") for choice in ask["choices"]]:
             return 400, {"error": "key: this is not one of the choices of the ask."}
         if ask["level"] == "interrupt" and short:
@@ -208,6 +224,8 @@ def _end_row(ask_id: str, end: str, key: str, reason: str, by: str, via: str = "
         if refusal:
             return 400, {"error": refusal}
     row = {"ask_id": ask_id, "end": end, "key": key, "reason": reason, "by": by, "via": str(via or "")}
+    if free:
+        row["text"] = text
     if by == "person":
         row.update(author_id=author_id, author=str(author or ""))
     for name in EXTRA_KEYS:
@@ -217,9 +235,9 @@ def _end_row(ask_id: str, end: str, key: str, reason: str, by: str, via: str = "
 
 
 def _end(ask_id: str, end: str, key: str, reason: str, by: str, via: str = "",
-         author_id: str = "", author: str = "", extra: dict | None = None) -> tuple[int, dict]:
+         author_id: str = "", author: str = "", extra: dict | None = None, text: str = "") -> tuple[int, dict]:
     """Check and append one end row. The caller holds the lock."""
-    status, row = _end_row(ask_id, end, key, reason, by, via, author_id, author, extra)
+    status, row = _end_row(ask_id, end, key, reason, by, via, author_id, author, extra, text)
     if status != 200:
         return status, row
     row["at"] = now()
@@ -228,10 +246,11 @@ def _end(ask_id: str, end: str, key: str, reason: str, by: str, via: str = "",
 
 
 def end_ask(ask_id: str, end: str, key: str = "", reason: str = "", by: str = "", via: str = "",
-            author_id: str = "", author: str = "", extra: dict | None = None) -> tuple[int, dict]:
-    """Append an answer or a withdraw for one live ask. Returns (status, the row or the refusal)."""
+            author_id: str = "", author: str = "", extra: dict | None = None, text: str = "") -> tuple[int, dict]:
+    """Append an answer or a withdraw for one live ask. Returns (status, the row or the refusal).
+    `text` is the reply to an ask of kind `question` (required there, with no key; refused for any other kind)."""
     with locked():
-        return _end(ask_id, end, key, reason, by, via, author_id, author, extra)
+        return _end(ask_id, end, key, reason, by, via, author_id, author, extra, text)
 
 
 def add_ask(ask: dict, replaces: str = "") -> tuple[int, dict]:

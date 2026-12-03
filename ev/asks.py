@@ -2,9 +2,11 @@
 
 refusals    every reason to refuse an ask, one line each, each naming its field.
 prepare     the row to write: cited lines copied from the project's repo, with their sha256.
-add         refusals, then prepare, then rows.add_ask. A refused ask writes nothing.
+add         refusals, then prepare, then rows.add_ask. A refused ask writes nothing. A question over the cap
+            of live questions (2 per project, 1 per item that is not accepted) is refused here.
 add_once    add, unless a live ask with the same project and kind exists (one lock).
 runner_ask  a valid ask raised by the runner (no pick).
+question_ask  a valid ask of kind `question`: a free-text follow-up question, no choices, no pick.
 check       bad lines, and each claim of a live ask whose source changed since it was copied.
 
 Nothing here opens or stats a path under a blocked folder (config `blocked_parts`).
@@ -16,13 +18,17 @@ from pathlib import Path, PurePath
 
 from ev import config, paths, rows
 
-KINDS = ("intake", "approve", "close", "budget", "stopped", "demo", "care", "direction")
+KINDS = ("intake", "approve", "close", "budget", "stopped", "demo", "care", "direction", "question")
 LEVELS = ("planned", "interrupt")
 SURE = ("strong", "moderate", "weak")
 PICK_BY = ("owner-skill proxy", "pi", "none")
 NOT_KNOWN = "not known"
 MAX_RESTS_ON = 5
 INTAKE = "intake"
+QUESTION = rows.QUESTION
+MAX_QUESTION_ASK = 600
+MAX_LIVE_QUESTIONS = 2
+MAX_ITEM_QUESTIONS = 1
 INTAKE_KEYS = ("accept", "drop")
 REQUEST_FIELDS = ("author", "author_id", "link")
 UNTRUSTED = ("id", "at", "replaces")
@@ -153,12 +159,61 @@ def _pick_refusals(ask: dict, keys: list[str]) -> list[str]:
     return why
 
 
+def _rests_refusals(ask: dict, low: int, blocked: set[str]) -> list[str]:
+    why = []
+    items = ask.get("rests_on") if isinstance(ask.get("rests_on"), list) else None
+    if items is None or not low <= len(items) <= MAX_RESTS_ON:
+        why.append(f"rests_on needs {low} to {MAX_RESTS_ON} items")
+    for number, item in enumerate(items or [], 1):
+        if not isinstance(item, dict) or item.get("type") not in ("claim", "open") or not str(item.get("text", "")).strip():
+            why.append(f"rests_on {number}: needs type claim or open, and a text")
+            continue
+        if item["type"] == "claim":
+            if not str(item.get("path", "")).strip() or not spans(item.get("lines", "")):
+                why.append(f"rests_on {number}: a claim with no lines")
+            elif under_blocked(item["path"], blocked):
+                why.append(f"rests_on {number}: the path is under a blocked folder")
+            if not str(item.get("gloss", "")).strip():
+                why.append(f"rests_on {number}: a claim with no gloss")
+    return why
+
+
+def _question_refusals(ask: dict, blocked: set[str]) -> list[str]:
+    """The refusals of an ask of kind `question`: one free-text question, no choices, no pick, planned."""
+    why = []
+    text = ask.get("ask")
+    if not isinstance(text, str) or not text.strip():
+        why.append("no ask")
+    elif len(text.strip()) > MAX_QUESTION_ASK:
+        why.append(f"ask: a question has at most {MAX_QUESTION_ASK} characters; this one has {len(text.strip())}")
+    if not isinstance(ask.get("why_now"), str) or not ask["why_now"].strip():
+        why.append("why_now: a question says what the answer changes")
+    for field in ("project", "by"):
+        if not str(ask.get(field, "")).strip():
+            why.append(f"no {field}")
+    if ask.get("free_text") is not True:
+        why.append("free_text: a question has free_text true")
+    if ask.get("choices") != []:
+        why.append("choices: a question has no choices; its answer is a free text")
+    if ask.get("pick") or ask.get("pick_by", "none") != "none":
+        why.append("pick: a question has no pick")
+    if ask.get("level") != "planned":
+        why.append("level: a question is planned")
+    if ask.get("project") == INTAKE and not str(ask.get("item_id", "")).strip():
+        why.append(f"item_id: a question with the project {INTAKE} names its item")
+    return why + _rests_refusals(ask, 0, blocked)
+
+
 def refusals(ask: dict) -> list[str]:
     """Every reason to refuse this ask. An empty list means the ask can be written."""
     if not isinstance(ask, dict):
         return ["ask: must be an object"]
     blocked = _blocked()
+    if ask.get("kind") == QUESTION:
+        return _question_refusals(ask, blocked)
     why = []
+    if ask.get("free_text"):
+        why.append("free_text: only a question takes a free-text answer")
     for field in ("ask", "question", "answer_so_far", "sure"):
         if not str(ask.get(field, "")).strip():
             why.append(f"no {field}")
@@ -190,23 +245,9 @@ def refusals(ask: dict) -> list[str]:
         why += _intake_refusals(ask, keys)
     else:
         if ask.get("project") == INTAKE:
-            why.append(f"project: {INTAKE} is only for kind intake")
+            why.append(f"project: {INTAKE} is only for kind intake or question")
         why += _pick_refusals(ask, keys)
-    items = ask.get("rests_on") if isinstance(ask.get("rests_on"), list) else None
-    low = 0 if kind == INTAKE else 1
-    if items is None or not low <= len(items) <= MAX_RESTS_ON:
-        why.append(f"rests_on needs {low} to {MAX_RESTS_ON} items")
-    for number, item in enumerate(items or [], 1):
-        if not isinstance(item, dict) or item.get("type") not in ("claim", "open") or not str(item.get("text", "")).strip():
-            why.append(f"rests_on {number}: needs type claim or open, and a text")
-            continue
-        if item["type"] == "claim":
-            if not str(item.get("path", "")).strip() or not spans(item.get("lines", "")):
-                why.append(f"rests_on {number}: a claim with no lines")
-            elif under_blocked(item["path"], blocked):
-                why.append(f"rests_on {number}: the path is under a blocked folder")
-            if not str(item.get("gloss", "")).strip():
-                why.append(f"rests_on {number}: a claim with no gloss")
+    why += _rests_refusals(ask, 0 if kind == INTAKE else 1, blocked)
     for field in ("demo", "link"):
         if field in ask and bad_link(ask[field], blocked):
             why.append(f"{field}: the link is not http(s) or a local path outside the blocked folders")
@@ -240,15 +281,42 @@ def _refused(why: list[str]) -> tuple[int, dict]:
     return 400, {"error": "Refused, nothing was written: " + "; ".join(why), "problems": why}
 
 
+def _question_cap(ask: dict, replaces: str) -> tuple[int, dict] | None:
+    """The refusal of a question over the cap of live questions, or None. The caller holds the lock."""
+    found, decisions, bad = rows.read_all()
+    if bad:
+        return 503, {"error": "Cannot tell what is live: " + "; ".join(f"{b['file']} line {b['line']}" for b in bad)}
+    live = [a for a in rows.live_asks(found, decisions) if a.get("kind") == QUESTION and a["id"] != replaces]
+    if ask["project"] == INTAKE:
+        same = [a for a in live if a.get("project") == INTAKE and a.get("item_id") == ask.get("item_id")]
+        if len(same) >= MAX_ITEM_QUESTIONS:
+            why = (f"item_id: {ask.get('item_id')} already has a live question ({same[0]['id']}); an item that is "
+                   "not accepted has one question at a time")
+            return 409, {"error": "Refused, nothing was written: " + why, "problems": [why]}
+        return None
+    same = [a for a in live if a.get("project") == ask["project"]]
+    if len(same) >= MAX_LIVE_QUESTIONS:
+        why = (f"project: {ask['project']} already has {len(same)} live questions ("
+               + ", ".join(a["id"] for a in same) + f"); the limit is {MAX_LIVE_QUESTIONS}. Wait for a reply, "
+               "then ask again")
+        return 409, {"error": "Refused, nothing was written: " + why, "problems": [why]}
+    return None
+
+
 def add(ask: dict, replaces: str = "") -> tuple[int, dict]:
     """Check the ask, copy its cited lines from its project's repo, append it. Returns (status, row or refusal)."""
     why = refusals(ask)
     if why:
         return _refused(why)
-    row, why = prepare(ask, project_repo(ask["project"]))
-    if row is None:
-        return _refused(why)
-    return rows.add_ask(row, replaces)
+    with rows.locked():
+        if ask["kind"] == QUESTION:
+            over = _question_cap(ask, replaces)
+            if over is not None:
+                return over
+        row, why = prepare(ask, project_repo(ask["project"]))
+        if row is None:
+            return _refused(why)
+        return rows.add_ask(row, replaces)
 
 
 def add_once(ask: dict) -> tuple[int, dict]:
@@ -280,6 +348,17 @@ def runner_ask(project: str, kind: str, ask: str, why_now: str, question: str = 
         "rests_on": [{"type": "open", "text": why_now}],
         "by": "runner",
     }
+
+
+def question_ask(project: str, question: str, why: str, by: str, item_id: str = "") -> dict:
+    """An ask of kind `question`: one free-text follow-up question to the requester. `item_id` ties a question
+    of the project `intake` to its item."""
+    ask = {"project": project, "kind": QUESTION, "level": "planned", "ask": str(question or "").strip(),
+           "why_now": str(why or "").strip(), "free_text": True, "choices": [], "pick": "", "pick_by": "none",
+           "rests_on": [], "by": by}
+    if item_id:
+        ask["item_id"] = item_id
+    return ask
 
 
 def check() -> list[str]:

@@ -1,6 +1,6 @@
-# EV 0.1 design
+# EV design
 
-v3, 2026-12-03. Adds section 10 (EV as an MCP server; the gate `claude`). v2, 2026-12-02, took in the design review (`01_design_review.md`) and the owner's rulings on O1 to O4. Section 9 is normative and overrides any earlier section it names. (v1: first version.)
+v4, 2026-12-03, EV 0.2.0. Adds section 11 (follow-up questions; updates across surfaces); section 11 overrides sections 9 and 10 where it names them. v3, 2026-12-03, added section 10 (EV as an MCP server; the gate `claude`). v2, 2026-12-02, took in the design review (`01_design_review.md`) and the owner's rulings on O1 to O4. Section 9 is normative and overrides any earlier section it names. (v1: first version.)
 
 Source of the requirements: `docs/design_source.md` (the design that was agreed with the owner in another project, with its review history) and `docs/claude_code_facts.md` (documented and tested facts about Claude Code). This file is the shape that a builder can build from. It repeats no history.
 
@@ -232,7 +232,7 @@ Promises:
 5. base: a reply counts as an owner reply only when its author id equals the gate's `owner_user_id`.
 6. hook: `SlackViaClaude` does each operation as `driver.one_shot` with only the Slack connector's tools allowed; it reads the connector's server key from the stream's init event; its prompt asks for JSON only; output that is not the expected JSON is an empty result and a logged error.
 
-What is posted, and when: item accepted; a loop step closed (from `status.json`); an ask raised (its sentence, choices with cost, the pick, the page link; never source lines); an ask answered on the page.
+What is posted, and when: item accepted; a loop step closed (from `status.json`); an ask raised (its sentence, choices with cost, the pick, the page link; never source lines); an ask answered on the page; each answer of the PI to the owner's chat that came from the thread (kind `chat`, key the chat row id). Section 11 replaces this list with the events and says what happens to chat on the page.
 
 ### 5.9 Server (port, plus)
 
@@ -330,3 +330,33 @@ Owner ruling (2026-12-03): EV can be triggered from inside a Claude session; it 
 - **The item's repo.** An item row may hold `repo`. The intake ask's `request.repo` is its last part, which the page offers first; `items.accept` uses the item's repo when the answer names none.
 - **Pull only.** The gate has no channel: EV posts nothing and reads no reply. The session reads `ev_status` in a later turn. The runner and the page treat a `claude` item like any other.
 - **A PI gets no tool of this server.** The PI option set keeps its strict empty MCP config, so the plugin's server does not start in a PI session (checked with the real CLI); `config.validate` refuses an `mcp__` tool in the PI allow list; and the server refuses every call when the PI variables are set.
+
+## 11. Follow-up questions, and updates across surfaces (0.2.0)
+
+Owner request (2026-12-03): "EV should be able to reply directly in the chat to ask for follow ups, and also update on the state of research when it gets replies from elsewhere."
+
+**Surfaces.** An item has an origin surface: the page (a manual item), a channel thread (the gate's name) or a Claude session (the gate `claude`). There are three in all. `agent` and `runner` are sources of events that are no surface.
+
+**The ask kind `question` (adds to 5.2 and section 9).** A free-text question to the requester. Fields: `ask` (the question, at most 600 characters), `why_now` (what the answer changes), `project`, `by`, `free_text: true`, `choices: []`, no pick, `level: planned`, `rests_on` 0 to 5. A question of an item that is not accepted has `project: intake` and `item_id`. `asks.refusals` holds each rule; `asks.add` refuses a question over the cap under the lock: 2 live per project, 1 live per item that is not accepted. Its decision row is `end: answer, key: "", text` (the reply: required, at least one word, at most 4,000 characters). `rows.end_ask` refuses a key for a question, and a text for every other kind.
+
+**Who raises one.** The agent: `ev pi question --ask ... --why ...`, then it ends the turn with status `waiting`. The runner at intake: the intake-question call may reply `{"unclear": true, "question": "..."}`; the runner then raises the intake ask as before and one `question` tied to the item. The intake-question call runs only for a channel item when a decision skill is set (as in section 9).
+
+**Where it shows.** The page: a card with the question, the why, a reply box and Record (`Enter` in the box records; no reason box). The origin thread: a post of kind `question` (the question, one line why, "Reply in this thread."), under the post rules of 5.8, which are not changed: `post: true` and an accepted item. So a question asked before acceptance is not posted in a thread; it shows on the page, and a reply in the thread still answers it. A Claude session: `ev_status` returns `questions: [{ask_id, question, why}]`.
+
+**Who may answer.** The owner on the page (`by: owner, via: page`). In the item's thread, a reply that matches no choice key of a live ask, while a question of the item or project is live, is the answer to the oldest live question: from the owner (`by: owner`), or from anyone when `channel_answerers` is `everyone` (`by: person` with the author). A Claude session with `ev_reply {ask_id, text}` (`by: person`, author "a Claude session", `via: claude`), only for a question whose item came in through the gate `claude`; it answers no other kind of ask. The first answer wins; a later one gets the first back.
+
+**Delivery.** The answer path of section 9, unchanged: one turn `answer:<ask_id>`, delivered once, sent again after a failed turn. The prompt quotes the reply in a fenced data block with who answered and where. A question of the project `intake` is stored with its item: its answered questions are quoted in the first prompt (`follow_ups`), and the first reply makes one more intake-question call that sets the item's proposed question (`items.jsonl` row fields `question`, `refreshed`; once, also when the call fails). The server joins that question onto the intake card; `items.accept` uses it. The runner withdraws a question that is still live when its item's intake ask ends.
+
+**Floor.** `floor.route` returns `owner` for kind `question` before it reads the config; `floor.pick` returns at once: no call, no row.
+
+**Events (new file `events.jsonl`; replaces "What is posted, and when" of 5.8).** One writer, `items.add_event(item_id, project, kind, text, source_surface, ref)`, under the lock. Row: `id` (a count), `item_id`, `project`, `kind`, `text`, `surface`, `ref`, `at`. Kinds: accepted, dropped, question, answered, ask, finding, step, chat, stopped, done. `text` is one short sentence built in code from the rows, cut at 200 characters; it never holds model prose, a reply, a finding or source lines. With a `ref`, a second event of the same item, kind and ref is not written. Events are written where the rows are written: `items.raise_ask` (asks.add and the event), `items.end_ask` (rows.end_ask and the event), `items.add_finding`, `server.chat`, the channel base for a reply that is no answer, and the runner (accept, a step boundary in `status.json`, stopped, done, the agent's chat reply). Nothing scans for changes.
+
+**Fan-out (replaces step 7 of 5.4).** The last step of a tick, per channel: the events with an id over the channel's cursor (`cursors.json`, key `events:<gate name>`). Each event of an item of that gate that did not come from that gate becomes `channel.post(item, kind, ref, text)`; the cursor then moves, also when posting is off. The post key and the post rules of the channel base are unchanged, so a post is sent once across ticks, a restart and a lost cursor. For `ask` and `question` the post is built from the live ask row (the ask's sentence, choices, pick and page link; or the question, the why and where to reply), never from source lines. Each post ends with the state line, built in code: "Now: waits for acceptance | running | waits for a decision | waits for a reply | done | stopped." and then "Posted by EV <version>". The page: `/api/state` returns the events of the selected project that did not come from the page; the chat view shows them as small lines with a chip for the surface. A Claude session: `ev_status {since}` returns `updates` (events that did not come from a Claude session, with an id over `since`) and `cursor`.
+
+**Chat.** A chat row holds `via` (the page, or a gate's name). The content of chat on the page is not posted to a channel: the owner's message and the agent's reply each write a `chat` event with the text "The owner and the agent talked on the page.", and a thread gets at most one such post per 10 minutes per item (`runner.CHAT_MIRROR_SECONDS`, an engine limit). The agent's reply to chat that came from the thread itself is posted in that thread, whole (kind `chat`, key the chat row id). A reply in a thread that is no answer (owner chat, or feedback) writes a `chat` event "Reply in Slack from <name>.", so the page and `ev_status` show it.
+
+**MCP (replaces "Tools, exactly four" and "Pull only" of section 10).** Five tools: `ev_request`, `ev_status`, `ev_reply`, `ev_findings`, `ev_asks`. `ev_reply` is the second tool that writes: one decision row for one follow-up question of a request made through the gate `claude`. No tool accepts an item, answers a decision, withdraws an ask, writes spend or chats to a PI. The gate is still pull only.
+
+**Trust.** A reply to a question is text from a person or a session that reaches an agent. It is data: it enters a prompt only inside a fenced block that says so, like a request. Under D14 anyone in the channel can give that reply when `channel_answerers` is `everyone`.
+
+**Not built.** A question is not asked by the runner for a manual item or an `ev_request` item (no intake-question call runs for them). An event that a channel did not post (posting off, the item not accepted yet) is not posted later.

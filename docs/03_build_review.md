@@ -149,4 +149,4 @@ The two deferred major findings (d6#0, d6#1) are the first things to do after 0.
 
 ## Gates after the fixes
 
-See the README's Test section for the commands. The lead ran each one after the last fix; the numbers are in the build's final report and in `e2e_0.1.md`.
+See the README's Test section for the commands. The lead ran each one after the last fix; the numbers are in the build's final report and in `e2e.md`.

@@ -5,7 +5,7 @@ Every write goes through the row writers; this module builds no state path of it
 
 Owner commands: init, run, serve, start, stop, status, doctor, item add, ask add|withdraw|check,
 spend add|check, finding add, mcp (the MCP server over stdio; see ev/mcp.py). PI commands:
-pi ask|finding|note|spend (checked against EV_PROJECT and EV_TOKEN) and pi guard (the PreToolUse hook; it needs
+pi ask|question|finding|note|spend (checked against EV_PROJECT and EV_TOKEN) and pi guard (the PreToolUse hook; it needs
 no token).
 """
 import argparse
@@ -454,7 +454,7 @@ def cmd_item_add(args) -> int:
 
 
 def cmd_ask_add(args) -> int:
-    status, body = asks.add(_read_json_file(args.file), args.replaces or "")
+    status, body = items.raise_ask(_read_json_file(args.file), "cli", args.replaces or "")
     if status != 200:
         raise Refused(_why(body))
     print(f"Ask: {body['id']}")
@@ -536,10 +536,20 @@ def cmd_pi_ask(args) -> int:
         own = [a["id"] for a in rows.live_asks(found, decisions) if a.get("project") == project]
         if args.replaces not in own:
             raise Refused(f"--replaces: {args.replaces} is not a live ask of this project")
-    status, body = asks.add(ask, args.replaces or "")
+    status, body = items.raise_ask(ask, items.AGENT, args.replaces or "")
     if status != 200:
         raise Refused(_why(body))
     print(f"Ask: {body['id']}")
+    return 0
+
+
+def cmd_pi_question(args) -> int:
+    """One free-text follow-up question to the requester. The reply comes at a later turn."""
+    project = pi_project()
+    status, body = items.raise_ask(asks.question_ask(project, args.ask, args.why, "pi"), items.AGENT)
+    if status != 200:
+        raise Refused(_why(body))
+    print(f"Question: {body['id']}. End the turn with status waiting; the reply comes at a later turn.")
     return 0
 
 
@@ -659,6 +669,10 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("file")
     p.add_argument("--replaces", metavar="ID")
     p.set_defaults(func=cmd_pi_ask)
+    p = pi.add_parser("question", help="ask the requester one free-text follow-up question")
+    p.add_argument("--ask", required=True, help="the question, one or two sentences")
+    p.add_argument("--why", required=True, help="what the answer changes")
+    p.set_defaults(func=cmd_pi_question)
     p = pi.add_parser("finding", help="record a finding of this project")
     p.add_argument("--text", required=True)
     p.add_argument("--sure", required=True)

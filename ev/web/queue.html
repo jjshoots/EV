@@ -124,6 +124,8 @@ input[type="number"]:focus-visible, select:focus-visible { border-color: var(--i
 .cm-top { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; font-size: 12px; color: var(--ink-3); }
 .cm-tx { white-space: pre-wrap; font-size: var(--t-meta); line-height: var(--lh-meta); }
 .cm-none { font-size: var(--t-meta); color: var(--ink-3); }
+.cm-ev { display: flex; flex-wrap: wrap; gap: 4px 6px; align-items: center; font-size: 12px; line-height: 18px; color: var(--ink-3); padding-left: var(--s-3); }
+.cm-ev .cm-ev-tx { color: var(--ink-2); }
 .chat textarea[disabled] { opacity: .6; cursor: not-allowed; }
 
 /* Empty: the whole screen is calm */
@@ -267,10 +269,13 @@ if (hashAsk) { sel = decodeURIComponent(hashAsk.slice(4)); touched = true; }
 const drafts = {}, chatDrafts = {}, recorded = [];
 const isStop = a => a.level === "interrupt";
 const isIntake = a => a.kind === "intake";
+// A follow-up question: a free-text reply, no choices. One of an item that is not accepted has the project "intake".
+const isQuestion = a => a.kind === "question";
+const noProject = a => a.project === "intake";
 // Stopped first. The server already sorts this way; the page does not depend on it.
 const sorted = asks => asks.filter(isStop).concat(asks.filter(a => !isStop(a)));
 const selected = () => state && state.asks.find(x => x.id === sel);
-const chatProject = () => { const a = selected(); return a && !isIntake(a) ? a.project : ""; };
+const chatProject = () => { const a = selected(); return a && !noProject(a) ? a.project : ""; };
 
 async function post(path, body) {
   const r = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json", "X-EV-Token": TOKEN }, body: JSON.stringify(body) });
@@ -307,7 +312,7 @@ function drawQueue() {
   $("queue").replaceChildren(...items);
   $("done-wrap").hidden = !recorded.length;
   $("done").replaceChildren(...recorded.map(r => el("li", null, el("span", { class: "clamp2", title: r.ask }, r.ask),
-    el("span", null, whoChip("owner"), " ", el("b", null, r.key), r.reason ? ": " + r.reason.replace(/[.\s]+$/, "") : "", " · " + when(r.at)))));
+    el("span", null, whoChip("owner"), " ", el("b", null, r.key || "replied"), r.reason ? ": " + r.reason.replace(/[.\s]+$/, "") : "", " · " + when(r.at)))));
 }
 
 function intakeInputs(a, d) {
@@ -326,7 +331,28 @@ function intakeInputs(a, d) {
     el("div", { class: "field", id: "repo-field", hidden: repos.length <= 1 }, el("label", { for: "repo" }, "Repo"), repo));
 }
 
+function drawQuestion(a) {
+  const d = drafts[a.id] = drafts[a.id] || { key: "", reason: "", text: "" };
+  const msg = el("p", { class: "msg", id: "msg", role: "status" });
+  const ta = el("textarea", { id: "reply", "aria-describedby": "msg", "aria-required": "true" });
+  ta.value = d.text || ""; ta.addEventListener("input", () => { d.text = ta.value; touched = true; ta.removeAttribute("aria-invalid"); });
+  const send = el("button", { type: "button", class: "btn", id: "record" }, "Record");
+  send.addEventListener("click", () => record(a));
+  $("centre").replaceChildren(el("div", { class: "dec", id: "question-card" },
+    el("div", { class: "ask o1" },
+      el("div", { class: "meta" }, chip("need", "Question"), projectChip(a.project)),
+      el("h1", { id: "ask-text" }, a.ask),
+      el("p", { id: "why-now" }, el("b", null, "Why: "), a.why_now)),
+    el("div", { class: "rec o5" },
+      el("div", { class: "field" }, el("label", { for: "reply" }, "Your reply"), ta),
+      el("div", { class: "side" }, send, el("span", { class: "hint" }, el("kbd", null, "Enter"), " Answers are final.")),
+      msg),
+    el("div", { class: "foot o6", id: "written" },
+      el("span", null, el("b", null, "Written by "), a.by + ", " + when(a.at) + "."), el("span", null, a.id))));
+}
+
 function drawDecision(a) {
+  if (isQuestion(a)) return drawQuestion(a);
   const d = drafts[a.id] = drafts[a.id] || { key: "", reason: "" };
   const stop = isStop(a), intake = isIntake(a), pk = shownPick(a);
   const msg = el("p", { class: "msg", id: "msg", role: "status" });
@@ -378,7 +404,7 @@ function drawDecision(a) {
 }
 
 function chatBlock(a) {
-  if (isIntake(a)) return null;
+  if (noProject(a)) return null;
   const p = (state.projects || []).find(x => x.id === a.project), has = !!(p && p.has_session);
   const head = el("button", { type: "button", class: "chat-head", id: "chat-toggle", "aria-expanded": String(chatOpen), "aria-controls": "chat-body" },
     el("span", { class: "label" }, "Chat ", el("span", { class: "n", id: "chat-n" }, "0")), el("kbd", null, "c"));
@@ -396,11 +422,16 @@ function chatBlock(a) {
 function drawChatList() {
   const list = $("chat-list");
   if (!list) return;
-  const msgs = state.chat_project === chatProject() ? (state.chat || []) : [];
+  const mine = state.chat_project === chatProject(), msgs = mine ? (state.chat || []) : [], evs = mine ? (state.events || []) : [];
   $("chat-n").textContent = String(msgs.length);
-  list.replaceChildren(...(msgs.length ? msgs.map(m => el("li", { class: "cm " + (m.from === "pi" ? "from-pi" : "from-owner"), "data-id": m.id },
-    el("div", { class: "cm-top" }, whoChip(m.from === "pi" ? "pi" : "owner"), chip("state " + m.state, m.state), el("span", null, when(m.at))),
-    el("p", { class: "cm-tx" }, m.text))) : [el("li", { class: "cm-none" }, "No messages.")]));
+  // Messages, and between them what happened on the other surfaces (events), by time.
+  const lines = msgs.map(m => ({ at: m.at, m })).concat(evs.map(e => ({ at: e.at, e })));
+  lines.sort((x, y) => (Date.parse(x.at) || 0) - (Date.parse(y.at) || 0));
+  list.replaceChildren(...(lines.length ? lines.map(({ m, e }) => e
+    ? el("li", { class: "cm-ev", "data-event": String(e.id) }, chip("src", e.from, "Came from"), el("span", { class: "cm-ev-tx" }, e.text), el("span", null, when(e.at)))
+    : el("li", { class: "cm " + (m.from === "pi" ? "from-pi" : "from-owner"), "data-id": m.id },
+      el("div", { class: "cm-top" }, whoChip(m.from === "pi" ? "pi" : "owner"), chip("state " + m.state, m.state), el("span", null, when(m.at))),
+      el("p", { class: "cm-tx" }, m.text))) : [el("li", { class: "cm-none" }, "No messages.")]));
 }
 function toggleChat(on) {
   chatOpen = on == null ? !chatOpen : on;
@@ -481,9 +512,16 @@ async function record(a) {
   if (busy) return;
   const d = drafts[a.id], msg = $("msg"), ta = $("reason");
   const fail = (text, field) => { msg.className = "msg err"; msg.textContent = text; if (field) { field.setAttribute("aria-invalid", "true"); field.focus(); } };
-  if (!d.key) return fail("Choose one first.");
-  if (isStop(a) && d.reason.trim().split(/\s+/).filter(Boolean).length < 3) return fail("A stopped ask needs a reason: a few words.", ta);
-  const body = { ask_id: a.id, key: d.key, reason: d.reason };
+  let body;
+  if (isQuestion(a)) {
+    const text = (d.text || "").trim();
+    if (!text) return fail("Write a reply first.", $("reply"));
+    body = { ask_id: a.id, text };
+  } else {
+    if (!d.key) return fail("Choose one first.");
+    if (isStop(a) && d.reason.trim().split(/\s+/).filter(Boolean).length < 3) return fail("A stopped ask needs a reason: a few words.", ta);
+    body = { ask_id: a.id, key: d.key, reason: d.reason };
+  }
   if (isIntake(a) && d.key === "accept") {
     const n = Number(d.budget);
     if (String(d.budget).trim() === "" || !isFinite(n) || n < 0) return fail("Budget: a number, 0 or more.", $("budget"));
@@ -546,7 +584,7 @@ function drawAnswers() {
   $("answersview").replaceChildren(el("div", { class: "sv-head" }, el("h1", null, "Answers"), closeBtn()),
     list.length ? el("ol", { class: "sv-rows", id: "answer-rows" }, ...list.map(r => el("li", { "data-ask": r.ask_id },
       el("div", { class: "nm" }, projectChip(r.project), isStop(r) ? levelChip(true) : null),
-      el("div", { class: "tx" }, el("p", null, r.ask), el("p", { class: "sub" }, el("b", null, r.end === "answer" ? r.key : "withdrawn"), r.reason ? ": " + r.reason : "")),
+      el("div", { class: "tx" }, el("p", null, r.ask), el("p", { class: "sub" }, el("b", null, r.end === "answer" ? (r.key || "reply") : "withdrawn"), r.text ? ": " + r.text : "", r.reason ? ": " + r.reason : "")),
       el("div", { class: "sub" }, whoChip(whoKind(r.by) || r.by, r.author || ""), " via " + (r.via || "none"),
         r.budget_usd != null ? " · " : null, r.budget_usd != null ? costChip(r.budget_usd, "Budget") : null, r.repo ? " · " + r.repo : null),
       el("div", { class: "ag" }, when(r.at)))))
@@ -591,6 +629,8 @@ document.addEventListener("keydown", ev => {
   if (ev.key === "Escape") { if (view) { toggleView(null); ev.preventDefault(); } else if (typing) t.blur(); return; }
   const a = selected(), ready = a && !view && !state.bad_lines.length;
   if (typing) {
+    // In the reply box of a question, Enter records (Shift+Enter makes a new line).
+    if (ev.key === "Enter" && t.id === "reply" && !ev.shiftKey && !ev.isComposing && ready) { ev.preventDefault(); record(a); return; }
     if (ev.key === "Enter" && (ev.metaKey || ev.ctrlKey) && ready) { ev.preventDefault(); if (t.id === "chat-text") sendChat(a.project); else record(a); }
     return;
   }
@@ -599,7 +639,7 @@ document.addEventListener("keydown", ev => {
   if (views[ev.key]) { toggleView(views[ev.key]); ev.preventDefault(); return; }
   if (!ready) return;
   const i = state.asks.indexOf(a);
-  if (ev.key === "c" && !isIntake(a)) { toggleChat(); ev.preventDefault(); }
+  if (ev.key === "c" && !noProject(a)) { toggleChat(); ev.preventDefault(); }
   else if (ev.key === "j" || ev.key === "ArrowDown") { sel = state.asks[Math.min(state.asks.length - 1, i + 1)].id; touched = true; drawAsks(); syncChat(); ev.preventDefault(); }
   else if (ev.key === "k" || ev.key === "ArrowUp") { sel = state.asks[Math.max(0, i - 1)].id; touched = true; drawAsks(); syncChat(); ev.preventDefault(); }
   else if (/^[1-9]$/.test(ev.key) && a.choices[+ev.key - 1]) { choose(a, a.choices[+ev.key - 1].key); ev.preventDefault(); }
@@ -628,7 +668,7 @@ async function load() {
   state = s;
   const asksJson = JSON.stringify([s.asks, s.bad_lines, s.projects, s.config.repos]);
   if (asksJson !== lastAsks && !busy) { lastAsks = asksJson; lastChat = ""; drawAsks(); }
-  const chatJson = JSON.stringify([s.chat_project, s.chat]);
+  const chatJson = JSON.stringify([s.chat_project, s.chat, s.events]);
   if (chatJson !== lastChat) { lastChat = chatJson; drawChatList(); }
   const sideJson = JSON.stringify([s.spend, s.agents]);
   if (sideJson !== lastSide) { lastSide = sideJson; drawSide(); }

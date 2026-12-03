@@ -1,4 +1,8 @@
-# EV 0.1 end-to-end check
+# EV end-to-end checks
+
+The checks that ran real sessions. The first sections are the 0.1 check; the last section is the 0.2 check of a follow-up question.
+
+## The 0.1 check
 
 Run by the build lead on 2026-12-03 with the installed CLI 2.1.335, model haiku, a temp state dir, a temp git repo with a local bare remote, and a spare port. No Slack call was made in this check. Every step below was read from the state files, not from model prose.
 
@@ -85,3 +89,29 @@ A temp `EV_HOME` with one temp git repo in its config; `claude -p --plugin-dir .
 - A compact at the real limit of 300,000 tokens, and the CLI's own compact inside a turn.
 - More than one project at a time, and a run longer than a few minutes.
 - The page in a browser by a person (the page checks ran headless in step 5 of the build).
+
+## A follow-up question from a real agent (0.2.0, 2026-12-03, CLI 2.1.335)
+
+Run with model haiku, a temp state dir, a temp git repo and a spare port. No gate was set up (`Gates: manual only`), so no channel call could be made; `posts.jsonl` was never written. Every step below was read from the state files, not from model prose.
+
+The repo held one file, `piers.md`, with the tide delay of two piers (north: 12 minutes, south: 7 minutes). The item text left out which pier is meant, said so, and told the agent to ask with `ev pi question` before it writes anything.
+
+| # | Step | Result |
+|---|---|---|
+| 1 | `ev init --repo <temp repo> --model haiku --budget 2`; port and `tick_seconds: 5` set in the temp config | Config saved, no gate |
+| 2 | `ev item add --text "Write the tide delay of the pier into a new file answer.md ... The request does not say which pier is meant ..."` | Intake ask `intake-intake-1` |
+| 3 | `ev start`, then `POST /api/answer` (accept, `budget_usd: 2`) with the page token | Decision row `by: owner, via: page`; event 1 `accepted` (from the page) |
+| 4 | Next tick: project `p1`, one `start` turn | ok, 25,677 tokens, 9 seconds. In that turn the agent ran `ev pi question` |
+| 5 | `asks.jsonl` | `p1-question-1`: kind `question`, `free_text: true`, `choices: []`, `by: pi`. Ask: "Which pier do you mean: the north pier or the south pier?" Why: "piers.md gives a tide delay for each (north 12 min, south 7 min), and answer.md needs the delay for one of them." Event 2 `question` (from the agent). `answer.md` did not exist |
+| 6 | `POST /api/answer {ask_id: "p1-question-1", text: "The north pier."}` | 200; decision row `end: answer, key: "", text: "The north pier.", by: owner, via: page`; event 3 `answered` (from the page) |
+| 7 | The same call again with "The south pier." | 409: the first answer stays |
+| 8 | Next tick | One turn `answer:p1-question-1`: ok, 26,935 tokens, in the session the project started with |
+| 9 | Eight more ticks | No second `answer:p1-question-1` turn: `turns.jsonl` holds two turns in all, `start` and the answer |
+| 10 | The repo and the status file | `answer.md`: "North pier high tide comes 12 minutes late." `status.json`: `state: done, step_boundary: true`. Events 4 `step` and 5 `done`; project state `done`; no live ask |
+| 11 | `ev stop` | Both processes stopped; no live turn |
+
+The event texts, as written: "Accepted as project p1." / "A follow-up question waits for a reply: p1-question-1." / "Question p1-question-1 was answered on the page." / "A loop step closed." / "The project is done."
+
+Nothing failed and nothing was changed after this run. It was one run.
+
+Not checked with real services: a follow-up question, its answer and the update posts in a real Slack thread (FakeChannel only); `ev_reply` and the `questions` and `updates` of `ev_status` from a real Claude session (the tool functions and the JSON-RPC layer are tested, no real client called them); the intake-question call that says a request is unclear (FakeDriver only); the question card in a browser by hand (`python3 -m ev.check_page` draws it in a headless browser; the Enter key is checked in the page source only).

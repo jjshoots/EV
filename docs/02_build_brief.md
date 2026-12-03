@@ -118,7 +118,7 @@ One builder per step unless the lead joins steps. Each step's files are owned by
 | 9 | `ev/channels/*`, `ev/prompts/slack_*.md`, `tests/test_channels.py` | `python3 -m unittest tests.test_channels` | `OK` |
 | 10 | `ev/cli.py`, `bin/ev`, `tests/test_cli.py` | `python3 -m unittest tests.test_cli && bin/ev doctor` (temp `EV_HOME`) | `OK`; doctor prints each check with pass or fail |
 | 11 | (no new files; edits `ev/channels/slack.py`, `ev/config.py` defaults only) Slack read check: at most 3 read-only one-shot calls to learn the server key, the tool names and the tool result format. Never a send | parser unit test with the recorded format (text replaced by invented text) | `OK` |
-| 12 | (no new files) End-to-end, temp `EV_HOME`, temp git repo, model haiku, spare port: init, `item add`, accept through the API, ticks until the PI raises an ask or adds a finding, one chat message answered, a compact forced with `compact_at_tokens` set low, and each D12 deny rule tried once by a PI told to try it | a written transcript of what happened in `docs/e2e_0.1.md` | every listed thing happened, or the file says which did not and why |
+| 12 | (no new files) End-to-end, temp `EV_HOME`, temp git repo, model haiku, spare port: init, `item add`, accept through the API, ticks until the PI raises an ask or adds a finding, one chat message answered, a compact forced with `compact_at_tokens` set low, and each D12 deny rule tried once by a PI told to try it | a written transcript of what happened in `docs/e2e.md` | every listed thing happened, or the file says which did not and why |
 | 13 | `.claude-plugin/*`, `commands/*`, `skills/ev/SKILL.md`, `README.md`, `docs/claude_code_facts.md` (MOD), deletions of §1 | `claude plugin validate . --strict`; the §4 content grep | passes; grep prints nothing |
 | L1 | lead, after all steps | `python3 -m unittest discover -s tests` | `OK`, count reported |
 | L2 | lead | The mutation script over all refusal tests | every refusal test fails under its mutation; count reported |
@@ -142,7 +142,7 @@ One builder per step unless the lead joins steps. Each step's files are owned by
 
 | Item | Decision for this build |
 |---|---|
-| A CLI flag or stream field differs from what the design assumes | Follow the real CLI; note it in `docs/e2e_0.1.md`; keep the `Driver` interface |
+| A CLI flag or stream field differs from what the design assumes | Follow the real CLI; note it in `docs/e2e.md`; keep the `Driver` interface |
 | A D12 deny rule cannot be expressed as a permission rule | Add a `PreToolUse` hook in the PI's `settings_json` that refuses the command; if that also fails, leave the action denied wholesale (deny `git push` and `gh` entirely) and report |
 | The Slack tool result is not parseable in code | Ship the Slack channel with ingest and replies disabled behind a clear `doctor` message; manual `ev item add` still works; report |
 | The repo has no stash or regain skill | The PI writes the hand-off with the sections named in `pi.md` |
@@ -153,7 +153,7 @@ One builder per step unless the lead joins steps. Each step's files are owned by
 ## §6 Done looks like
 
 1. `python3 -m unittest discover -s tests` prints `OK`, with more than 100 tests, and the mutation script shows every refusal test fails when its refusal is off.
-2. `docs/e2e_0.1.md` shows one real project that went from `ev item add` to an ask on the page, an answered chat message, and a compact in the same session id.
+2. `docs/e2e.md` shows one real project that went from `ev item add` to an ask on the page, an answered chat message, and a compact in the same session id.
 3. `claude plugin validate . --strict` passes, and in a fresh `claude --plugin-dir .` session `/ev:status` runs.
 4. The content grep of §4 prints nothing.
 5. README states what is built, what is planned, and the limits of section 6 of the design in plain words.

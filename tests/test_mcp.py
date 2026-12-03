@@ -1,5 +1,5 @@
-"""Tests of ev/mcp.py: the JSON-RPC handshake, the four tools, each refusal, and the rule that no tool writes
-a decision. No real client and no model call: messages go through handle_line, tools through call_tool."""
+"""Tests of ev/mcp.py: the JSON-RPC handshake, the five tools, each refusal, and the rule that no tool writes
+a decision (ev_reply answers a follow-up question only; tests/test_followups.py). No real client and no model call: messages go through handle_line, tools through call_tool."""
 import io
 import json
 import os
@@ -16,7 +16,7 @@ ROOT = Path(__file__).resolve().parent.parent
 QUESTION = "Is the north pier tide table still right after the dredging?"
 WHY = "The harbour office asked. The last check is two years old."
 SESSION = "0a1b2c3d-0000-4000-8000-00000000abcd"
-NAMES = ["ev_request", "ev_status", "ev_findings", "ev_asks"]
+NAMES = ["ev_request", "ev_status", "ev_reply", "ev_findings", "ev_asks"]
 
 
 class InlinePool:
@@ -112,7 +112,7 @@ class Protocol(McpCase):
     def test_ping(self) -> None:
         self.assertEqual(self.rpc("ping", message_id="a"), {"jsonrpc": "2.0", "id": "a", "result": {}})
 
-    def test_tools_list_is_exactly_the_four_tools(self) -> None:
+    def test_tools_list_is_exactly_the_five_tools(self) -> None:
         tools = self.rpc("tools/list")["result"]["tools"]
         self.assertEqual([t["name"] for t in tools], NAMES)
         self.assertEqual(list(mcp.TOOLS), NAMES)
@@ -564,10 +564,10 @@ class Asks(McpCase):
 
 
 class NoWriteTools(McpCase):
-    WRITERS = ("end_ask", "accept(", "spend.add", "add_chat", "set_chat", "set_project", "add_finding",
+    WRITERS = ("rows.end_ask", "accept(", "spend.add", "add_chat", "set_chat", "set_project", "add_finding",
                "add_feedback", "asks.add", "add_ask", "rows.append", "write_json", "config.save")
 
-    def test_the_tool_list_is_exactly_the_four(self) -> None:
+    def test_the_tool_list_is_exactly_the_five(self) -> None:
         self.assertEqual(list(mcp.TOOLS), NAMES)
         self.assertEqual([t["name"] for t in self.rpc("tools/list")["result"]["tools"]], NAMES)
 
@@ -577,6 +577,9 @@ class NoWriteTools(McpCase):
         for name in self.WRITERS:
             self.assertNotIn(name, code, name)
         self.assertEqual(code.count("add_item_with_intake("), 1)
+        self.assertEqual(code.count("end_ask("), 1)
+        reply = code.split("def tool_reply(", 1)[1].split("\ndef ", 1)[0]
+        self.assertIn("items.end_ask(", reply)
         for module in ("runner", "driver", "server", "floor", "channels"):
             self.assertNotRegex(code, rf"import[^\n]*\b{module}\b")
 

@@ -10,6 +10,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import redirect_stdout
 from unittest import mock
 
+import ev
 from ev import asks, config, driver as driver_module, items, paths, rows, runner
 from ev.channels import FakeChannel, Item, Reply
 from ev.driver import FakeDriver, Turn
@@ -93,7 +94,7 @@ class RunnerCase(EvCase):
         return [a for a in pool if a["project"] == project and a["kind"] == kind]
 
     def pi_ask(self, project: str = "p1") -> dict:
-        status, row = asks.add(good_ask(project=project))
+        status, row = items.raise_ask(good_ask(project=project), items.AGENT)
         self.assertEqual(status, 200, row)
         return row
 
@@ -680,11 +681,41 @@ class Channels(RunnerCase):
         rows.end_ask(intake["id"], "answer", "accept", "", by="owner", via="page")
         self.tick(fake, [channel])
         ask = self.pi_ask()
-        rows.end_ask(ask["id"], "answer", "Close", "", by="owner", via="page")
+        items.end_ask(ask["id"], "answer", "Close", "", by="owner", via="page")
         self.tick(fake, [channel])
         self.tick(fake, [channel])
         answered = [t for _thread, t in channel.sent if "answered on the page" in t]
         self.assertEqual(len(answered), 1)
+
+    def accepted_channel(self, script=()) -> tuple[FakeChannel, FakeDriver]:
+        """A posting channel whose item 1700.01 is accepted on the page; p1 waits on a live ask."""
+        channel = self.channel(post=True, item_list=[channel_item(1)])
+        fake = FakeDriver(self.cfg, [self.status_turn("waiting"), *script])
+        self.tick(fake, [channel])
+        intake = [a for a in rows.read_all()[0] if a["kind"] == "intake"][0]
+        rows.end_ask(intake["id"], "answer", "accept", "", by="owner", via="page")
+        self.tick(fake, [channel])
+        self.pi_ask()
+        return channel, fake
+
+    def test_agent_chat_answer_is_posted_once_in_the_thread(self) -> None:
+        channel, fake = self.accepted_channel([Turn(ok=True, text="Span 1 is within the limit.")])
+        channel.replies += [Reply(gate="slack:tides", thread="1700.01", ref="1700.20", author_id=OWNER,
+                                  author="Sam", text="How is span 1?", at=""),
+                            Reply(gate="slack:tides", thread="1700.01", ref="1700.21", author_id="U0002",
+                                  author="Kim", text="How is span 2?", at="")]
+        self.tick(fake, [channel])
+        self.tick(fake, [channel])
+        chat = [(thread, t) for thread, t in channel.sent if t.startswith("Agent reply:")]
+        self.assertEqual(len(chat), 1)
+        self.assertEqual(chat[0][0], "1700.01")
+        self.assertIn("Span 1 is within the limit.", chat[0][1])
+        self.assertTrue(chat[0][1].endswith(f"Posted by EV {ev.version()}"))
+        prompts = [c["prompt"] for c in fake.calls if c["purpose"].startswith("chat:")]
+        self.assertEqual(len(prompts), 1)
+        self.assertIn("quote no source lines", prompts[0])
+        self.assertNotIn("span 2", prompts[0])
+        self.assertEqual([f["text"] for f in items.feedback()], ["How is span 2?"])
 
 
 if __name__ == "__main__":

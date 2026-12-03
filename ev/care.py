@@ -136,7 +136,7 @@ def _send(project_row: dict, driver, cfg: dict, prompt: str, purpose: str):
 def _stop(project: str, ask: str, why_now: str) -> None:
     """One `care` interrupt ask (keyed by project and kind), then the care field back to "".
     When the ask cannot be written, log it and leave the care field: the next step tries again."""
-    status, body = asks.add_once(asks.runner_ask(project, "care", ask, why_now))
+    status, body = items.raise_ask(asks.runner_ask(project, "care", ask, why_now), items.RUNNER, once=True)
     if status != 200:
         log.error("care ask of project %s not written (%s): %s", project, status, body.get("error", body))
         return

@@ -60,6 +60,10 @@ def findings() -> Path:
     return home() / "findings.jsonl"
 
 
+def events() -> Path:
+    return home() / "events.jsonl"
+
+
 def picks() -> Path:
     return home() / "picks.jsonl"
 

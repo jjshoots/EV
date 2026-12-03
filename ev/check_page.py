@@ -213,6 +213,26 @@ def check_scene(browser: str) -> None:
         expect('id="pick"' not in body(dom), "intake card: no pick line")
         expect('id="chat"' not in body(dom), "intake card: no chat")
 
+        status, question = items.raise_ask(asks.question_ask(
+            project["id"], "Which pier does the request mean: north or south?",
+            "The two piers have different gauges.", "pi"), items.AGENT)
+        assert status == 200, question
+        dom = dump(browser, scene.port, f"ask={question['id']}")
+        expect('id="question-card"' in dom and "Which pier does the request mean: north or south?" in dom,
+               "question card: the question")
+        expect("Why: </b>The two piers have different gauges." in dom, "question card: the why")
+        expect(bool(re.search(r'<textarea id="reply"', dom)) and bool(re.search(r'<button[^>]*id="record"', dom)),
+               "question card: a reply box and Record")
+        expect('id="reason"' not in body(dom) and 'id="choices"' not in body(dom),
+               "question card: no reason box and no choices")
+        status, intake_question = items.raise_ask(asks.question_ask(
+            "intake", "Which year of tide tables?", "The tables change each year.", "runner",
+            item_id=intake["item_id"]), items.RUNNER)
+        assert status == 200, intake_question
+        dom = dump(browser, scene.port, f"ask={intake_question['id']}")
+        expect("Which year of tide tables?" in dom and 'id="chat"' not in body(dom),
+               "question card of an item that is not accepted: the question, no chat")
+
         rows.write_json(paths.heartbeat(), {"at": rows.now(), "tick": 1, "pid": 1})
         rows.append(paths.agent_sessions(), {"session_id": project["session_id"], "project": project["id"],
                                              "purpose": "start", "at": rows.now()})
@@ -222,6 +242,12 @@ def check_scene(browser: str) -> None:
         expect("No agent yet" not in words(body(dom)) and bool(chip("state queued", "queued").search(dom)),
                "with a session the chat is open and shows a queued message")
         expect("Why the north pier first?" in dom, "the chat message shows")
+        items.add_event("", project["id"], "chat", "Reply in Slack from Robin.", ITEM["gate"], "reply:1700.09")
+        items.add_event("", project["id"], "chat", items.CHAT_MIRROR, items.PAGE)
+        dom = dump(browser, scene.port, f"ask={planned['id']}&chat")
+        expect(bool(re.search(r'<li class="cm-ev"[^>]*>\s*<span class="chip src"[^>]*><span class="t">Slack<', dom))
+               and "Reply in Slack from Robin." in dom, "the chat shows an event line with the surface it came from")
+        expect(items.CHAT_MIRROR not in dom, "an event that came from the page is no line on the page")
 
         dom = dump(browser, scene.port, "answers")
         expect(not is_hidden(dom, "answersview") and "<h1>Answers</h1>" in dom, "the answers view opens (key a)")
@@ -235,7 +261,7 @@ def check_scene(browser: str) -> None:
         with paths.asks().open("a") as out:
             out.write("{not json\n")
         dom = dump(browser, scene.port)
-        expect("Cannot tell what needs you: asks.jsonl line 6" in dom, "the bad-line state names the file and the line")
+        expect("Cannot tell what needs you: asks.jsonl line 8" in dom, "the bad-line state names the file and the line")
         expect("Nothing in the asks" not in body(dom) and is_hidden(dom, "app"), "the bad-line state shows no empty state")
 
     print("No ask:")

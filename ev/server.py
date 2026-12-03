@@ -1,12 +1,14 @@
 """The page server: a small local HTTP server on this machine only.
 
 It serves two files (queue.html and tokens.css; no folder listing) and three calls:
-  GET  /api/state[?project=<id>]  the live asks, picks, projects, findings, chat, runner, config, spend, answers
+  GET  /api/state[?project=<id>]  the live asks, picks, projects, findings, chat and the events of other
+                                  surfaces, runner, config, spend, answers
   POST /api/answer  {ask_id, key, reason, budget_usd?, repo?}: the owner's answer to one live ask. Final.
+                    {ask_id, text}: the owner's reply to a follow-up question (an ask of kind `question`).
   POST /api/chat    {project, text}: one owner chat message to a project's PI (queued).
 Every request passes trusted() first. Every POST also needs the page token in the header X-EV-Token.
 The token is made at start, kept in a 0600 file, and placed in the served page.
-The server writes only through rows.end_ask and items.add_chat.
+The server writes only through items.end_ask (rows.end_ask and its event), items.add_chat and items.add_event.
 """
 import hmac
 import json
@@ -118,6 +120,8 @@ def _answers(found: list[dict], decisions: list[dict]) -> list[dict]:
                "reason": row.get("reason", ""), "at": row.get("at", "")}
         if row.get("by") == "person":
             one["author"] = row.get("author", "")
+        if "text" in row:
+            one["text"] = row["text"]
         if "budget_usd" in row:
             one["budget_usd"] = row["budget_usd"]
         if row.get("repo"):
@@ -159,7 +163,10 @@ def current_state(project: str = "") -> dict:
     live.sort(key=lambda a: (a["level"] != "interrupt", -cost_rank(a), a["at"]))
     pick_rows, _ = rows.read_rows(paths.picks(), ("ask_id",))
     picks = rows.latest(pick_rows, "ask_id")
+    refreshed = {i["id"]: i["question"] for i in items.items() if i.get("question")}
     for one in live:
+        if one.get("kind") == asks.INTAKE and one.get("item_id") in refreshed:
+            one["question"] = refreshed[one["item_id"]]
         repo = asks.project_repo(one.get("project", ""))
         for item in one.get("rests_on") or []:
             if isinstance(item, dict) and item.get("type") == "claim":
@@ -173,11 +180,15 @@ def current_state(project: str = "") -> dict:
                  "has_session": p.get("session_id") in sessions, "repo_name": repo_name(p.get("repo"))}
                 for p in project_rows.values()]
     chat: list = []
+    events: list = []
     if project in project_rows:
         try:
             chat = items.chat(project)
         except ValueError:
             chat = []
+        # What happened on the other surfaces of this project; an event that came from the page is not news here.
+        events = [{"id": e["id"], "kind": e["kind"], "text": e["text"], "from": items.surface_name(e["surface"]),
+                   "at": e["at"]} for e in items.events(project=project) if e["surface"] != items.PAGE]
     spend_rows, bad_spend = rows.read_rows(paths.spend(), spend.SPEND_NEED)
     gates = [{"kind": g.get("kind", ""), "channel": g.get("channel", ""), "post": bool(g.get("post"))}
              for g in cfg.get("gates", []) if isinstance(g, dict)]
@@ -188,6 +199,7 @@ def current_state(project: str = "") -> dict:
         "projects": projects,
         "findings": list(reversed(items.findings())),
         "chat": chat,
+        "events": events,
         "chat_project": project,
         "runner": runner_state(cfg),
         "config": {"gates": gates, "repos": [repo_name(r) for r in cfg.get("repos", [])],
@@ -227,8 +239,9 @@ def answer(body: dict) -> tuple[int, dict]:
             return 400, {"error": why or "repo: cannot be resolved."}
         if given:
             extra["repo"] = str(repo)
-    return rows.end_ask(ask_id, "answer", key, str(body.get("reason", "")), by="owner", via="page",
-                        extra=extra or None)
+    text = body.get("text", "")
+    return items.end_ask(ask_id, "answer", key, str(body.get("reason", "")), by="owner", via=items.PAGE,
+                         extra=extra or None, text=text if isinstance(text, str) else "")
 
 
 def chat(body: dict) -> tuple[int, dict]:
@@ -240,9 +253,11 @@ def chat(body: dict) -> tuple[int, dict]:
     if row.get("session_id") not in session_ids():
         return 409, {"error": "No agent yet."}
     try:
-        return 200, items.add_chat(project, "owner", str(body.get("text", "")))
+        message = items.add_chat(project, "owner", str(body.get("text", "")), via=items.PAGE)
     except ValueError as error:
         return 400, {"error": str(error)}
+    items.add_event("", project, "chat", items.CHAT_MIRROR, items.PAGE)
+    return 200, message
 
 
 class Handler(BaseHTTPRequestHandler):

@@ -155,6 +155,25 @@ class Strict(ServerCase):
             raise ValueError(f"{word} is not JSON")
         return json.loads(text, parse_constant=refuse)
 
+    def test_a_follow_up_question_is_answered_with_a_text_through_the_page_call(self) -> None:
+        status, ask = items.raise_ask(ask_rows.question_ask(self.project["id"], "Which span is meant?",
+                                                            "The spans have different limits.", "pi"), items.AGENT)
+        self.assertEqual(status, 200, ask)
+        card = next(a for a in self.state()["asks"] if a["id"] == ask["id"])
+        self.assertEqual((card["kind"], card["free_text"], card["choices"]), ("question", True, []))
+        self.assertEqual(self.post({"ask_id": ask["id"], "text": "The east span."}, X_EV_Token=None)[0], 403)
+        self.assertEqual(self.post({"ask_id": ask["id"], "key": "east"})[0], 400)
+        self.assertEqual(self.post({"ask_id": ask["id"], "text": ["east"]})[0], 400)
+        status, text = self.post({"ask_id": ask["id"], "text": "The east span.", "by": "pi", "via": "claude"})
+        self.assertEqual(status, 200, text)
+        row = self.decisions()[-1]
+        self.assertEqual((row["ask_id"], row["by"], row["via"], row["key"], row["text"]),
+                         (ask["id"], "owner", "page", "", "The east span."))
+        status, text = self.post({"ask_id": ask["id"], "text": "The west span."})
+        self.assertEqual((status, json.loads(text)["first"]["text"]), (409, "The east span."))
+        self.assertNotIn(ask["id"], [a["id"] for a in self.state()["asks"]])
+        self.assertEqual([e["kind"] for e in items.events(project=self.project["id"])], ["question", "answered"])
+
     def test_body_that_is_not_an_object(self) -> None:
         for body in (b"[1]", b'"accept"', b"7"):
             status, text = self.post(body)
