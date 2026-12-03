@@ -1,0 +1,720 @@
+"""The PreToolUse guard for a PI's Bash tool (ruling D12).
+
+A PI may push a branch that is not the default branch and open a pull request. It may not push to
+the default branch, force push, delete a remote branch, merge, release, run a workflow, write
+through `gh api`, or deploy. The guard reads the command in code and fails closed by shape: when
+the text names a risky word (`push`, `gh`, or a deploy command) and any part of it is a shape the
+guard cannot read word for word (an expansion, a glob, a quoted command name, a command that runs
+other commands, an unknown command that names the risky word), the command is refused.
+
+Accepted limit: interpreters and build tools (`python`, `node`, `make`, `npm`, ...) are allowed even
+when an argument holds the word push, because research work must run code. A script can still run
+`git push` inside; the deny rules and this guard only see the command line.
+
+Standard library only; the deploy list comes in as an argument.
+"""
+import json
+import os
+import re
+import shlex
+import subprocess
+from pathlib import Path
+
+_OPS = ";&|()<>\n"
+_KEYWORDS = {"{", "}", "!", "if", "then", "else", "elif", "do", "while", "until", "fi", "done"}
+_NOT_GLOBS = {"{", "}", "[", "]", "[[", "]]"}
+_SHELLS = {"sh", "bash", "zsh", "dash", "ksh", "fish"}
+_ASSIGN = re.compile(r"([A-Za-z_][A-Za-z0-9_]*)\+?=")
+_DECLARE = {"export", "declare", "typeset", "readonly", "local"}
+_DEFAULTS = {"main", "master"}
+_EXEC_HEADS = {"xargs", "parallel", "watch", "caffeinate", "script", "source", ".", "eval"}
+_FIND_EXEC = {"-exec", "-execdir", "-ok", "-okdir"}
+_READ_ONLY = {
+    "grep", "rg", "cat", "ls", "head", "tail", "wc", "less", "echo", "printf", "true", "false", "test", "[",
+    "[[", "pwd", "which", "type", "diff", "sort", "uniq", "cut", "tr", "jq", "mkdir", "touch", "cp", "mv",
+    "rm", "stat", "file", "basename", "dirname", "realpath", "date", "sleep", "tee",
+    "python", "python3", "node", "pytest", "make", "npm", "pnpm", "yarn", "uv", "cargo", "go",
+}
+_INTERPRETER = re.compile(r"python3?(\.\d+)?")
+_WRAPPERS = {
+    "sudo": ({"-u", "-g", "-h", "-p", "-C", "-D", "-r", "-t", "-U", "-T", "--user", "--group", "--host",
+              "--prompt", "--chdir", "--role", "--type", "--other-user", "--command-timeout"}, 0),
+    "command": (set(), 0),
+    "time": (set(), 0),
+    "exec": ({"-a"}, 0),
+    "nice": ({"-n", "--adjustment"}, 0),
+    "timeout": ({"-s", "-k", "--signal", "--kill-after"}, 1),
+    "stdbuf": ({"-i", "-o", "-e", "--input", "--output", "--error"}, 0),
+}
+_GIT_KNOWN = {
+    "add", "am", "annotate", "apply", "archive", "bisect", "blame", "branch", "bundle", "cat-file",
+    "check-ignore", "checkout", "cherry", "cherry-pick", "clean", "clone", "commit", "config", "describe",
+    "diff", "difftool", "fetch", "for-each-ref", "format-patch", "fsck", "gc", "grep", "help", "init",
+    "log", "ls-files", "ls-remote", "ls-tree", "merge", "merge-base", "mv", "notes", "pull", "push",
+    "range-diff", "rebase", "reflog", "remote", "reset", "restore", "rev-list", "rev-parse", "revert",
+    "rm", "shortlog", "show", "show-ref", "sparse-checkout", "stash", "status", "submodule", "switch",
+    "symbolic-ref", "tag", "update-index", "update-ref", "version", "worktree", "lfs",
+}
+_GIT_KEEPS_BRANCH = {
+    "add", "annotate", "blame", "cat-file", "check-ignore", "cherry", "cherry-pick", "clean", "commit",
+    "config", "describe", "diff", "fetch", "for-each-ref", "grep", "help", "log", "ls-files", "ls-remote",
+    "ls-tree", "merge", "merge-base", "mv", "notes", "pull", "push", "range-diff", "reflog", "remote",
+    "reset", "restore", "rev-list", "rev-parse", "revert", "rm", "shortlog", "show", "show-ref", "stash",
+    "status", "tag", "version", "lfs",
+}
+_PROTECTED_KEY = re.compile(r"(alias\..+|remote\..+\.(push|mirror)|push\.default|branch\..+\.merge)", re.I)
+_PUSH_LONG_OK = {"--set-upstream", "--tags", "--follow-tags", "--verbose", "--quiet", "--progress", "--dry-run",
+                 "--porcelain", "--atomic", "--push-option", "--recurse-submodules", "--no-recurse-submodules",
+                 "--thin", "--no-thin"}
+_PUSH_SHORT_OK = set("uvqn46o")
+_FORCE_OPTS = ("--force", "--force-with-lease", "--force-if-includes")
+_DELETE_OPTS = ("--delete", "--mirror", "--all", "--branches", "--prune")
+_GH_KNOWN = {
+    "agent-task", "alias", "api", "attestation", "auth", "browse", "cache", "codespace", "completion",
+    "config", "copilot", "extension", "gist", "gpg-key", "help", "issue", "label", "org", "pr", "preview",
+    "project", "release", "repo", "ruleset", "run", "search", "secret", "ssh-key", "status", "variable",
+    "version", "workflow",
+}
+_RUNNERS = (("npx",), ("bunx",), ("pnpm", "dlx"), ("pnpm", "exec"), ("yarn", "dlx"), ("yarn", "exec"),
+            ("npm", "exec"))
+_VALUE_GLOBALS = {"-n", "--namespace", "--context", "--kubeconfig", "-chdir", "--prefix", "-C", "--project",
+                  "--region", "--profile"}
+
+UNSAFE = "EV: cannot read this command safely and it may push, call gh or deploy; split it into plain commands."
+DEFAULT_PUSH = "EV: a push to the default branch needs an ask."
+FORCE_PUSH = "EV: a force push needs an ask."
+DELETE_PUSH = "EV: deleting a remote branch, a mirror push or an all-branches push needs an ask."
+PUSH_OPTION = "EV: this push option is not on the allowed list; it needs an ask."
+UNKNOWN_BRANCH = "EV: a push whose target branch cannot be read needs an ask."
+CONFIG = "EV: changing git settings or refs that decide where a push goes needs an ask."
+PR_MERGE = "EV: merging a pull request needs an ask."
+RELEASE = "EV: a gh release needs an ask."
+WORKFLOW = "EV: running a workflow needs an ask."
+API_WRITE = "EV: a gh api call with a write method needs an ask."
+GH_UNKNOWN = "EV: an unknown gh command (an alias or extension) cannot be read safely; use the plain gh command."
+DEPLOY = "EV: a deploy command needs an ask."
+
+
+class _Refuse(Exception):
+    """Carries a refusal sentence out of the parse."""
+
+
+class _Word:
+    """One shell word: its value after quote removal, its raw text, and how it was written."""
+
+    __slots__ = ("value", "raw", "plain", "glob")
+
+    def __init__(self, value: str, raw: str, plain: bool = True, glob: bool = False):
+        self.value, self.raw, self.plain, self.glob = value, raw, plain, glob
+
+
+def _base(word: str) -> str:
+    return os.path.basename(word)
+
+
+def _mentions_risk(text: str, deploy: list[str]) -> bool:
+    """True when text names push (anywhere), gh (as a word) or a deploy command's first word.
+
+    Quotes and backslashes are removed first, so `pu''sh` counts as push."""
+    for form in (text, re.sub(r"[\\'\"]", "", text.replace("\\\n", ""))):
+        low = form.lower()
+        if "push" in low:
+            return True
+        words = set(re.findall(r"[a-z0-9_.-]+", low))
+        if "gh" in words or any(entry.split() and _base(entry.split()[0]).lower() in words for entry in deploy):
+            return True
+    return False
+
+
+def _unreadable(text: str) -> bool:
+    return bool(re.search(r"\$|`|<<|<\(|>\(", text)) or bool(re.search(r"(^|[\s;&|(])eval\b", text))
+
+
+def _lex(text: str) -> list:
+    """Operators as str, words as _Word. ValueError on an unterminated quote or a trailing backslash."""
+    out: list = []
+    i, n = 0, len(text)
+    while i < n:
+        ch = text[i]
+        if ch in " \t\r":
+            i += 1
+            continue
+        if ch in _OPS:
+            j = i
+            while j < n and text[j] in _OPS:
+                j += 1
+            out.append(text[i:j])
+            i = j
+            continue
+        start, value, plain, glob = i, [], True, False
+        while i < n and text[i] not in " \t\r" and text[i] not in _OPS:
+            ch = text[i]
+            if ch == "\\":
+                if i + 1 >= n:
+                    raise ValueError("trailing backslash")
+                if text[i + 1] != "\n":
+                    value.append(text[i + 1])
+                plain = False
+                i += 2
+            elif ch == "'":
+                end = text.find("'", i + 1)
+                if end < 0:
+                    raise ValueError("unterminated quote")
+                value.append(text[i + 1:end])
+                plain = False
+                i = end + 1
+            elif ch == '"':
+                j = i + 1
+                while True:
+                    if j >= n:
+                        raise ValueError("unterminated quote")
+                    if text[j] == '"':
+                        break
+                    if text[j] == "\\" and j + 1 < n and text[j + 1] in '"\\$`\n':
+                        if text[j + 1] != "\n":
+                            value.append(text[j + 1])
+                        j += 2
+                        continue
+                    value.append(text[j])
+                    j += 1
+                plain = False
+                i = j + 1
+            else:
+                if ch in "*?[]{}" or (ch == "=" and i == start):
+                    glob = True
+                value.append(ch)
+                i += 1
+        raw = text[start:i]
+        out.append(_Word("".join(value), raw, plain, glob and raw not in _NOT_GLOBS))
+    return out
+
+
+def _simple_commands(text: str) -> list[list[_Word]]:
+    """Split text into simple commands, dropping redirections. ValueError when it cannot be read."""
+    commands: list[list[_Word]] = []
+    current: list[_Word] = []
+    tokens = _lex(text)
+    i = 0
+    while i < len(tokens):
+        tok = tokens[i]
+        if isinstance(tok, str):
+            if "<" in tok or ">" in tok:
+                if current and current[-1].value.isdigit():
+                    current.pop()
+                i += 2
+                continue
+            if current:
+                commands.append(current)
+            current = []
+            i += 1
+            continue
+        current.append(tok)
+        i += 1
+    if current:
+        commands.append(current)
+    return commands
+
+
+def _git(cwd: Path | None, *args: str) -> str | None:
+    """Stdout of a read-only git command, stripped; None when it fails."""
+    if cwd is None:
+        return None
+    env = dict(os.environ, GIT_OPTIONAL_LOCKS="0")
+    try:
+        done = subprocess.run(["git", *args], cwd=str(cwd), capture_output=True, text=True, timeout=10,
+                              stdin=subprocess.DEVNULL, env=env)
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return None
+    if done.returncode != 0:
+        return None
+    return done.stdout.strip()
+
+
+def _is_default(dst: str, defaults: set[str]) -> bool:
+    """True when a push destination is, or could resolve to, a default branch."""
+    name = re.sub(r"/+", "/", dst).strip("/")
+    name = name.removeprefix("refs/heads/").removeprefix("heads/")
+    names = {d.lower() for d in defaults}
+    low = name.lower()
+    return low in names or low.rsplit("/", 1)[-1] in names
+
+
+def _subsequence(needle: list[str], hay: list[str]) -> bool:
+    it = iter(hay)
+    return all(any(word == want for word in it) for want in needle)
+
+
+def _non_option(words: list[str]) -> list[str]:
+    out, i = [], 0
+    while i < len(words):
+        word = words[i]
+        if word.startswith("-"):
+            i += 2 if word in _VALUE_GLOBALS else 1
+            continue
+        out.append(word)
+        i += 1
+    return out
+
+
+class _Reader:
+    def __init__(self, cwd: Path | None, deploy: list[str]):
+        self.cwd = cwd
+        self.deploy = [entry.split() for entry in deploy if entry.split()]
+        self.deploy_raw = list(deploy)
+        self.depth = 0
+        self.risky: bool | None = None
+        self.branch_changed = False
+
+    def unsafe_if_risky(self) -> None:
+        if self.risky:
+            raise _Refuse(UNSAFE)
+
+    def text(self, text: str) -> None:
+        if self.risky is None:
+            self.risky = _mentions_risk(text, self.deploy_raw)
+        if "\\\n" in text or _unreadable(text):
+            self.unsafe_if_risky()
+            return
+        try:
+            commands = _simple_commands(text)
+        except ValueError:
+            self.unsafe_if_risky()
+            return
+        for words in commands:
+            self.command(words)
+
+    def command(self, words: list[_Word]) -> None:
+        while words:
+            first = words[0]
+            if first.plain and first.value in _KEYWORDS:
+                words = words[1:]
+                continue
+            match = _ASSIGN.match(first.raw)
+            if match:
+                if match.group(1).upper().startswith("GIT_"):
+                    self.unsafe_if_risky()
+                words = words[1:]
+                continue
+            break
+        if not words:
+            return
+        head = words[0]
+        if head.glob:
+            raise _Refuse(UNSAFE)
+        if not head.plain:
+            self.unsafe_if_risky()
+        name = _base(head.value)
+        values = [w.value for w in words]
+        self.deploy_check(values)
+        if name in _DECLARE:
+            if any(v.upper().startswith("GIT_") for v in values[1:]):
+                self.unsafe_if_risky()
+            return
+        if name in _WRAPPERS or name in ("env", "nohup"):
+            self.wrapper(name, words)
+            return
+        if name in ("cd", "pushd"):
+            self.cd(values[1:])
+            return
+        if name in _SHELLS:
+            self.shell(words)
+            return
+        if name == "git":
+            self.git(words[1:], self.cwd, 0)
+            return
+        if name == "gh":
+            self.gh(words[1:])
+            return
+        if name in _EXEC_HEADS or (name == "find" and _FIND_EXEC & set(values)):
+            self.unsafe_if_risky()
+            return
+        if name == "find" or (name == "sed" and "-n" in values and not any(v.startswith("-i") for v in values)):
+            return
+        if name in _READ_ONLY or _INTERPRETER.fullmatch(name):
+            return
+        later = words[1:]
+        if any(w.glob for w in later) or _mentions_risk(" ".join(w.raw + " " + w.value for w in later),
+                                                         self.deploy_raw):
+            self.unsafe_if_risky()
+
+    def wrapper(self, name: str, words: list[_Word]) -> None:
+        """Strip a wrapper and its options, then read the command it runs."""
+        values = [w.value for w in words]
+        if name == "command" and any(v in ("-v", "-V") for v in values[1:2]):
+            return
+        value_opts, skip = _WRAPPERS.get(name, (set(), 0))
+        i = 1
+        while i < len(words):
+            word = values[i]
+            if word == "--":
+                i += 1
+                break
+            if not word.startswith("-") or word == "-":
+                if name == "env" and _ASSIGN.match(words[i].raw):
+                    if _ASSIGN.match(words[i].raw).group(1).upper().startswith("GIT_"):
+                        self.unsafe_if_risky()
+                    i += 1
+                    continue
+                break
+            if name == "nohup":
+                self.unsafe_if_risky()
+            if name == "env":
+                if word in ("-S", "--split-string") or word.startswith(("-S", "--split-string=")):
+                    self.unsafe_if_risky()
+                    return
+                if word in ("-C", "--chdir") or word.startswith("--chdir="):
+                    self.cwd = None
+                if word in ("-u", "--unset", "-C", "--chdir", "-P"):
+                    i += 2
+                    continue
+                i += 1
+                continue
+            i += 2 if word in value_opts else 1
+        i += skip
+        if i < len(words):
+            self.command(words[i:])
+
+    def cd(self, args: list[str]) -> None:
+        args = [a for a in args if a not in ("-L", "-P", "--")]
+        if not args or args[0] == "-" or args[0].startswith("~") or self.cwd is None:
+            self.cwd = None
+            return
+        self.cwd = self.cwd / args[0]
+
+    def shell(self, words: list[_Word]) -> None:
+        """Read the text of `sh -c TEXT` (the -c anywhere among the options); a script or stdin is unreadable."""
+        has_c = False
+        i = 1
+        while i < len(words):
+            word = words[i].value
+            if word == "--":
+                i += 1
+                break
+            if word in ("-o", "+o", "-O", "+O", "--rcfile", "--init-file"):
+                i += 2
+                continue
+            if word[:1] in ("-", "+") and len(word) > 1:
+                if not word.startswith("--") and "c" in word[1:]:
+                    has_c = True
+                i += 1
+                continue
+            break
+        if not has_c or i >= len(words):
+            self.unsafe_if_risky()
+            return
+        self.depth += 1
+        if self.depth > 5:
+            raise _Refuse(UNSAFE)
+        self.text(words[i].value)
+        self.depth -= 1
+
+    def deploy_check(self, values: list[str]) -> None:
+        candidates = [values]
+        for runner in _RUNNERS:
+            if len(values) > len(runner) and _base(values[0]) == runner[0] and tuple(values[1:len(runner)]) == runner[1:]:
+                rest = values[len(runner):]
+                while rest and rest[0].startswith("-"):
+                    rest = rest[1:]
+                candidates.append(rest)
+        for cand in candidates:
+            if not cand:
+                continue
+            later = _non_option(cand[1:])
+            for entry in self.deploy:
+                if _base(cand[0]) == _base(entry[0]) and _subsequence(entry[1:], later):
+                    raise _Refuse(DEPLOY)
+
+    def git(self, args: list[_Word], cwd: Path | None, resolved: int) -> None:
+        extra: list[str] = []
+        i = 0
+        while i < len(args):
+            word = args[i].value
+            if args[i].glob:
+                self.unsafe_if_risky()
+            if word == "-C":
+                if i + 1 >= len(args):
+                    return
+                target = Path(args[i + 1].value)
+                if target.is_absolute():
+                    cwd = target
+                elif cwd is not None:
+                    cwd = cwd / target
+                i += 2
+            elif word == "-c":
+                if i + 1 < len(args):
+                    if _PROTECTED_KEY.fullmatch(args[i + 1].value.partition("=")[0]):
+                        raise _Refuse(CONFIG)
+                    extra += ["-c", args[i + 1].value]
+                i += 2
+            elif word.startswith("--config-env"):
+                raise _Refuse(CONFIG)
+            elif word in ("--git-dir", "--work-tree", "--namespace", "--exec-path"):
+                extra += [w.value for w in args[i:i + 2]]
+                i += 2
+            elif word.startswith("-"):
+                if word.startswith(("--git-dir=", "--work-tree=", "--namespace=")):
+                    extra.append(word)
+                i += 1
+            else:
+                break
+        if i >= len(args):
+            return
+        sub_word, rest = args[i], args[i + 1:]
+        if sub_word.glob:
+            raise _Refuse(UNSAFE)
+        if not sub_word.plain:
+            self.unsafe_if_risky()
+        sub = sub_word.value
+        values = [w.value for w in rest]
+        if sub == "push":
+            if any(w.glob for w in rest):
+                self.unsafe_if_risky()
+            self.push(values, cwd, extra)
+            return
+        if sub == "config":
+            self.git_config(values)
+        elif sub == "remote" and values[:1] == ["set-head"]:
+            raise _Refuse(CONFIG)
+        elif sub == "symbolic-ref" and (len([v for v in values if not v.startswith("-")]) >= 2
+                                        or "-d" in values or "--delete" in values):
+            raise _Refuse(CONFIG)
+        elif ((sub == "submodule" and "foreach" in values) or (sub == "bisect" and "run" in values)
+              or (sub == "rebase" and any(v in ("-x", "--exec") or v.startswith(("--exec=", "-x")) for v in values))):
+            self.unsafe_if_risky()
+        if sub in _GIT_KNOWN:
+            if sub not in _GIT_KEEPS_BRANCH:
+                self.branch_changed = True
+            return
+        self.branch_changed = True
+        alias = _git(cwd, *extra, "config", "--get", f"alias.{sub}")
+        if not alias:
+            self.unsafe_if_risky()
+            return
+        if resolved >= 1:
+            raise _Refuse(UNSAFE)
+        if alias.startswith("!"):
+            if _mentions_risk(alias, self.deploy_raw):
+                raise _Refuse(UNSAFE)
+            return
+        try:
+            words = [_Word(w, w) for w in shlex.split(alias)]
+        except ValueError:
+            raise _Refuse(UNSAFE)
+        self.git(words + rest, cwd, resolved + 1)
+
+    def git_config(self, values: list[str]) -> None:
+        """Refuse a `git config` write of a key that decides where a push goes."""
+        if not any(_PROTECTED_KEY.fullmatch(v) for v in values):
+            return
+        reads = {"--get", "--get-all", "--get-regexp", "--get-urlmatch", "--list", "-l"}
+        writes = {"--unset", "--unset-all", "--add", "--replace-all", "--rename-section", "--remove-section",
+                  "--edit", "-e"}
+        positional, i = [], 0
+        while i < len(values):
+            word = values[i]
+            if word in ("--file", "-f", "--blob", "--type", "--default", "--comment", "--value"):
+                i += 2
+                continue
+            if not word.startswith("-"):
+                positional.append(word)
+            i += 1
+        if reads & set(values) or positional[:1] in (["get"], ["list"]):
+            return
+        if len(positional) == 1 and not writes & set(values):
+            return
+        raise _Refuse(CONFIG)
+
+    def defaults(self, cwd: Path | None, extra: list[str]) -> set[str]:
+        names = set(_DEFAULTS)
+        refs = _git(cwd, *extra, "for-each-ref", "--format=%(refname) %(symref)", "refs/remotes/")
+        for line in (refs or "").splitlines():
+            ref, _, sym = line.partition(" ")
+            if ref.endswith("/HEAD") and sym:
+                prefix = ref[: -len("HEAD")]
+                if sym.startswith(prefix):
+                    names.add(sym[len(prefix):])
+        init = _git(cwd, *extra, "config", "--get", "init.defaultBranch")
+        if init:
+            names.add(init)
+        return names
+
+    def push_option(self, word: str) -> int:
+        """How many words an allowed push option takes (1 or 2); refuses any other option."""
+        if word.startswith("--"):
+            name = word.split("=", 1)[0]
+            if name in _PUSH_LONG_OK:
+                return 2 if name == "--push-option" and "=" not in word else 1
+            if any(full.startswith(name) for full in _FORCE_OPTS):
+                raise _Refuse(FORCE_PUSH)
+            if any(full.startswith(name) for full in _DELETE_OPTS):
+                raise _Refuse(DELETE_PUSH)
+            raise _Refuse(PUSH_OPTION)
+        letters = word[1:]
+        if "f" in letters:
+            raise _Refuse(FORCE_PUSH)
+        if "d" in letters:
+            raise _Refuse(DELETE_PUSH)
+        for at, letter in enumerate(letters):
+            if letter not in _PUSH_SHORT_OK:
+                raise _Refuse(PUSH_OPTION)
+            if letter == "o":
+                return 2 if at == len(letters) - 1 else 1
+        return 1
+
+    def push(self, args: list[str], cwd: Path | None, extra: list[str]) -> None:
+        positional: list[str] = []
+        tags = False
+        i = 0
+        while i < len(args):
+            word = args[i]
+            if word == "--":
+                positional += args[i + 1:]
+                break
+            if word.startswith("-") and len(word) > 1:
+                tags = tags or word == "--tags"
+                i += self.push_option(word)
+                continue
+            positional.append(word)
+            i += 1
+        remote = positional.pop(0) if positional else None
+        refspecs = positional
+        if remote and (_git(cwd, *extra, "config", "--get-all", f"remote.{remote}.push")
+                       or _git(cwd, *extra, "config", "--get", f"remote.{remote}.mirror")):
+            raise _Refuse(UNKNOWN_BRANCH)
+        defaults = self.defaults(cwd, extra)
+        for spec in refspecs:
+            if spec.startswith("+"):
+                raise _Refuse(FORCE_PUSH)
+            if "*" in spec:
+                raise _Refuse(UNKNOWN_BRANCH)
+            src, colon, dst = spec.partition(":")
+            if colon and not src:
+                raise _Refuse(DELETE_PUSH)
+            if not dst:
+                dst = src
+            if re.sub(r"/+", "/", dst).startswith("refs/tags/"):
+                continue
+            if dst in ("HEAD", "@"):
+                dst = self.current(cwd, extra)
+            if _is_default(dst, defaults):
+                raise _Refuse(DEFAULT_PUSH)
+        if refspecs or tags:
+            return
+        current = self.current(cwd, extra)
+        if current in defaults:
+            raise _Refuse(DEFAULT_PUSH)
+        if (_git(cwd, *extra, "config", "--get", "push.default") or "").lower() == "matching":
+            raise _Refuse(DEFAULT_PUSH)
+        merge = _git(cwd, *extra, "config", "--get", f"branch.{current}.merge")
+        if merge and _is_default(merge, defaults):
+            raise _Refuse(DEFAULT_PUSH)
+
+    def current(self, cwd: Path | None, extra: list[str]) -> str:
+        """The current branch; refused when it cannot be read or an earlier command may have changed it."""
+        if self.branch_changed:
+            raise _Refuse(UNKNOWN_BRANCH)
+        name = _git(cwd, *extra, "rev-parse", "--abbrev-ref", "HEAD")
+        if not name or name == "HEAD":
+            raise _Refuse(UNKNOWN_BRANCH)
+        return name
+
+    def gh(self, args: list[_Word]) -> None:
+        words: list[str] = []
+        i = 0
+        while i < len(args):
+            word = args[i].value
+            if args[i].glob:
+                self.unsafe_if_risky()
+            if word in ("-R", "--repo"):
+                i += 2
+                continue
+            if word.startswith("--repo=") or (word.startswith("-R") and not word.startswith("--")):
+                i += 1
+                continue
+            if not word.startswith("-") and not args[i].plain and len([w for w in words if not w.startswith("-")]) < 2:
+                self.unsafe_if_risky()
+            words.append(word)
+            i += 1
+        plain = [w for w in words if not w.startswith("-")]
+        if not plain:
+            return
+        sub = plain[0]
+        second = plain[1] if len(plain) > 1 else ""
+        if sub not in _GH_KNOWN:
+            raise _Refuse(GH_UNKNOWN)
+        if sub == "pr" and second == "merge":
+            raise _Refuse(PR_MERGE)
+        if sub == "release":
+            raise _Refuse(RELEASE)
+        if sub == "workflow" and second == "run":
+            raise _Refuse(WORKFLOW)
+        if sub == "api":
+            self.gh_api(words)
+
+    def gh_api(self, words: list[str]) -> None:
+        method = None
+        fields: list[str] = []
+        i = 0
+        while i < len(words):
+            word = words[i]
+            if word in ("-X", "--method"):
+                method = words[i + 1] if i + 1 < len(words) else ""
+                i += 2
+                continue
+            if word in ("-f", "-F", "--field", "--raw-field", "--input"):
+                fields.append(words[i + 1] if i + 1 < len(words) else "")
+                i += 2
+                continue
+            if word.startswith("--method="):
+                method = word.split("=", 1)[1]
+            elif word.startswith("-X"):
+                method = word[2:]
+            elif word.startswith(("--field=", "--raw-field=", "--input=")):
+                fields.append(word.split("=", 1)[1])
+            elif word[:2] in ("-f", "-F") and len(word) > 2:
+                fields.append(word[2:])
+            i += 1
+        if "graphql" in words and any("mutation" in f.lower() or "@" in f for f in fields):
+            raise _Refuse(API_WRITE)
+        if method is not None:
+            if method.upper() != "GET":
+                raise _Refuse(API_WRITE)
+            return
+        if fields:
+            raise _Refuse(API_WRITE)
+
+
+def refusal(command: str, cwd: Path, deploy_commands: list[str] = ()) -> str:
+    """"" when the Bash command is allowed, else one sentence that starts with "EV: " and names the rule."""
+    try:
+        if not isinstance(command, str):
+            return UNSAFE
+        reader = _Reader(Path(cwd) if cwd else None, list(deploy_commands or ()))
+        reader.text(command)
+        return ""
+    except _Refuse as refused:
+        return str(refused)
+    except Exception as error:
+        return f"EV: the guard failed ({type(error).__name__}), so the command is refused."
+
+
+def hook(stdin_text: str, deploy_commands: list[str] = ()) -> tuple[int, str]:
+    """(0, "") to allow the tool call, (2, message) to refuse it. Reads the PreToolUse JSON input."""
+    try:
+        data = json.loads(stdin_text)
+    except (ValueError, TypeError):
+        return 2, "EV: the hook input is not JSON, so the command is refused."
+    try:
+        if not isinstance(data, dict):
+            return 2, "EV: the hook input is not a JSON object, so the command is refused."
+        if data.get("tool_name") != "Bash":
+            return 0, ""
+        tool_input = data.get("tool_input")
+        command = tool_input.get("command") if isinstance(tool_input, dict) else None
+        if not isinstance(command, str):
+            return 2, "EV: the Bash input has no command string, so it is refused."
+        cwd = data.get("cwd")
+        message = refusal(command, Path(cwd) if isinstance(cwd, str) and cwd else Path.cwd(), deploy_commands)
+        return (2, message) if message else (0, "")
+    except Exception as error:
+        return 2, f"EV: the guard failed ({type(error).__name__}), so the command is refused."

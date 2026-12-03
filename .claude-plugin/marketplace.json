@@ -1,0 +1,6 @@
+{
+  "name": "ev-market",
+  "description": "The EV plugin: headless research projects with the owner deciding.",
+  "owner": {"name": "EV"},
+  "plugins": [{"name": "ev", "source": "./"}]
+}

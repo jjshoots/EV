@@ -1,0 +1,366 @@
+"""Items, projects, findings, chat and feedback: their row shapes and their writers.
+
+add_item_with_intake  an item row and its intake ask, under one lock; one per gate + ref.
+                      Every gate uses it: a channel, `manual` (the owner's command) and `claude` (a Claude
+                      session through the MCP server; pull only: no post, no reply reading).
+accept                an accepted intake ask becomes a project row and its grant row, under one lock.
+set_project           appends the latest project row merged with new fields (latest row wins).
+add_finding           one result of a project, with its source.
+add_chat, set_chat    chat rows of one project (latest row per id wins).
+add_feedback          a reply by someone that is not an answer; one per gate + ref.
+
+Each multi-row step writes its rows in an order that a re-run repairs: a step killed between two rows
+writes the missing row when it is called again, and never writes a row twice.
+"""
+import hmac
+import math
+import re
+import secrets
+import uuid
+from pathlib import Path, PurePath
+
+from ev import asks, config, paths, rows, spend
+
+ITEM_NEED = ("id", "gate", "ref", "text", "at")
+PROJECT_NEED = ("id", "state", "at")
+FINDING_NEED = ("project", "text", "sure", "source", "by", "at")
+FEEDBACK_NEED = ("text", "gate", "at")
+STATES = ("start", "run", "done", "stopped")
+CARE = ("", "stash", "compact", "regain")
+FIXED = ("id", "session_id", "token")
+CHAT_FROM = ("owner", "pi")
+CHAT_STATES = ("queued", "delivered", "answered")
+MANUAL = "manual"
+CLAUDE = "claude"
+GATE_SAYS = {CLAUDE: "a Claude session"}
+MAX_ITEM_TEXT = 4000
+MAX_REQUEST_QUESTION = 2000
+MAX_REQUEST_WHY = 4000
+GATE_TEXT = {CLAUDE: MAX_REQUEST_QUESTION + MAX_REQUEST_WHY + 16}
+MAX_QUESTION = 200
+MAX_FINDING = 600
+MAX_CHAT = 8000
+
+
+def _text(value) -> str:
+    return value.strip() if isinstance(value, str) else ""
+
+
+def _bad(bad: list[dict]) -> tuple[int, dict]:
+    return 503, {"error": "Cannot read the state: " + "; ".join(f"{b['file']} line {b['line']}" for b in bad)}
+
+
+def _number(value) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value) and value >= 0
+
+
+def _fold(found: list[dict], key: str = "id") -> list[dict]:
+    """Latest row per key, in first-seen order."""
+    return list(rows.latest(found, key).values())
+
+
+def _read_items() -> tuple[list[dict], list[dict]]:
+    found, bad = rows.read_rows(paths.items(), ITEM_NEED)
+    return _fold(found), bad
+
+
+def items() -> list:
+    """The items, latest row per id, in first-seen order."""
+    return _read_items()[0]
+
+
+def item_by_ref(gate: str, ref: str) -> dict | None:
+    """The item with this gate and ref, else None."""
+    return next((i for i in items() if i.get("gate") == gate and i.get("ref") == ref), None)
+
+
+def _first_sentence(text: str) -> str:
+    line = text.strip().splitlines()[0] if text.strip() else ""
+    return re.split(r"(?<=[.!?])\s", line, maxsplit=1)[0].strip()
+
+
+def _next_ask_id(asks_rows: list[dict]) -> str:
+    """The id rows.add_ask gives the next intake ask. Called under the lock."""
+    stem = f"{asks.INTAKE}-{asks.INTAKE}-"
+    used = [int(a["id"][len(stem):]) for a in asks_rows if a["id"].startswith(stem) and a["id"][len(stem):].isdigit()]
+    return f"{stem}{max(used, default=0) + 1}"
+
+
+def _intake_ask(item: dict, question: str, usd: float) -> dict:
+    """The intake ask of one item (design section 9, Intake ask)."""
+    return {
+        "project": asks.INTAKE, "kind": asks.INTAKE, "level": "planned", "ask": "Start this research?",
+        "why_now": f"A new request came in through {GATE_SAYS.get(item['gate'], item['gate'])}.",
+        "question": (_text(question) or _first_sentence(item["text"]) or item["text"])[:MAX_QUESTION],
+        "answer_so_far": "Not started.", "sure": "weak", "reversible": "yes", "touches": "local",
+        "choices": [
+            {"key": "accept", "text": "Start it.", "consequence": "A PI starts with this budget.", "usd": usd},
+            {"key": "drop", "text": "Do not start it.", "consequence": "Nothing runs.", "usd": 0},
+        ],
+        "pick": "", "pick_by": "none", "rests_on": [],
+        "request": {"text": item["text"], "author": item["author"], "author_id": item["author_id"],
+                    "link": item["link"], **({"repo": PurePath(item["repo"]).name} if item.get("repo") else {})},
+        "item_id": item["id"], "by": "runner",
+    }
+
+
+def _write_intake(item: dict, question: str, usd: float) -> tuple[int, dict]:
+    """Write the intake ask of an item row that exists. Fixes the item's ask_id when it differs."""
+    status, row = asks.add(_intake_ask(item, question, usd))
+    if status == 200 and row["id"] != item.get("ask_id"):
+        rows.append(paths.items(), {**item, "ask_id": row["id"], "at": rows.now()})
+    return status, row
+
+
+def add_item_with_intake(item: dict, question: str = "", budget_usd=None) -> tuple[int, dict]:
+    """Append an item and its intake ask under one lock. A second call for the same gate + ref is 409 with the
+    first ask's id; when the item row exists with no intake ask, the ask is written and returned with 200.
+    An item may name a `repo`: the page offers it first, and accept uses it when the answer names none."""
+    if not isinstance(item, dict):
+        return 400, {"error": "item: must be an object."}
+    gate, ref = _text(item.get("gate")), _text(item.get("ref"))
+    text = _text(item.get("text"))[:GATE_TEXT.get(gate, MAX_ITEM_TEXT)].strip()
+    if not text:
+        return 400, {"error": "text: an item needs a text."}
+    if not gate:
+        return 400, {"error": "gate: an item needs a gate."}
+    if not ref and gate != MANUAL:
+        return 400, {"error": "ref: an item needs the gate's own id."}
+    if budget_usd is not None and not _number(budget_usd):
+        return 400, {"error": "budget_usd: must be a number of 0 or more."}
+    for field in ("author_id", "author", "link"):
+        if not isinstance(item.get(field, ""), str):
+            return 400, {"error": f"{field}: must be a string."}
+    if not isinstance(item.get("repo", ""), str):
+        return 400, {"error": "repo: must be a string."}
+    try:
+        cfg = config.load()
+    except ValueError as error:
+        return 503, {"error": str(error)}
+    usd = budget_usd if budget_usd is not None else cfg["budget_default_usd"]
+    with rows.locked():
+        known, bad = _read_items()
+        asks_rows, _, bad_asks = rows.read_all()
+        if bad or bad_asks:
+            return _bad(bad + bad_asks)
+        if not ref:
+            used = [int(i["ref"][len(MANUAL) + 1:]) for i in known
+                    if i["gate"] == MANUAL and re.fullmatch(rf"{MANUAL}-\d+", i["ref"])]
+            ref = f"{MANUAL}-{max(used, default=0) + 1}"
+        first = next((i for i in known if i["gate"] == gate and i["ref"] == ref), None)
+        if first is not None:
+            ask = next((a for a in asks_rows if a.get("kind") == asks.INTAKE and a.get("item_id") == first["id"]), None)
+            if ask is not None:
+                return 409, {"error": f"An item with gate {gate} and ref {ref} exists. Nothing was written.",
+                             "ask_id": ask["id"]}
+            return _write_intake(first, question, usd)
+        used = [int(i["id"][5:]) for i in known if re.fullmatch(r"item-\d+", i["id"])]
+        row = {"id": f"item-{max(used, default=0) + 1}", "gate": gate, "ref": ref,
+               "author_id": item.get("author_id", ""), "author": item.get("author", ""), "text": text,
+               "link": item.get("link", ""), "ask_id": _next_ask_id(asks_rows)}
+        if item.get("repo"):
+            row["repo"] = item["repo"]
+        why = asks.refusals(_intake_ask(row, question, usd))
+        if why:
+            return 400, {"error": "Refused, nothing was written: " + "; ".join(why), "problems": why}
+        row["at"] = rows.now()
+        rows.append(paths.items(), row)
+        return _write_intake(row, question, usd)
+
+
+def resolve_repo(cfg: dict, repo: str) -> tuple[Path | None, str]:
+    """The repo a project runs in: the given one if it is in config repos; when none is given, the only one."""
+    configured = [r for r in cfg.get("repos", []) if isinstance(r, str) and r]
+    repo = _text(repo)
+    if repo:
+        target = Path(repo).resolve()
+        for entry in configured:
+            if Path(entry).resolve() == target:
+                return Path(entry), ""
+        return None, f"repo: {repo} is not in config repos."
+    if len(configured) == 1:
+        return Path(configured[0]), ""
+    if not configured:
+        return None, "repo: config has no repo."
+    return None, "repo: config has more than one repo and the answer names none."
+
+
+def _grant(project: str, ask: dict, answer: dict) -> tuple[int, dict]:
+    """The grant row of an accepted intake: the answer's budget_usd, else the accept choice's usd."""
+    usd = answer.get("budget_usd")
+    if not _number(usd):
+        usd = next((c.get("usd") for c in ask.get("choices", []) if c.get("key") == "accept"), None)
+    return spend.add({"project": project, "type": "grant", "usd": usd, "source": f"intake {ask['id']}",
+                      "by": "owner"})
+
+
+def _has_grant(ask_id: str) -> bool:
+    found, _ = rows.read_rows(paths.spend(), ("type", "source"))
+    return any(r["type"] == "grant" and r["source"] == f"intake {ask_id}" for r in found)
+
+
+def accept(ask: dict, answer: dict, cfg: dict) -> tuple[int, dict]:
+    """An intake ask answered accept: the project row (state start, a new session id), then its grant row.
+    Under one lock. A project for this item exists: (200, it), with only a missing grant written.
+    When the repo cannot be resolved, the project is written stopped with the error and no grant."""
+    if not isinstance(ask, dict) or ask.get("kind") != asks.INTAKE:
+        return 400, {"error": "kind: only an intake ask can be accepted."}
+    if not isinstance(answer, dict) or answer.get("ask_id") != ask.get("id"):
+        return 400, {"error": "ask_id: the answer is not of this ask."}
+    if answer.get("end") != "answer" or answer.get("key") != "accept":
+        return 400, {"error": "key: the answer is not accept."}
+    item_id = _text(ask.get("item_id"))
+    if not item_id:
+        return 400, {"error": "item_id: the intake ask names no item."}
+    with rows.locked():
+        found, bad = rows.read_rows(paths.projects(), PROJECT_NEED)
+        if bad:
+            return _bad(bad)
+        known = _fold(found)
+        project = next((p for p in known if p.get("item_id") == item_id), None)
+        if project is None:
+            item = next((i for i in items() if i["id"] == item_id), {})
+            repo, why = resolve_repo(cfg, answer.get("repo") or item.get("repo", ""))
+            used = [int(p["id"][1:]) for p in known if re.fullmatch(r"p\d+", p["id"])]
+            project = {
+                "id": f"p{max(used, default=0) + 1}", "item_id": item_id, "ask_id": ask["id"],
+                "repo": str(repo) if repo else "", "question": ask.get("question", ""),
+                "session_id": str(uuid.uuid4()), "token": secrets.token_hex(16),
+                "state": "start" if repo else "stopped", "care": "", "gate": item.get("gate", ""),
+                "thread": item.get("ref", ""), "error": why, "at": rows.now(),
+            }
+            rows.append(paths.projects(), project)
+        if project.get("state") != "stopped" and not project.get("error") and not _has_grant(ask["id"]):
+            status, body = _grant(project["id"], ask, answer)
+            if status != 200:
+                return status, body
+        return 200, project
+
+
+def projects() -> dict:
+    """{id: the latest project row}. Bad lines are skipped here; see bad_lines()."""
+    found, _ = rows.read_rows(paths.projects(), PROJECT_NEED)
+    return rows.latest(found, "id")
+
+
+def set_project(id: str, /, **fields) -> dict | None:
+    """Append the latest row of a project merged with the fields. None for an unknown id."""
+    for name in FIXED:
+        if name in fields:
+            raise ValueError(f"{name}: a project's {name} never changes.")
+    if "state" in fields and fields["state"] not in STATES:
+        raise ValueError(f"state: {fields['state']!r} is not on the list ({', '.join(STATES)}).")
+    if "care" in fields and fields["care"] not in CARE:
+        raise ValueError(f"care: {fields['care']!r} is not on the list (empty, stash, compact, regain).")
+    with rows.locked():
+        current = projects().get(id)
+        if current is None:
+            return None
+        row = {**current, **fields, "at": rows.now()}
+        rows.append(paths.projects(), row)
+        return row
+
+
+def project_by_token(project: str, token: str) -> dict | None:
+    """The project row when the token is its token (constant-time compare); else None."""
+    if not isinstance(token, str) or not token:
+        return None
+    row = projects().get(project)
+    if row is None or not isinstance(row.get("token"), str):
+        return None
+    return row if hmac.compare_digest(row["token"].encode(), token.encode()) else None
+
+
+def add_finding(project: str, text: str, sure: str, source: str, by: str) -> tuple[int, dict]:
+    """Append one finding of a project. Returns (status, row or refusal)."""
+    text = _text(text)[:MAX_FINDING].strip()
+    if not text:
+        return 400, {"error": "text: a finding needs a text."}
+    if sure not in asks.SURE:
+        return 400, {"error": f"sure: {sure!r} is not on the list ({', '.join(asks.SURE)})."}
+    if not _text(source):
+        return 400, {"error": "source: a finding needs a source."}
+    if not _text(by):
+        return 400, {"error": "by: a finding needs a by."}
+    with rows.locked():
+        if project not in projects():
+            return 400, {"error": f"project: no project with the id {project!r}."}
+        row = {"project": project, "text": text, "sure": sure, "source": _text(source), "by": _text(by),
+               "at": rows.now()}
+        rows.append(paths.findings(), row)
+        return 200, row
+
+
+def findings() -> list:
+    """The findings, in order."""
+    return rows.read_rows(paths.findings(), FINDING_NEED)[0]
+
+
+def add_chat(project: str, frm: str, text: str, reply_to: str = "") -> dict:
+    """Append one chat message. An owner message starts queued; a PI message is answered.
+    A bad argument raises ValueError naming the field."""
+    if frm not in CHAT_FROM:
+        raise ValueError(f"frm: {frm!r} is not owner or pi.")
+    text = _text(text)[:MAX_CHAT].strip()
+    if not text:
+        raise ValueError("text: a chat message needs a text.")
+    if not isinstance(reply_to, str):
+        raise ValueError("reply_to: must be a string.")
+    with rows.locked():
+        if project not in projects():
+            raise ValueError(f"project: no project with the id {project!r}.")
+        row = {"id": secrets.token_hex(6), "from": frm, "text": text,
+               "state": "queued" if frm == "owner" else "answered", "reply_to": reply_to, "at": rows.now()}
+        rows.append(paths.chat(project), row)
+        return row
+
+
+def set_chat(project: str, id: str, state: str) -> dict | None:
+    """Append the latest row of a chat message with a new state. None for an unknown id."""
+    if state not in CHAT_STATES:
+        raise ValueError(f"state: {state!r} is not on the list ({', '.join(CHAT_STATES)}).")
+    with rows.locked():
+        current = rows.latest(rows.read_rows(paths.chat(project), ("id",))[0], "id").get(id)
+        if current is None:
+            return None
+        row = {**current, "state": state, "at": rows.now()}
+        rows.append(paths.chat(project), row)
+        return row
+
+
+def chat(project: str) -> list:
+    """The chat of a project: latest row per id, in first-seen order."""
+    return _fold(rows.read_rows(paths.chat(project), ("id",))[0])
+
+
+def add_feedback(author_id: str, author: str, text: str, gate: str, ask_id: str = "", project: str = "",
+                 ref: str = "") -> dict:
+    """Append one feedback row. A second row with the same non-empty gate + ref is not written: the first
+    comes back. An empty text raises ValueError."""
+    text = _text(text)
+    if not text:
+        raise ValueError("text: feedback needs a text.")
+    with rows.locked():
+        if ref:
+            found, _ = rows.read_rows(paths.feedback(), FEEDBACK_NEED)
+            first = next((f for f in found if f.get("gate") == gate and f.get("ref") == ref), None)
+            if first is not None:
+                return first
+        row = {"ask_id": ask_id, "project": project, "author_id": author_id, "author": author, "text": text,
+               "gate": gate, "ref": ref, "at": rows.now()}
+        rows.append(paths.feedback(), row)
+        return row
+
+
+def feedback() -> list:
+    """The feedback rows, in order."""
+    return rows.read_rows(paths.feedback(), FEEDBACK_NEED)[0]
+
+
+def bad_lines() -> list[dict]:
+    """The bad lines of the items, projects, findings and feedback files."""
+    out = []
+    for path, need in ((paths.items(), ITEM_NEED), (paths.projects(), PROJECT_NEED),
+                       (paths.findings(), FINDING_NEED), (paths.feedback(), FEEDBACK_NEED)):
+        out += rows.read_rows(path, need)[1]
+    return out

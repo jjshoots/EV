@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "ev": {
+      "command": "${CLAUDE_PLUGIN_ROOT}/bin/ev",
+      "args": ["mcp"]
+    }
+  }
+}

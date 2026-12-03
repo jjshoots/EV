@@ -1,0 +1,277 @@
+/* The page skin: design tokens and the shared components that read them.
+   No build step, no network fonts. Light and dark are two designed palettes, not one inverted.
+   A page may force a scheme with <html data-theme="light|dark">; otherwise the system scheme wins. */
+
+/* ---------- 1. Tokens ---------- */
+:root {
+  /* Families: a system sans for the interface, a system serif for the research voice
+     (the question, the answer, a claim), a system mono for evidence, paths and numbers. */
+  --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, Roboto, "Helvetica Neue", Arial, sans-serif;
+  --font-serif: "Iowan Old Style", "Charter", "Charter BT", "New York", ui-serif, Georgia, "Times New Roman", serif;
+  --font-mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+
+  /* Type scale (px / line height). */
+  --t-label: 12px;   --lh-label: 16px;   /* small caps labels, counters */
+  --t-meta: 13px;    --lh-meta: 20px;    /* provenance, captions, paths */
+  --t-body: 15px;    --lh-body: 24px;    /* body and list rows */
+  --t-lead: 17px;    --lh-lead: 26px;    /* item titles */
+  --t-title: 22px;   --lh-title: 30px;   /* serif answer, page summary */
+  --t-display: 30px; --lh-display: 38px; /* serif question */
+
+  /* Spacing, 4 px base. */
+  --s-1: 4px; --s-2: 8px; --s-3: 12px; --s-4: 16px; --s-5: 24px; --s-6: 32px; --s-7: 48px; --s-8: 64px;
+
+  /* Radius. */
+  --r-control: 6px; --r-card: 10px; --r-pill: 999px;
+
+  /* Widths. */
+  --w-page: 1120px; --w-read: 720px; --w-rail: 248px;
+
+  --ease: cubic-bezier(.2, .7, .2, 1);
+}
+
+/* Light: warm paper, near-black ink, one signal colour. */
+:root, :root[data-theme="light"] {
+  color-scheme: light;
+  --bg: #F6F5F2;          /* page */
+  --surface: #FFFFFF;     /* cards */
+  --sunken: #EFEEE9;      /* evidence well, inputs */
+  --line: #E3E1DA;        /* hairlines */
+  --line-strong: #8C8982; /* control borders (3:1 on surface) */
+  --ink: #18191B;         /* primary text */
+  --ink-2: #45484E;       /* secondary text */
+  --ink-3: #63666D;       /* meta text (5.3:1 on bg) */
+  --signal: #A8400C;      /* "needs you": the one accent */
+  --signal-tint: #FBEEE5;
+  --signal-line: #E9C3A9;
+  --on-signal: #FFFFFF;
+  --stop: #A3241C;        /* "stuck / interrupt" only */
+  --stop-tint: #FBEAE8;
+  --stop-line: #EDBDB8;
+  --primary: #18191B;     /* the Record button */
+  --on-primary: #FFFFFF;
+  --meter-off: #DAD7CF;
+  --focus: #18191B;
+  --focus-gap: #FFFFFF;
+  --e1: 0 1px 0 rgba(24, 22, 15, .04), 0 1px 3px rgba(24, 22, 15, .06);
+  --e2: 0 8px 24px -12px rgba(24, 22, 15, .18), 0 1px 3px rgba(24, 22, 15, .06);
+  --bar-bg: rgba(246, 245, 242, .88);
+  /* Chip hues. Each is text on its own tint at 4.5:1 or more (figures beside 3.12). */
+  --sure: #0F5F52; --sure-tint: #E3F1EC; --sure-line: #A9D2C6;   /* how sure */
+  --warn: #7A4F00; --warn-tint: #FBF0D2; --warn-line: #E2C77F;   /* changed, over budget */
+  --proj: #2B579A; --proj-tint: #E8EEF8; --proj-line: #B4C5E4;   /* projected spend */
+}
+
+/* Dark: graphite, not black; warm ink; the signal brightens instead of inverting. */
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #111214; --surface: #18191C; --sunken: #0C0D0F;
+  --line: #2A2B30; --line-strong: #6C6A66;
+  --ink: #EDEBE6; --ink-2: #BDBAB3; --ink-3: #9A978F;
+  --signal: #FF9457; --signal-tint: #2A1B12; --signal-line: #5C3520; --on-signal: #1A0F08;
+  --stop: #FF8078; --stop-tint: #2B1513; --stop-line: #5E2A26;
+  --primary: #EDEBE6; --on-primary: #111214;
+  --meter-off: #34353A;
+  --focus: #EDEBE6; --focus-gap: #111214;
+  --e1: 0 0 0 1px rgba(255, 255, 255, .02);
+  --e2: 0 12px 32px -12px rgba(0, 0, 0, .6);
+  --bar-bg: rgba(17, 18, 20, .86);
+  --sure: #6FD3BC; --sure-tint: #10261F; --sure-line: #24574A;
+  --warn: #F0C050; --warn-tint: #2A2210; --warn-line: #5C4A18;
+  --proj: #8FB4F5; --proj-tint: #141E30; --proj-line: #2C4370;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --bg: #111214; --surface: #18191C; --sunken: #0C0D0F;
+    --line: #2A2B30; --line-strong: #6C6A66;
+    --ink: #EDEBE6; --ink-2: #BDBAB3; --ink-3: #9A978F;
+    --signal: #FF9457; --signal-tint: #2A1B12; --signal-line: #5C3520; --on-signal: #1A0F08;
+    --stop: #FF8078; --stop-tint: #2B1513; --stop-line: #5E2A26;
+    --primary: #EDEBE6; --on-primary: #111214;
+    --meter-off: #34353A;
+    --focus: #EDEBE6; --focus-gap: #111214;
+    --e1: 0 0 0 1px rgba(255, 255, 255, .02);
+    --e2: 0 12px 32px -12px rgba(0, 0, 0, .6);
+    --bar-bg: rgba(17, 18, 20, .86);
+    --sure: #6FD3BC; --sure-tint: #10261F; --sure-line: #24574A;
+    --warn: #F0C050; --warn-tint: #2A2210; --warn-line: #5C4A18;
+    --proj: #8FB4F5; --proj-tint: #141E30; --proj-line: #2C4370;
+  }
+}
+
+/* ---------- 2. Base ---------- */
+*, *::before, *::after { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body {
+  margin: 0; background: var(--bg); color: var(--ink);
+  font: 400 var(--t-body)/var(--lh-body) var(--font-sans);
+  -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility;
+  overflow-wrap: anywhere;
+}
+h1, h2, h3, p { margin: 0; }
+a { color: inherit; text-decoration-line: underline; text-decoration-color: var(--line-strong); text-underline-offset: 3px; text-decoration-thickness: 1px; }
+a:hover { text-decoration-color: currentColor; }
+code, .mono { font-family: var(--font-mono); font-size: .9em; }
+code { padding: 0 .3em; border-radius: 4px; background: var(--sunken); border: 1px solid var(--line); }
+:focus { outline: none; }
+:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; box-shadow: 0 0 0 2px var(--focus-gap); border-radius: 4px; }
+[hidden] { display: none !important; }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.skip { position: absolute; left: var(--s-4); top: -60px; z-index: 20; background: var(--primary); color: var(--on-primary); padding: var(--s-2) var(--s-3); border-radius: var(--r-control); }
+.skip:focus-visible { top: var(--s-3); }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; scroll-behavior: auto !important; } }
+
+/* ---------- 3. Shared components ---------- */
+
+/* 3.1 Top bar: always on screen; it carries the path back. */
+.bar {
+  position: sticky; top: 0; z-index: 10; background: var(--bar-bg);
+  -webkit-backdrop-filter: saturate(1.4) blur(10px); backdrop-filter: saturate(1.4) blur(10px);
+  border-bottom: 1px solid var(--line);
+}
+.bar-in { max-width: var(--w-page); margin: 0 auto; padding: 0 var(--s-5); height: 52px; display: flex; align-items: center; gap: var(--s-4); }
+.mark { display: inline-flex; align-items: center; gap: var(--s-2); font-weight: 600; font-size: var(--t-body); text-decoration: none; white-space: nowrap; }
+.mark-glyph { width: 14px; height: 14px; border: 2px solid var(--ink); border-radius: 3px; position: relative; flex: none; }
+.mark-glyph::after { content: ""; position: absolute; inset: 2px; background: var(--ink); border-radius: 1px; }
+.crumbs { display: flex; align-items: center; gap: var(--s-2); min-width: 0; font-size: var(--t-meta); color: var(--ink-3); }
+.crumbs a { color: var(--ink-2); text-decoration: none; white-space: nowrap; }
+.crumbs a:hover { color: var(--ink); text-decoration: underline; }
+.crumbs .sep { color: var(--line-strong); }
+.crumbs [aria-current] { color: var(--ink); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.bar-end { margin-left: auto; display: flex; align-items: center; gap: var(--s-3); font-size: var(--t-meta); color: var(--ink-3); }
+.live { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.live::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--ink-3); box-shadow: 0 0 0 3px var(--line); }
+
+/* 3.2 Theme switch: three-way, a radio group of buttons. */
+.theme { display: inline-flex; border: 1px solid var(--line); border-radius: var(--r-pill); padding: 2px; background: var(--surface); }
+.theme button { font: 500 var(--t-label)/1 var(--font-sans); color: var(--ink-3); background: none; border: 0; padding: 5px 9px; border-radius: var(--r-pill); cursor: pointer; }
+.theme button[aria-pressed="true"] { background: var(--sunken); color: var(--ink); box-shadow: inset 0 0 0 1px var(--line); }
+
+/* 3.3 Label: the small upper-case section name, with a count. */
+.label { font: 600 var(--t-label)/var(--lh-label) var(--font-sans); letter-spacing: .08em; text-transform: uppercase; color: var(--ink-3); display: flex; align-items: center; gap: var(--s-2); }
+.label .n { font-family: var(--font-mono); letter-spacing: 0; color: var(--ink-2); }
+
+/* 3.4 Status: always a glyph and a word, colour third. */
+.status { display: inline-flex; align-items: center; gap: 6px; font: 600 var(--t-meta)/1 var(--font-sans); white-space: nowrap; }
+.status::before { content: ""; width: 9px; height: 9px; flex: none; }
+.status.need { color: var(--signal); }
+.status.need::before { background: currentColor; transform: rotate(45deg); width: 8px; height: 8px; }      /* diamond: needs you */
+.status.stop { color: var(--stop); }
+.status.stop::before { background: currentColor; clip-path: polygon(50% 0, 100% 100%, 0 100%); }           /* triangle: stuck */
+.status.calm { color: var(--ink-3); font-weight: 500; }
+.status.calm::before { border: 1.5px solid currentColor; border-radius: 50%; width: 8px; height: 8px; }    /* ring: nothing for you */
+
+/* 3.5 Meter: how sure (3 steps) and importance (5 steps). Word or number always beside it. */
+.meter { display: inline-flex; align-items: center; gap: var(--s-2); font-size: var(--t-meta); color: var(--ink-2); white-space: nowrap; }
+.meter .cells { display: inline-flex; gap: 2px; }
+.meter .cells i { width: 6px; height: 12px; border-radius: 1.5px; background: var(--meter-off); }
+.meter .cells i.on { background: var(--ink); }
+.meter.imp .cells i { width: 4px; height: 10px; }
+.meter .num { font: 600 var(--t-body)/1 var(--font-mono); color: var(--ink); min-width: 1ch; }
+
+/* 3.6 Tag: how much an open point can change the answer. */
+.tag { display: inline-flex; align-items: center; gap: 6px; font-size: var(--t-meta); line-height: 20px; padding: 0 8px; border-radius: var(--r-pill); border: 1px solid var(--line); color: var(--ink-2); white-space: nowrap; }
+.tag.reverse { border-color: var(--ink); color: var(--ink); font-weight: 600; }
+.tag.reverse::before { content: "\21C4"; }   /* arrows: can reverse */
+.tag.size::before { content: "\00B1"; }      /* plus-minus: can change the size */
+.tag.small::before { content: "\00B7"; font-weight: 700; }
+
+/* 3.7 Reason box and buttons. */
+.field { display: grid; gap: 6px; }
+.field label { font-size: var(--t-meta); color: var(--ink-2); }
+.field label .req { color: var(--stop); font-weight: 600; }
+textarea { width: 100%; min-height: 64px; resize: vertical; font: var(--t-body)/var(--lh-body) var(--font-sans); color: var(--ink); background: var(--sunken); border: 1px solid var(--line-strong); border-radius: var(--r-control); padding: 8px 10px; }
+textarea:focus-visible { border-color: var(--ink); }
+textarea[aria-invalid="true"] { border-color: var(--stop); }
+.btn { font: 600 var(--t-body)/1 var(--font-sans); padding: 10px 18px; border-radius: var(--r-control); border: 1px solid transparent; cursor: pointer; background: var(--primary); color: var(--on-primary); }
+.btn:hover { filter: brightness(1.15); }
+.btn.quiet { background: transparent; color: var(--ink); border-color: var(--line-strong); }
+.actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-3) var(--s-4); }
+.msg { font-size: var(--t-meta); color: var(--ink-2); min-height: 20px; }
+.msg.err { color: var(--stop); font-weight: 600; }
+.msg.err::before { content: "\25B2  "; }
+
+/* 3.8 Link with a direction, for the one hop down or back. */
+.go { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; text-decoration: none; white-space: nowrap; }
+.go::after { content: "\2192"; transition: transform .15s var(--ease); }
+.go:hover::after { transform: translateX(3px); }
+.go.back::after { content: none; }
+.go.back::before { content: "\2190"; transition: transform .15s var(--ease); }
+.go.back:hover::before { transform: translateX(-3px); }
+kbd { font: 500 11px/1 var(--font-mono); padding: 2px 5px; border: 1px solid var(--line-strong); border-bottom-width: 2px; border-radius: 4px; color: var(--ink-2); background: var(--surface); }
+
+/* 3.9 Option button: one choice of a decision. Pressed = chosen. "Recommended" is a word, not a colour. */
+.opts { display: flex; flex-wrap: wrap; gap: var(--s-2); }
+.opt { font: 500 var(--t-body)/20px var(--font-sans); color: var(--ink); background: var(--surface); border: 1px solid var(--line-strong); border-radius: var(--r-control); padding: 9px 14px; cursor: pointer; display: inline-flex; align-items: center; gap: var(--s-2); transition: border-color .12s var(--ease), background .12s var(--ease); }
+.opt:hover { border-color: var(--ink-2); }
+.opt[aria-pressed="true"] { background: var(--primary); color: var(--on-primary); border-color: var(--primary); }
+.opt .rec { font: 600 11px/16px var(--font-sans); letter-spacing: .04em; text-transform: uppercase; padding: 0 6px; border-radius: var(--r-pill); border: 1px solid currentColor; opacity: .85; }
+.opt.small { font-size: var(--t-meta); padding: 5px 10px; }
+
+/* 3.10 Evidence well: the exact lines, numbered. */
+.well { background: var(--sunken); border: 1px solid var(--line); border-radius: var(--r-control); padding: var(--s-2) 0; font: 400 12.5px/20px var(--font-mono); color: var(--ink); }
+.well .path { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px var(--s-3); padding: 0 var(--s-3) var(--s-2); margin-bottom: var(--s-1); border-bottom: 1px solid var(--line); color: var(--ink-3); font-size: 12px; }
+.well .path b { color: var(--ink); font-weight: 500; }
+.ln { display: grid; grid-template-columns: 52px minmax(0, 1fr); }
+.ln .no { text-align: right; padding-right: var(--s-3); color: var(--ink-3); user-select: none; border-right: 1px solid var(--line); }
+.ln .tx { padding: 0 var(--s-3) 0 calc(var(--s-3) + 2ch); text-indent: -2ch; white-space: pre-wrap; overflow-wrap: anywhere; }
+
+/* 3.12 Chip: one kind of thing, one chip, the same on every pane. A glyph or a word always; colour comes third.
+   Text on chip, light / dark: waiting 5.4 / 7.6, stopped 6.4 / 7.1, sure 6.5 / 8.9 (7.6 / 9.8 on a card),
+   changed and over budget 6.3 / 9.3, projected 6.1 / 8.0, neutral 7.9 / 10.0, you 17.6 / 15.7. */
+.chip { display: inline-flex; align-items: center; gap: 5px; max-width: 100%; min-width: 0; font: 600 12px/18px var(--font-sans); letter-spacing: 0; text-transform: none; padding: 0 7px; border-radius: var(--r-pill); border: 1px solid var(--line); background: var(--sunken); color: var(--ink-2); white-space: nowrap; vertical-align: middle; }
+.chip::before { flex: none; font-weight: 700; }
+.chip .t { overflow: hidden; text-overflow: ellipsis; }
+/* Ask level: diamond = waiting (planned), triangle = stopped (interrupt). */
+.chip.need { color: var(--signal); background: var(--signal-tint); border-color: var(--signal-line); }
+.chip.need::before, .lv.need::before { content: ""; width: 7px; height: 7px; background: var(--signal); transform: rotate(45deg); margin: 0 1px; }
+.chip.stop { color: var(--stop); background: var(--stop-tint); border-color: var(--stop-line); }
+.chip.stop::before, .lv.stop::before { content: ""; width: 9px; height: 8px; background: var(--stop); clip-path: polygon(50% 0, 100% 100%, 0 100%); }
+.lv { display: inline-flex; align-items: center; justify-content: center; width: 12px; height: 18px; flex: none; }
+/* How sure: three cells and the word. Strong is filled, moderate is outlined, weak is dashed. */
+.chip.sure { color: var(--sure); background: var(--surface); border-color: var(--sure-line); }
+.chip.sure.strong { background: var(--sure-tint); }
+.chip.sure.weak { color: var(--ink-2); border-style: dashed; border-color: var(--line-strong); }
+.chip .cells { display: inline-flex; gap: 2px; }
+.chip .cells i { width: 4px; height: 10px; border-radius: 1px; background: var(--meter-off); }
+.chip .cells i.on { background: currentColor; }
+/* Evidence type: a claim has source lines; not known has none; changed = the source moved under the claim. */
+.chip.src::before { content: "\2261"; }
+.chip.unknown { background: var(--surface); border-style: dashed; border-color: var(--line-strong); }
+.chip.unknown::before { content: "?"; }
+.chip.warn { color: var(--warn); background: var(--warn-tint); border-color: var(--warn-line); }
+.chip.warn::before { content: "!"; }
+.chip.warn.changed::before { content: "\2260"; }
+/* Who: you, a person, a rule, the proxy, an agent, the runner. */
+.chip.who { color: var(--ink); }
+.chip.who.owner { background: var(--primary); color: var(--on-primary); border-color: var(--primary); }
+.chip.who.owner::before { content: "\25CF"; font-size: 8px; }
+.chip.who.rule::before { content: "\00A7"; }
+.chip.who.proxy::before { content: "\2248"; }
+.chip.who.pi::before { content: "\270E\FE0E"; font-weight: 400; }
+.chip.who.person::before { content: "\25CB"; font-size: 9px; }
+.chip.who.runner::before { content: "\2699\FE0E"; font-weight: 400; }
+/* Chat state: queued is dashed, delivered is outlined, answered is filled. */
+.chip.state { background: var(--surface); }
+.chip.state.queued { border-style: dashed; border-color: var(--line-strong); }
+.chip.state.delivered { color: var(--proj); border-color: var(--proj-line); }
+.chip.state.answered { color: var(--sure); background: var(--sure-tint); border-color: var(--sure-line); }
+/* Runner off: the stop hue. */
+.chip.runner-off { color: var(--stop); background: var(--stop-tint); border-color: var(--stop-line); }
+.chip.runner-off::before { content: "\25A0"; font-size: 8px; }
+/* Cost: a dollar figure. Not known uses .unknown; over budget uses .warn. */
+.chip.cost { font-family: var(--font-mono); font-weight: 500; color: var(--ink); background: var(--surface); border-color: var(--line-strong); }
+/* Project: one neutral tag, square corners. */
+.chip.project { border-radius: 4px; color: var(--ink); background: var(--surface); border-color: var(--line-strong); }
+.chip.project::before { content: ""; width: 6px; height: 6px; border: 1.5px solid var(--ink-3); border-radius: 1px; }
+/* Agents active: a dot and a count. */
+.chip.agents::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; box-shadow: 0 0 0 2px var(--line); margin: 0 2px; }
+/* Spend: current is solid ink, projected is hatched blue, budget is the empty track. Same in the bar and the figures. */
+.fig { display: inline-flex; align-items: baseline; gap: 5px; font: 500 var(--t-meta)/20px var(--font-mono); color: var(--ink); white-space: nowrap; }
+.fig .w { font-family: var(--font-sans); color: var(--ink-3); }
+.fig.proj { color: var(--proj); }
+.sw { display: inline-block; width: 9px; height: 9px; border-radius: 2px; flex: none; align-self: center; border: 1px solid var(--line-strong); background: var(--meter-off); }
+.cur > .sw, .sw.cur { background: var(--ink); border-color: var(--ink); }
+.proj > .sw, .sw.proj { border-color: var(--proj); background: repeating-linear-gradient(135deg, var(--proj) 0 2px, var(--proj-tint) 2px 4px); }
+

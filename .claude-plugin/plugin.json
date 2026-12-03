@@ -1,0 +1,6 @@
+{
+  "name": "ev",
+  "version": "0.1.0",
+  "description": "EV runs research projects with headless agents and shows the owner only the decisions that need them.",
+  "author": {"name": "EV"}
+}

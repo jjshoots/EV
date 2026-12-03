@@ -1,0 +1,2768 @@
+[
+ {
+  "test": "tests.test_rows.Paths.test_safe_name_refuses_an_escape",
+  "file": "ev/paths.py",
+  "find": "if not isinstance(text, str) or not _SAFE.fullmatch(text) or \"..\" in text:",
+  "replace": "if False:"
+ },
+ {
+  "test": "tests.test_rows.ReadRows.test_missing_field_line_is_reported",
+  "file": "ev/rows.py",
+  "find": "missing = [key for key in need if row.get(key) is None or row.get(key) == \"\"]",
+  "replace": "missing = []"
+ },
+ {
+  "test": "tests.test_rows.ReadRows.test_bad_line_is_reported_and_the_file_never_reads_as_empty",
+  "file": "ev/rows.py",
+  "find": "            bad.append({\"file\": path.name, \"line\": number, \"why\": \"not a row\"})\n            continue",
+  "replace": "            pass"
+ },
+ {
+  "test": "tests.test_rows.Json.test_not_json_raises_naming_the_file",
+  "file": "ev/rows.py",
+  "find": "raise ValueError(f\"{path.name}: not JSON ({error.msg}, line {error.lineno})\") from error",
+  "replace": "return default"
+ },
+ {
+  "test": "tests.test_rows.AddAsk.test_no_project",
+  "file": "ev/rows.py",
+  "find": "for field in (\"project\", \"kind\"):",
+  "replace": "for field in (\"kind\",):"
+ },
+ {
+  "test": "tests.test_rows.AddAsk.test_no_kind",
+  "file": "ev/rows.py",
+  "find": "for field in (\"project\", \"kind\"):",
+  "replace": "for field in (\"project\",):"
+ },
+ {
+  "test": "tests.test_rows.AddAsk.test_bad_line_is_503",
+  "file": "ev/rows.py",
+  "find": "            return 503, _bad_lines(bad)\n        if replaces and",
+  "replace": "            pass\n        if replaces and"
+ },
+ {
+  "test": "tests.test_rows.AddAsk.test_replaces_of_an_ask_that_is_not_live_is_409",
+  "file": "ev/rows.py",
+  "find": "if replaces and replaces not in",
+  "replace": "if False and replaces not in"
+ },
+ {
+  "test": "tests.test_rows.EndAsk.test_bad_line_is_503",
+  "file": "ev/rows.py",
+  "find": "        return 503, _bad_lines(bad)\n    if end not in ENDS:",
+  "replace": "        pass\n    if end not in ENDS:"
+ },
+ {
+  "test": "tests.test_rows.EndAsk.test_unknown_ask",
+  "file": "ev/rows.py",
+  "find": "    if ask is None:\n        return 404",
+  "replace": "    if False:\n        return 404"
+ },
+ {
+  "test": "tests.test_rows.EndAsk.test_ask_that_is_not_live",
+  "file": "ev/rows.py",
+  "find": "if first is not None:",
+  "replace": "if False:"
+ },
+ {
+  "test": "tests.test_rows.EndAsk.test_second_answer_returns_the_first",
+  "file": "ev/rows.py",
+  "find": "if first is not None:",
+  "replace": "if False:"
+ },
+ {
+  "test": "tests.test_rows.EndAsk.test_two_threads_answer_at_once_one_row",
+  "file": "ev/rows.py",
+  "find": "if first is not None:",
+  "replace": "if False:"
+ },
+ {
+  "test": "tests.test_rows.EndAsk.test_interrupt_with_no_reason",
+  "file": "ev/rows.py",
+  "find": "if ask[\"level\"] == \"interrupt\" and short:",
+  "replace": "if False:"
+ },
+ {
+  "test": "tests.test_rows.EndAsk.test_withdraw_with_no_reason",
+  "file": "ev/rows.py",
+  "find": "        if short:\n            return 400, {\"error\": \"reason: a withdraw",
+  "replace": "        if False:\n            return 400, {\"error\": \"reason: a withdraw"
+ },
+ {
+  "test": "tests.test_rows.EndAsk.test_key_that_is_not_a_choice",
+  "file": "ev/rows.py",
+  "find": "if key not in [choice.get(\"key\")",
+  "replace": "if False and key not in [choice.get(\"key\")"
+ },
+ {
+  "test": "tests.test_rows.EndAsk.test_by_not_on_the_list",
+  "file": "ev/rows.py",
+  "find": "    if by not in DECISION_BY:\n        return 400",
+  "replace": "    if False:\n        return 400"
+ },
+ {
+  "test": "tests.test_rows.EndAsk.test_person_answer_without_author_id",
+  "file": "ev/rows.py",
+  "find": "if by == \"person\" and not author_id:",
+  "replace": "if False:"
+ },
+ {
+  "test": "tests.test_rows.EndAsk.test_extra_on_a_non_intake_ask",
+  "file": "ev/rows.py",
+  "find": "if end != \"answer\" or ask.get(\"kind\") != \"intake\":",
+  "replace": "if False:"
+ },
+ {
+  "test": "tests.test_rows.EndAsk.test_unknown_extra_key",
+  "file": "ev/rows.py",
+  "find": "if name not in EXTRA_KEYS:",
+  "replace": "if False:"
+ },
+ {
+  "test": "tests.test_rows.EndAsk.test_negative_budget",
+  "file": "ev/rows.py",
+  "find": "if name == \"budget_usd\" and (isinstance(value, bool) or not isinstance(value, (int, float))\n                                     or not math.isfinite(value) or value < 0):",
+  "replace": "if name == \"budget_usd\" and (False):"
+ },
+ {
+  "test": "tests.test_rows.EndAsk.test_empty_repo",
+  "file": "ev/rows.py",
+  "find": "if name == \"repo\" and (not isinstance(value, str) or not value.strip()):",
+  "replace": "if False:"
+ },
+ {
+  "test": "tests.test_config.Refusals.test_repo_not_absolute",
+  "file": "ev/config.py",
+  "find": "if not path.is_absolute():",
+  "replace": "if False:"
+ },
+ {
+  "test": "tests.test_config.Refusals.test_repo_not_a_git_work_tree",
+  "file": "ev/config.py",
+  "find": "problems.append(f\"repos[{index}]: {entry!r} is {why}.\")",
+  "replace": "None"
+ },
+ {
+  "test": "tests.test_config.Refusals.test_repo_missing",
+  "file": "ev/config.py",
+  "find": "problems.append(f\"repos[{index}]: {entry!r} is {why}.\")",
+  "replace": "None"
+ },
+ {
+  "test": "tests.test_config.Refusals.test_repo_sub_folder",
+  "file": "ev/config.py",
+  "find": "!= path.resolve():",
+  "replace": "!= path.resolve() and False:"
+ },
+ {
+  "test": "tests.test_config.Refusals.test_gate_kind",
+  "file": "ev/config.py",
+  "find": "if gate.get(\"kind\") not in GATE_KINDS:",
+  "replace": "if False:"
+ },
+ {
+  "test": "tests.test_config.Refusals.test_gate_no_owner_user_id",
+  "file": "ev/config.py",
+  "find": "if not isinstance(gate.get(\"owner_user_id\"), str) or not gate.get(\"owner_user_id\", \"\").strip():",
+  "replace": "if False:"
+ },
+ {
+  "test": "tests.test_config.Refusals.test_gate_no_channel",
+  "file": "ev/config.py",
+  "find": "if not isinstance(gate.get(\"channel\"), str) or not gate.get(\"channel\", \"\").strip():",
+  "replace": "if False:"
+ },
+ {
+  "test": "tests.test_config.Refusals.test_gate_post_not_bool",
+  "file": "ev/config.py",
+  "find": "if not isinstance(gate.get(\"post\", False), bool):",
+  "replace": "if False:"
+ },
+ {
+  "test": "tests.test_config.Refusals.test_max_agents_over_19",
+  "file": "ev/config.py",
+  "find": "if not _is_int(cfg.get(\"max_agents\")) or not 1 <= cfg[\"max_agents\"] <= 19:",
+  "replace": "if False:"
+ },
+ {
+  "test": "tests.test_config.Refusals.test_max_agents_zero",
+  "file": "ev/config.py",
+  "find": "if not _is_int(cfg.get(\"max_agents\")) or not 1 <= cfg[\"max_agents\"] <= 19:",
+  "replace": "if False:"
+ },
+ {
+  "test": "tests.test_config.Refusals.test_max_agents_not_int",
+  "file": "ev/config.py",
+  "find": "if not _is_int(cfg.get(\"max_agents\")) or not 1 <= cfg[\"max_agents\"] <= 19:",
+  "replace": "if False:"
+ },
+ {
+  "test": "tests.test_config.Refusals.test_permission_mode_bypass",
+  "file": "ev/config.py",
+  "find": "if cfg.get(\"pi_permission_mode\") not in PERMISSION_MODES:",
+  "replace": "if False:"
+ },
+ {
+  "test": "tests.test_config.Refusals.test_permission_mode_unknown",
+  "file": "ev/config.py",
+  "find": "if cfg.get(\"pi_permission_mode\") not in PERMISSION_MODES:",
+  "replace": "if False:"
+ },
+ {
+  "test": "tests.test_config.Refusals.test_channel_answerers",
+  "file": "ev/config.py",
+  "find": "if cfg.get(\"channel_answerers\") not in ANSWERERS:",
+  "replace": "if False:"
+ },
+ {
+  "test": "tests.test_config.Refusals.test_port_low",
+  "file": "ev/config.py",
+  "find": "if not _is_int(cfg.get(\"port\")) or not 1024 <= cfg[\"port\"] <= 65535:",
+  "replace": "if False:"
+ },
+ {
+  "test": "tests.test_config.Refusals.test_port_not_int",
+  "file": "ev/config.py",
+  "find": "if not _is_int(cfg.get(\"port\")) or not 1024 <= cfg[\"port\"] <= 65535:",
+  "replace": "if False:"
+ },
+ {
+  "test": "tests.test_config.Refusals.test_budget_default_usd",
+  "file": "ev/config.py",
+  "find": "if not _is_number(cfg.get(key)) or not cfg[key] > 0:",
+  "replace": "if False:"
+ },
+ {
+  "test": "tests.test_config.Refusals.test_compact_at_tokens",
+  "file": "ev/config.py",
+  "find": "if not _is_number(cfg.get(key)) or not cfg[key] > 0:",
+  "replace": "if False:"
+ },
+ {
+  "test": "tests.test_config.Refusals.test_turn_limit_seconds",
+  "file": "ev/config.py",
+  "find": "if not _is_number(cfg.get(key)) or not cfg[key] > 0:",
+  "replace": "if False:"
+ },
+ {
+  "test": "tests.test_config.Refusals.test_tick_seconds_bool",
+  "file": "ev/config.py",
+  "find": "if not _is_number(cfg.get(key)) or not cfg[key] > 0:",
+  "replace": "if False:"
+ },
+ {
+  "test": "tests.test_config.Refusals.test_list_field_not_list",
+  "file": "ev/config.py",
+  "find": "        if not _strings(cfg.get(key)):\n            problems.append(f\"{key}: must be a list of strings.\")",
+  "replace": "        if False:\n            problems.append(f\"{key}: must be a list of strings.\")"
+ },
+ {
+  "test": "tests.test_config.Refusals.test_list_field_not_strings",
+  "file": "ev/config.py",
+  "find": "        if not _strings(cfg.get(key)):\n            problems.append(f\"{key}: must be a list of strings.\")",
+  "replace": "        if False:\n            problems.append(f\"{key}: must be a list of strings.\")"
+ },
+ {
+  "test": "tests.test_config.Refusals.test_allowed_tools_mcp",
+  "file": "ev/config.py",
+  "find": "if name.startswith(\"mcp__\"):",
+  "replace": "if False:"
+ },
+ {
+  "test": "tests.test_config.Refusals.test_unknown_key",
+  "file": "ev/config.py",
+  "find": "if key not in DEFAULTS:",
+  "replace": "if False:"
+ },
+ {
+  "test": "tests.test_config.LoadSave.test_save_with_problem_writes_nothing",
+  "file": "ev/config.py",
+  "find": "    if problems:\n        return problems\n",
+  "replace": "    pass\n"
+ },
+ {
+  "test": "tests.test_config.RepoOf.test_sibling_with_shared_prefix",
+  "file": "ev/config.py",
+  "find": "if target == root or root in target.parents:",
+  "replace": "if str(target).startswith(str(root)):"
+ },
+ {
+  "test": "tests.test_config.RepoOf.test_symlink_out_of_repo",
+  "file": "ev/config.py",
+  "find": "target = Path(path).resolve()",
+  "replace": "target = Path(path).absolute()"
+ },
+ {
+  "test": "tests.test_asks.AddRefusals.test_no_ask",
+  "file": "ev/asks.py",
+  "find": "for field in (\"ask\", \"question\", \"answer_so_far\", \"sure\"):",
+  "replace": "for field in (\"question\", \"answer_so_far\", \"sure\"):"
+ },
+ {
+  "test": "tests.test_asks.AddRefusals.test_no_question",
+  "file": "ev/asks.py",
+  "find": "for field in (\"ask\", \"question\", \"answer_so_far\", \"sure\"):",
+  "replace": "for field in (\"ask\", \"answer_so_far\", \"sure\"):"
+ },
+ {
+  "test": "tests.test_asks.AddRefusals.test_no_answer_so_far",
+  "file": "ev/asks.py",
+  "find": "for field in (\"ask\", \"question\", \"answer_so_far\", \"sure\"):",
+  "replace": "for field in (\"ask\", \"question\", \"sure\"):"
+ },
+ {
+  "test": "tests.test_asks.AddRefusals.test_no_sure",
+  "file": "ev/asks.py",
+  "find": "for field in (\"ask\", \"question\", \"answer_so_far\", \"sure\"):",
+  "replace": "for field in (\"ask\", \"question\", \"answer_so_far\"):"
+ },
+ {
+  "test": "tests.test_asks.AddRefusals.test_no_pick",
+  "file": "ev/asks.py",
+  "find": "        why.append(\"no pick\")",
+  "replace": "        pass"
+ },
+ {
+  "test": "tests.test_asks.AddRefusals.test_no_by",
+  "file": "ev/asks.py",
+  "find": "for field in (\"project\", \"why_now\", \"reversible\", \"touches\", \"by\"):",
+  "replace": "for field in (\"project\", \"why_now\", \"reversible\", \"touches\"):"
+ },
+ {
+  "test": "tests.test_asks.Once.test_add_once_refuses_a_bad_ask",
+  "file": "ev/asks.py",
+  "find": "for field in (\"project\", \"why_now\", \"reversible\", \"touches\", \"by\"):",
+  "replace": "for field in (\"project\", \"why_now\", \"reversible\", \"touches\"):"
+ },
+ {
+  "test": "tests.test_asks.AddRefusals.test_bad_pick_by",
+  "file": "ev/asks.py",
+  "find": "if pick_by not in PICK_BY:",
+  "replace": "if False:"
+ },
+ {
+  "test": "tests.test_asks.AddRefusals.test_choice_with_no_consequence",
+  "file": "ev/asks.py",
+  "find": "if not str(choice.get(\"text\", \"\")).strip() or not str(choice.get(\"consequence\", \"\")).strip():",
+  "replace": "if False:"
+ },
+ {
+  "test": "tests.test_asks.AddRefusals.test_choice_with_no_cost",
+  "file": "ev/asks.py",
+  "find": "if not number and not (usd == NOT_KNOWN and str(choice.get(\"note\", \"\")).strip()):",
+  "replace": "if False:"
+ },
+ {
+  "test": "tests.test_asks.AddRefusals.test_not_known_cost_with_no_note",
+  "file": "ev/asks.py",
+  "find": "if not number and not (usd == NOT_KNOWN and str(choice.get(\"note\", \"\")).strip()):",
+  "replace": "if not number and usd != NOT_KNOWN:"
+ },
+ {
+  "test": "tests.test_asks.AddRefusals.test_claim_with_no_lines",
+  "file": "ev/asks.py",
+  "find": "if not str(item.get(\"path\", \"\")).strip() or not spans(item.get(\"lines\", \"\")):",
+  "replace": "if not str(item.get(\"path\", \"\")).strip():"
+ },
+ {
+  "test": "tests.test_asks.AddRefusals.test_more_than_five_rests_on",
+  "file": "ev/asks.py",
+  "find": "if items is None or not low <= len(items) <= MAX_RESTS_ON:",
+  "replace": "if items is None:"
+ },
+ {
+  "test": "tests.test_asks.AddRefusals.test_non_intake_with_empty_rests_on",
+  "file": "ev/asks.py",
+  "find": "low = 0 if kind == INTAKE else 1",
+  "replace": "low = 0"
+ },
+ {
+  "test": "tests.test_asks.AddRefusals.test_link_that_is_not_http_or_local",
+  "file": "ev/asks.py",
+  "find": "if field in ask and bad_link(ask[field], blocked):",
+  "replace": "if False:"
+ },
+ {
+  "test": "tests.test_asks.AddRefusals.test_unknown_kind",
+  "file": "ev/asks.py",
+  "find": "if kind not in KINDS:",
+  "replace": "if False:"
+ },
+ {
+  "test": "tests.test_asks.AddRefusals.test_non_intake_on_the_intake_project",
+  "file": "ev/asks.py",
+  "find": "why.append(f\"project: {INTAKE} is only for kind intake\")",
+  "replace": "pass"
+ },
+ {
+  "test": "tests.test_asks.AddRefusals.test_pick_by_none_with_a_pick",
+  "file": "ev/asks.py",
+  "find": "why.append(\"pick: must be empty when pick_by is none\")",
+  "replace": "pass"
+ },
+ {
+  "test": "tests.test_asks.AddRefusals.test_path_under_a_blocked_part_refused_without_touching_the_folder",
+  "file": "ev/asks.py",
+  "find": "elif under_blocked(item[\"path\"], blocked):",
+  "replace": "elif False:"
+ },
+ {
+  "test": "tests.test_asks.AddRefusals.test_blocked_parts_come_from_config",
+  "file": "ev/asks.py",
+  "find": "elif under_blocked(item[\"path\"], blocked):",
+  "replace": "elif False:"
+ },
+ {
+  "test": "tests.test_asks.AddRefusals.test_claim_path_that_escapes_the_repo",
+  "file": "ev/asks.py",
+  "find": "if root not in source.parents or under_blocked(str(source.relative_to(root)), blocked) or not source.is_file():",
+  "replace": "if not source.is_file():"
+ },
+ {
+  "test": "tests.test_asks.AddRefusals.test_claim_path_through_a_symlink_that_escapes_the_repo",
+  "file": "ev/asks.py",
+  "find": "if root not in source.parents or under_blocked(str(source.relative_to(root)), blocked) or not source.is_file():",
+  "replace": "if not source.is_file():"
+ },
+ {
+  "test": "tests.test_asks.AddRefusals.test_claim_for_a_project_with_no_project_row",
+  "file": "ev/asks.py",
+  "find": "            return None, [f\"project: no repo in config for {row['project']}\"]",
+  "replace": "            repo = Path(\".\")"
+ },
+ {
+  "test": "tests.test_asks.AddRefusals.test_claim_for_a_project_whose_repo_is_not_in_config",
+  "file": "ev/asks.py",
+  "find": "    return Path(repo) if config.repo_of(cfg, repo) is not None else None\n\n\ndef _intake",
+  "replace": "    return Path(repo)\n\n\ndef _intake"
+ },
+ {
+  "test": "tests.test_asks.Intake.test_intake_with_a_pick",
+  "file": "ev/asks.py",
+  "find": "why.append(\"pick: an intake ask has no pick\")",
+  "replace": "pass"
+ },
+ {
+  "test": "tests.test_asks.Intake.test_intake_on_another_project",
+  "file": "ev/asks.py",
+  "find": "why.append(f\"project: an intake ask has the project {INTAKE}\")",
+  "replace": "pass"
+ },
+ {
+  "test": "tests.test_asks.Intake.test_intake_with_no_request_text",
+  "file": "ev/asks.py",
+  "find": "why.append(\"request.text: no text\")",
+  "replace": "pass"
+ },
+ {
+  "test": "tests.test_asks.Intake.test_intake_with_no_request",
+  "file": "ev/asks.py",
+  "find": "return why + [\"request: an intake ask needs a request object\"]",
+  "replace": "return why"
+ },
+ {
+  "test": "tests.test_asks.Intake.test_intake_with_other_choice_keys",
+  "file": "ev/asks.py",
+  "find": "why.append(\"choices: an intake ask has the keys accept and drop\")",
+  "replace": "pass"
+ },
+ {
+  "test": "tests.test_asks.Intake.test_intake_with_a_pick_by",
+  "file": "ev/asks.py",
+  "find": "why.append(\"pick_by: an intake ask has pick_by none\")",
+  "replace": "pass"
+ },
+ {
+  "test": "tests.test_asks.Once.test_add_once_twice_gives_one_row_and_the_same_id",
+  "file": "ev/asks.py",
+  "find": "if live.get(\"project\") == ask.get(\"project\") and live.get(\"kind\") == ask.get(\"kind\"):",
+  "replace": "if False:"
+ },
+ {
+  "test": "tests.test_spend.Spend.test_bad_rows_are_refused_by_add",
+  "file": "ev/spend.py",
+  "find": "if not isinstance(usd, (int, float)) or isinstance(usd, bool) or not math.isfinite(usd) or usd < 0:",
+  "replace": "if False:"
+ },
+ {
+  "test": "tests.test_spend.Spend.test_negative_usd",
+  "file": "ev/spend.py",
+  "find": "if not isinstance(usd, (int, float)) or isinstance(usd, bool) or not math.isfinite(usd) or usd < 0:",
+  "replace": "if not isinstance(usd, (int, float)) or isinstance(usd, bool) or not math.isfinite(usd):"
+ },
+ {
+  "test": "tests.test_spend.Spend.test_unknown_type",
+  "file": "ev/spend.py",
+  "find": "if row.get(\"type\") not in TYPES:",
+  "replace": "if False:"
+ },
+ {
+  "test": "tests.test_spend.Spend.test_grant_by_someone_other_than_the_owner",
+  "file": "ev/spend.py",
+  "find": "elif row.get(\"type\") == \"grant\" and by != \"owner\":",
+  "replace": "elif False:"
+ },
+ {
+  "test": "tests.test_spend.Spend.test_source_under_a_blocked_folder",
+  "file": "ev/spend.py",
+  "find": "elif _blocked() & set(PurePath(source.split(\":\")[0]).parts):",
+  "replace": "elif False:"
+ },
+ {
+  "test": "tests.test_items.Intake.test_second_call_for_the_same_gate_and_ref_is_409",
+  "file": "ev/items.py",
+  "find": "            if ask is not None:\n                return 409",
+  "replace": "            if False:\n                return 409"
+ },
+ {
+  "test": "tests.test_items.Intake.test_half_state_item_without_ask_is_repaired",
+  "file": "ev/items.py",
+  "find": "            if ask is not None:\n                return 409",
+  "replace": "            if False:\n                return 409"
+ },
+ {
+  "test": "tests.test_items.Intake.test_empty_text_refused",
+  "file": "ev/items.py",
+  "find": "    if not text:\n        return 400, {\"error\": \"text: an item",
+  "replace": "    if False:\n        return 400, {\"error\": \"text: an item"
+ },
+ {
+  "test": "tests.test_items.Intake.test_no_gate_refused",
+  "file": "ev/items.py",
+  "find": "    if not gate:\n",
+  "replace": "    if False:\n"
+ },
+ {
+  "test": "tests.test_items.Intake.test_no_ref_refused",
+  "file": "ev/items.py",
+  "find": "    if not ref and gate != MANUAL:",
+  "replace": "    if False:"
+ },
+ {
+  "test": "tests.test_items.Intake.test_bad_link_refused_with_nothing_written",
+  "file": "ev/items.py",
+  "find": "        if why:\n            return 400, {\"error\": \"Refused",
+  "replace": "        if False:\n            return 400, {\"error\": \"Refused"
+ },
+ {
+  "test": "tests.test_items.Accept.test_refuses_a_non_intake_ask",
+  "file": "ev/items.py",
+  "find": "if not isinstance(ask, dict) or ask.get(\"kind\") != asks.INTAKE:",
+  "replace": "if not isinstance(ask, dict):"
+ },
+ {
+  "test": "tests.test_items.Accept.test_refuses_a_drop_answer",
+  "file": "ev/items.py",
+  "find": "if answer.get(\"end\") != \"answer\" or answer.get(\"key\") != \"accept\":",
+  "replace": "if answer.get(\"end\") != \"answer\":"
+ },
+ {
+  "test": "tests.test_items.Accept.test_refuses_a_withdraw",
+  "file": "ev/items.py",
+  "find": "if answer.get(\"end\") != \"answer\" or answer.get(\"key\") != \"accept\":",
+  "replace": "if answer.get(\"key\") != \"accept\":"
+ },
+ {
+  "test": "tests.test_items.Accept.test_refuses_an_answer_of_another_ask",
+  "file": "ev/items.py",
+  "find": "if not isinstance(answer, dict) or answer.get(\"ask_id\") != ask.get(\"id\"):",
+  "replace": "if not isinstance(answer, dict):"
+ },
+ {
+  "test": "tests.test_items.Accept.test_two_repos_and_no_repo_in_the_answer_stops_with_no_grant",
+  "file": "ev/items.py",
+  "find": "if project.get(\"state\") != \"stopped\" and not project.get(\"error\") and not _has_grant",
+  "replace": "if not _has_grant"
+ },
+ {
+  "test": "tests.test_items.Accept.test_repo_not_in_config_stops_with_no_grant",
+  "file": "ev/items.py",
+  "find": "if project.get(\"state\") != \"stopped\" and not project.get(\"error\") and not _has_grant",
+  "replace": "if not _has_grant"
+ },
+ {
+  "test": "tests.test_items.Accept.test_accept_twice_one_project_one_grant",
+  "file": "ev/items.py",
+  "find": "project = next((p for p in known if p.get(\"item_id\") == item_id), None)",
+  "replace": "project = None"
+ },
+ {
+  "test": "tests.test_items.ResolveRepo.test_cases",
+  "file": "ev/items.py",
+  "find": "return None, f\"repo: {repo} is not in config repos.\"",
+  "replace": "return target, \"\""
+ },
+ {
+  "test": "tests.test_items.Projects.test_set_project_unknown_id",
+  "file": "ev/items.py",
+  "find": "current = projects().get(id)",
+  "replace": "current = projects().get(id, {\"id\": id})"
+ },
+ {
+  "test": "tests.test_items.Projects.test_set_project_bad_state",
+  "file": "ev/items.py",
+  "find": "if \"state\" in fields and fields[\"state\"] not in STATES:",
+  "replace": "if False:"
+ },
+ {
+  "test": "tests.test_items.Projects.test_set_project_bad_care",
+  "file": "ev/items.py",
+  "find": "if \"care\" in fields and fields[\"care\"] not in CARE:",
+  "replace": "if False:"
+ },
+ {
+  "test": "tests.test_items.Projects.test_set_project_fixed_fields",
+  "file": "ev/items.py",
+  "find": "        if name in fields:\n",
+  "replace": "        if False:\n"
+ },
+ {
+  "test": "tests.test_items.Projects.test_project_by_token",
+  "file": "ev/items.py",
+  "find": "return row if hmac.compare_digest(row[\"token\"].encode(), token.encode()) else None",
+  "replace": "return row"
+ },
+ {
+  "test": "tests.test_items.Findings.test_no_text",
+  "file": "ev/items.py",
+  "find": "    if not text:\n        return 400, {\"error\": \"text: a finding",
+  "replace": "    if False:\n        return 400, {\"error\": \"text: a finding"
+ },
+ {
+  "test": "tests.test_items.Findings.test_bad_sure",
+  "file": "ev/items.py",
+  "find": "    if sure not in asks.SURE:",
+  "replace": "    if False:"
+ },
+ {
+  "test": "tests.test_items.Findings.test_no_source",
+  "file": "ev/items.py",
+  "find": "    if not _text(source):",
+  "replace": "    if False:"
+ },
+ {
+  "test": "tests.test_items.Findings.test_no_by",
+  "file": "ev/items.py",
+  "find": "    if not _text(by):",
+  "replace": "    if False:"
+ },
+ {
+  "test": "tests.test_items.Findings.test_unknown_project",
+  "file": "ev/items.py",
+  "find": "        if project not in projects():\n            return 400",
+  "replace": "        if False:\n            return 400"
+ },
+ {
+  "test": "tests.test_items.Chat.test_unknown_project_refused",
+  "file": "ev/items.py",
+  "find": "        if project not in projects():\n            raise",
+  "replace": "        if False:\n            raise"
+ },
+ {
+  "test": "tests.test_items.Chat.test_bad_from_refused",
+  "file": "ev/items.py",
+  "find": "    if frm not in CHAT_FROM:",
+  "replace": "    if False:"
+ },
+ {
+  "test": "tests.test_items.Chat.test_empty_text_refused",
+  "file": "ev/items.py",
+  "find": "    if not text:\n        raise ValueError(\"text: a chat",
+  "replace": "    if False:\n        raise ValueError(\"text: a chat"
+ },
+ {
+  "test": "tests.test_items.Chat.test_set_chat_unknown_id_and_bad_state",
+  "file": "ev/items.py",
+  "find": "\"id\").get(id)",
+  "replace": "\"id\").get(id, {\"id\": id})"
+ },
+ {
+  "test": "tests.test_items.Feedback.test_dedupe_by_gate_and_ref",
+  "file": "ev/items.py",
+  "find": "            if first is not None:\n                return first",
+  "replace": "            if False:\n                return first"
+ },
+ {
+  "test": "tests.test_items.Feedback.test_empty_text_refused",
+  "file": "ev/items.py",
+  "find": "    if not text:\n        raise ValueError(\"text: feedback",
+  "replace": "    if False:\n        raise ValueError(\"text: feedback"
+ },
+ {
+  "test": "tests.test_server.Server.test_other_host_on_get",
+  "file": "ev/server.py",
+  "find": "    if headers.get(\"Host\", \"\") not in hosts:",
+  "replace": "    if False:"
+ },
+ {
+  "test": "tests.test_server.Server.test_other_host_on_post",
+  "file": "ev/server.py",
+  "find": "    if headers.get(\"Host\", \"\") not in hosts:",
+  "replace": "    if False:"
+ },
+ {
+  "test": "tests.test_server.Server.test_post_with_no_origin",
+  "file": "ev/server.py",
+  "find": "if headers.get(\"Origin\", \"\") not in",
+  "replace": "if False and headers.get(\"Origin\", \"\") not in"
+ },
+ {
+  "test": "tests.test_server.Server.test_text_plain_body",
+  "file": "ev/server.py",
+  "find": ".strip().lower() != \"application/json\":",
+  "replace": ".strip().lower() == \"never\":"
+ },
+ {
+  "test": "tests.test_server.Server.test_body_over_16_kb",
+  "file": "ev/server.py",
+  "find": "int(length) > MAX_BODY",
+  "replace": "int(length) > 10 * MAX_BODY"
+ },
+ {
+  "test": "tests.test_server.Server.test_unlisted_path_is_404_with_no_listing",
+  "file": "ev/server.py",
+  "find": "name = \"queue.html\" if path == \"/\" else path[1:] if path.startswith(\"/\") else \"\"",
+  "replace": "name = \"queue.html\""
+ },
+ {
+  "test": "tests.test_server.Server.test_second_answer_gets_409_and_the_owner_is_set_by_the_server",
+  "file": "ev/server.py",
+  "find": "by=\"owner\", via=\"page\",",
+  "replace": "by=str(body.get(\"by\") or \"owner\"), via=\"page\","
+ },
+ {
+  "test": "tests.test_server.Token.test_post_without_the_page_token_is_refused",
+  "file": "ev/server.py",
+  "find": "        if not token_ok(self.headers, self.token):",
+  "replace": "        if False:"
+ },
+ {
+  "test": "tests.test_server.Token.test_post_with_a_wrong_token_is_refused",
+  "file": "ev/server.py",
+  "find": "return bool(token) and hmac.compare_digest(given.encode(), token.encode())",
+  "replace": "return bool(token) and bool(given)"
+ },
+ {
+  "test": "tests.test_server.Token.test_token_file_is_0600",
+  "file": "ev/server.py",
+  "find": "0o600)\n        try:\n            os.fchmod(fd, 0o600)",
+  "replace": "0o644)\n        try:\n            os.fchmod(fd, 0o644)"
+ },
+ {
+  "test": "tests.test_server.Chat.test_chat_refused_for_a_project_with_no_session",
+  "file": "ev/server.py",
+  "find": "    if row.get(\"session_id\") not in session_ids():",
+  "replace": "    if False:"
+ },
+ {
+  "test": "tests.test_server.Chat.test_chat_refused_for_an_unknown_project",
+  "file": "ev/server.py",
+  "find": "    row = items.projects().get(project)\n    if row is None:",
+  "replace": "    row = items.projects().get(project) or {}\n    if False:"
+ },
+ {
+  "test": "tests.test_server.IntakeAnswer.test_accept_with_a_repo_not_in_config_is_refused",
+  "file": "ev/server.py",
+  "find": "        if repo is None:\n            return 400",
+  "replace": "        if False:\n            return 400"
+ },
+ {
+  "test": "tests.test_server.Reads.test_with_a_bad_line_the_state_shows_no_asks_and_no_empty_state",
+  "file": "ev/server.py",
+  "find": "live = [] if bad else rows.live_asks(found, decisions)",
+  "replace": "live = rows.live_asks(found, decisions)"
+ },
+ {
+  "test": "tests.test_server.State.test_state_holds_no_token_session_id_or_absolute_path",
+  "file": "ev/server.py",
+  "find": "\"has_session\": p.get(\"session_id\") in sessions,",
+  "replace": "\"has_session\": p.get(\"session_id\") in sessions, \"session_id\": p.get(\"session_id\"),"
+ },
+ {
+  "test": "tests.test_server.State.test_runner_off_with_no_heartbeat_and_on_with_a_fresh_one",
+  "file": "ev/server.py",
+  "find": "\"off\": age is None or age > 3 * tick}",
+  "replace": "\"off\": False}"
+ },
+ {
+  "test": "tests.test_server.PageSource.test_page_source_has_no_markup_strings_and_no_external_requests",
+  "file": "ev/web/queue.html",
+  "find": "$(\"chat-n\").textContent = String(msgs.length);",
+  "replace": "$(\"chat-n\").innerHTML = String(msgs.length);"
+ },
+ {
+  "test": "tests.test_driver.Promises.test_second_send_on_a_busy_session_is_refused_and_writes_no_row",
+  "file": "ev/driver.py",
+  "find": "fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)",
+  "replace": "pass"
+ },
+ {
+  "test": "tests.test_driver.Promises.test_cwd_outside_the_repos_is_refused_with_no_row",
+  "file": "ev/driver.py",
+  "find": "if kind != \"one_shot\" and config.repo_of(self.cfg, cwd) is None:",
+  "replace": "if False:"
+ },
+ {
+  "test": "tests.test_driver.Promises.test_end_row_when_run_raises",
+  "file": "ev/driver.py",
+  "find": "turn = Turn(ok=False, error=f\"{type(error).__name__}: {error}\")",
+  "replace": "raise"
+ },
+ {
+  "test": "tests.test_driver.Promises.test_turn_limit_kills_the_whole_group",
+  "file": "ev/driver.py",
+  "find": "if state[\"timed_out\"]:",
+  "replace": "if False:"
+ },
+ {
+  "test": "tests.test_driver.Promises.test_turn_limit_kills_the_whole_group",
+  "file": "ev/driver.py",
+  "find": "            if pid:\n                kill_group(pid)",
+  "replace": "            if pid:\n                pass"
+ },
+ {
+  "test": "tests.test_driver.Stream.test_result_is_error_is_not_ok",
+  "file": "ev/driver.py",
+  "find": "elif stream.result.get(\"is_error\") is not False:",
+  "replace": "elif False:"
+ },
+ {
+  "test": "tests.test_driver.Stream.test_exit_code_1_after_a_good_result_is_not_ok",
+  "file": "ev/driver.py",
+  "find": "elif code != 0:",
+  "replace": "elif False:"
+ },
+ {
+  "test": "tests.test_driver.Stream.test_a_line_that_is_not_json_is_not_ok",
+  "file": "ev/driver.py",
+  "find": "if stream.bad:",
+  "replace": "if False:"
+ },
+ {
+  "test": "tests.test_driver.Stream.test_a_json_line_that_is_not_an_object_is_not_ok",
+  "file": "ev/driver.py",
+  "find": "        if not isinstance(event, dict):\n            self.bad = True",
+  "replace": "        if not isinstance(event, dict):\n            return"
+ },
+ {
+  "test": "tests.test_driver.Stream.test_session_id_mismatch_is_not_ok",
+  "file": "ev/driver.py",
+  "find": "elif stream.mismatch:",
+  "replace": "elif False:"
+ },
+ {
+  "test": "tests.test_driver.Stream.test_no_result_event_is_not_ok",
+  "file": "ev/driver.py",
+  "find": "elif stream.result is None:",
+  "replace": "elif False and stream.result is None:"
+ },
+ {
+  "test": "tests.test_driver.OptionSets.test_slack_read_set_refuses_the_send_tool",
+  "file": "ev/driver.py",
+  "find": "if send and send in read_tools:",
+  "replace": "if False:"
+ },
+ {
+  "test": "tests.test_driver.OptionSets.test_slack_post_set_holds_only_the_send_tool",
+  "file": "ev/driver.py",
+  "find": "if not isinstance(send, str) or not send.strip():",
+  "replace": "if False:"
+ },
+ {
+  "test": "tests.test_driver.Stream.test_missing_executable_still_writes_the_end_row",
+  "file": "ev/driver.py",
+  "find": "turn = Turn(ok=False, error=f\"{type(error).__name__}: {error}\")",
+  "replace": "raise"
+ },
+ {
+  "test": "tests.test_floor.Route.test_empty_proxy_may_answer_is_owner",
+  "file": "ev/floor.py",
+  "find": "if ask.get(\"kind\") not in (cfg.get(\"proxy_may_answer\") or []):",
+  "replace": "if False:"
+ },
+ {
+  "test": "tests.test_floor.Route.test_interrupt_is_owner",
+  "file": "ev/floor.py",
+  "find": "if ask.get(\"level\") == \"interrupt\":",
+  "replace": "if False:"
+ },
+ {
+  "test": "tests.test_floor.Route.test_not_reversible_is_owner",
+  "file": "ev/floor.py",
+  "find": "if ask.get(\"reversible\") != \"yes\":",
+  "replace": "if False:"
+ },
+ {
+  "test": "tests.test_floor.Route.test_touches_outside_is_owner",
+  "file": "ev/floor.py",
+  "find": "if ask.get(\"touches\") != \"local\":",
+  "replace": "if False:"
+ },
+ {
+  "test": "tests.test_floor.Route.test_a_cost_not_known_is_owner",
+  "file": "ev/floor.py",
+  "find": "if not costs or any(cost is None for cost in costs):",
+  "replace": "costs = [c for c in costs if c is not None]\n    if not costs:"
+ },
+ {
+  "test": "tests.test_floor.Route.test_largest_cost_above_what_is_left_is_owner",
+  "file": "ev/floor.py",
+  "find": "if max(costs) > spend.left(",
+  "replace": "if False and max(costs) > spend.left("
+ },
+ {
+  "test": "tests.test_floor.Route.test_ask_instead_is_owner",
+  "file": "ev/floor.py",
+  "find": "if _yes(row.get(\"ask_instead\")):",
+  "replace": "if False:"
+ },
+ {
+  "test": "tests.test_floor.Route.test_pick_row_with_error_is_owner",
+  "file": "ev/floor.py",
+  "find": "if row.get(\"error\"):",
+  "replace": "if False:"
+ },
+ {
+  "test": "tests.test_floor.Route.test_no_pick_row_is_owner",
+  "file": "ev/floor.py",
+  "find": "row = picks().get(ask.get(\"id\"))",
+  "replace": "row = picks().get(ask.get(\"id\")) or {\"pick\": \"Continue\"}"
+ },
+ {
+  "test": "tests.test_floor.Route.test_pick_not_a_choice_key_is_owner",
+  "file": "ev/floor.py",
+  "find": "if row.get(\"pick\") not in [c.get(\"key\")",
+  "replace": "if False and row.get(\"pick\") not in [c.get(\"key\")"
+ },
+ {
+  "test": "tests.test_floor.Pick.test_called_twice_is_one_call_and_one_row",
+  "file": "ev/floor.py",
+  "find": "    if found is not None:\n        return found\n    skill",
+  "replace": "    if False:\n        return found\n    skill"
+ },
+ {
+  "test": "tests.test_floor.Pick.test_no_skill_is_no_call_and_no_row",
+  "file": "ev/floor.py",
+  "find": "if not skill:\n        return None",
+  "replace": "if False:\n        return None"
+ },
+ {
+  "test": "tests.test_floor.Pick.test_reply_not_json_is_one_error_row_and_no_retry",
+  "file": "ev/floor.py",
+  "find": "    if found is not None:\n        return found\n    skill",
+  "replace": "    if False:\n        return found\n    skill"
+ },
+ {
+  "test": "tests.test_floor.Pick.test_turn_not_ok_is_an_error_row",
+  "file": "ev/floor.py",
+  "find": "    if turn.ok:",
+  "replace": "    if True:"
+ },
+ {
+  "test": "tests.test_floor.Pick.test_wrong_pick_key_is_an_error_row",
+  "file": "ev/floor.py",
+  "find": "if not isinstance(found[\"pick\"], str) or (found[\"pick\"] and found[\"pick\"] not in keys):",
+  "replace": "if not isinstance(found[\"pick\"], str):"
+ },
+ {
+  "test": "tests.test_floor.Pick.test_bad_fields_are_error_rows",
+  "file": "ev/floor.py",
+  "find": "if found[\"sure\"] not in asks.SURE:",
+  "replace": "if False:"
+ },
+ {
+  "test": "tests.test_floor.Pick.test_the_lock_is_not_held_during_the_call",
+  "file": "ev/floor.py",
+  "find": "turn = driver.one_shot(",
+  "replace": "with rows.locked(): turn = driver.one_shot("
+ },
+ {
+  "test": "tests.test_care.Due.test_not_at_a_boundary_is_not_due",
+  "file": "ev/care.py",
+  "find": "if status is None or status.get(\"step_boundary\") is not True:",
+  "replace": "if status is None:"
+ },
+ {
+  "test": "tests.test_care.Due.test_below_the_limit_is_not_due",
+  "file": "ev/care.py",
+  "find": "if not tokens > cfg[\"compact_at_tokens\"]:",
+  "replace": "if False:"
+ },
+ {
+  "test": "tests.test_care.Due.test_no_status_is_not_due",
+  "file": "ev/care.py",
+  "find": "if status is None or status.get(\"step_boundary\") is not True:",
+  "replace": "if status is not None and status.get(\"step_boundary\") is not True:"
+ },
+ {
+  "test": "tests.test_care.Due.test_care_in_progress_is_not_due",
+  "file": "ev/care.py",
+  "find": "if project_row.get(\"care\", \"\") != \"\":",
+  "replace": "if False:"
+ },
+ {
+  "test": "tests.test_care.Due.test_a_live_care_ask_blocks_due",
+  "file": "ev/care.py",
+  "find": "return not blocked(project_row[\"id\"])",
+  "replace": "return True"
+ },
+ {
+  "test": "tests.test_care.ReadStatus.test_missing_is_none",
+  "file": "ev/care.py",
+  "find": "except (OSError, ValueError):\n        return None",
+  "replace": "except (OSError, ValueError):\n        return {\"state\": \"working\", \"step_boundary\": False}"
+ },
+ {
+  "test": "tests.test_care.ReadStatus.test_not_json_is_none",
+  "file": "ev/care.py",
+  "find": "except (OSError, ValueError):\n        return None",
+  "replace": "except (OSError, ValueError):\n        return {\"state\": \"working\", \"step_boundary\": False}"
+ },
+ {
+  "test": "tests.test_care.ReadStatus.test_bad_state_is_none",
+  "file": "ev/care.py",
+  "find": "if not isinstance(data, dict) or data.get(\"state\") not in STATES:",
+  "replace": "if not isinstance(data, dict):"
+ },
+ {
+  "test": "tests.test_care.ReadStatus.test_step_boundary_string_is_not_true",
+  "file": "ev/care.py",
+  "find": "\"step_boundary\": data.get(\"step_boundary\") is True",
+  "replace": "\"step_boundary\": bool(data.get(\"step_boundary\"))"
+ },
+ {
+  "test": "tests.test_care.Sequence.test_stash_compact_regain_in_one_session_and_no_start",
+  "file": "ev/care.py",
+  "find": "turn = driver.send(project_row[\"id\"]",
+  "replace": "turn = driver.start(project_row[\"id\"]"
+ },
+ {
+  "test": "tests.test_care.Sequence.test_failed_verify_is_one_care_ask_and_no_compact",
+  "file": "ev/care.py",
+  "find": "problems = verify_handoff(paths.handoff(project), since)",
+  "replace": "problems = []"
+ },
+ {
+  "test": "tests.test_care.Sequence.test_handoff_older_than_the_stash_start_fails",
+  "file": "ev/care.py",
+  "find": "if stat.st_mtime < since:",
+  "replace": "if False:"
+ },
+ {
+  "test": "tests.test_care.Sequence.test_verify_failing_twice_is_still_one_live_care_ask",
+  "file": "ev/care.py",
+  "find": "asks.add_once(asks.runner_ask(",
+  "replace": "asks.add(asks.runner_ask("
+ },
+ {
+  "test": "tests.test_care.Sequence.test_compact_without_compacted_is_one_care_ask_and_no_regain",
+  "file": "ev/care.py",
+  "find": "return ok is True and compacted is True",
+  "replace": "return ok is True"
+ },
+ {
+  "test": "tests.test_care.Sequence.test_refused_send_changes_nothing",
+  "file": "ev/care.py",
+  "find": "if turn.refused:\n        return None",
+  "replace": "if False:\n        return None"
+ },
+ {
+  "test": "tests.test_care.Sequence.test_refused_regain_keeps_regain",
+  "file": "ev/care.py",
+  "find": "if turn is not None and turn.ok:",
+  "replace": "if True:"
+ },
+ {
+  "test": "tests.test_care.Sequence.test_kill_after_stash_row_before_send_sends_the_stash",
+  "file": "ev/care.py",
+  "find": "_send(row, driver, cfg, _stash_prompt(project), \"care:stash\")\n            return",
+  "replace": "return"
+ },
+ {
+  "test": "tests.test_care.Sequence.test_kill_after_the_compact_turn_ended_does_not_compact_again",
+  "file": "ev/care.py",
+  "find": "done = _care_turn(project, \"care:compact\", since)",
+  "replace": "done = None"
+ },
+ {
+  "test": "tests.test_care.Due.test_a_boundary_served_by_the_last_care_is_not_due_again",
+  "file": "ev/care.py",
+  "find": "    if status.get(\"_mtime\", 0.0) <= _last_care_end(project_row[\"id\"]) + 1.0:  # turn times are whole seconds",
+  "replace": "    if False:"
+ },
+ {
+  "test": "tests.test_care.Sequence.test_failed_regain_is_resent_then_one_care_ask",
+  "file": "ev/care.py",
+  "find": "if turn is not None and turn.ok:",
+  "replace": "if turn is not None:"
+ },
+ {
+  "test": "tests.test_care.Sequence.test_failed_stash_is_resent_then_one_care_ask",
+  "file": "ev/care.py",
+  "find": "if any(row.get(\"ok\") is True for row in found):",
+  "replace": "if found:"
+ },
+ {
+  "test": "tests.test_care.Sequence.test_care_ask_not_written_leaves_care_and_logs",
+  "file": "ev/care.py",
+  "find": "if status != 200:\n        log.error",
+  "replace": "if False:\n        log.error"
+ },
+ {
+  "test": "tests.test_runner.Intake.test_nothing_starts_until_accept",
+  "file": "ev/runner.py",
+  "find": "    for end in decisions:\n        if end.get(\"end\") != \"answer\"",
+  "replace": "    for end in decisions + [{\"ask_id\": a[\"id\"], \"end\": \"answer\", \"key\": \"accept\"} for a in all_asks]:\n        if end.get(\"end\") != \"answer\""
+ },
+ {
+  "test": "tests.test_runner.Intake.test_start_once_across_a_restart",
+  "file": "ev/runner.py",
+  "find": "if not snap.delivered(project, \"start\"):",
+  "replace": "if True:"
+ },
+ {
+  "test": "tests.test_runner.Answers.test_answer_delivered_once",
+  "file": "ev/runner.py",
+  "find": "        if snap.delivered(project, purpose):\n            continue",
+  "replace": "        if False:\n            continue"
+ },
+ {
+  "test": "tests.test_runner.Answers.test_two_failures_raise_one_stopped_ask_and_no_third_send",
+  "file": "ev/runner.py",
+  "find": "if snap.failures(project, purpose) >= MAX_FAILS:",
+  "replace": "if False:"
+ },
+ {
+  "test": "tests.test_runner.Answers.test_stop_answer_stops_the_project",
+  "file": "ev/runner.py",
+  "find": "items.set_project(project, state=\"stopped\")",
+  "replace": "pass"
+ },
+ {
+  "test": "tests.test_runner.Chat.test_queued_delivered_answered",
+  "file": "ev/runner.py",
+  "find": "_mark_chat(row[\"id\"], ids, turn.text or \"\")",
+  "replace": "pass"
+ },
+ {
+  "test": "tests.test_runner.Chat.test_message_added_mid_turn_waits_for_the_next",
+  "file": "ev/runner.py",
+  "find": "_mark_chat(row[\"id\"], ids, turn.text or \"\")",
+  "replace": "_mark_chat(row[\"id\"], [m[\"id\"] for m in items.chat(row[\"id\"]) if m.get(\"from\") == \"owner\"], turn.text or \"\")"
+ },
+ {
+  "test": "tests.test_runner.Concurrency.test_tick_does_not_block_on_a_running_turn",
+  "file": "ev/runner.py",
+  "find": "        pool.submit(wrapped)",
+  "replace": "        wrapped()"
+ },
+ {
+  "test": "tests.test_runner.Concurrency.test_max_agents_cap",
+  "file": "ev/runner.py",
+  "find": "if len(busy) >= cap:",
+  "replace": "if False:"
+ },
+ {
+  "test": "tests.test_runner.Concurrency.test_state_lock_is_free_while_a_turn_runs",
+  "file": "ev/runner.py",
+  "find": "    _guard(\"projects\", _projects, cfg, driver, pool)",
+  "replace": "    with rows.locked(): _guard(\"projects\", _projects, cfg, driver, pool)"
+ },
+ {
+  "test": "tests.test_runner.Status.test_missing_status_one_more_turn_then_one_stopped_ask",
+  "file": "ev/runner.py",
+  "find": "if last.get(\"purpose\") == \"remind\":",
+  "replace": "if False:"
+ },
+ {
+  "test": "tests.test_runner.Status.test_stale_status_one_more_turn_then_one_stopped_ask",
+  "file": "ev/runner.py",
+  "find": "status[\"_mtime\"] >= int(_epoch(last.get(\"started\")))",
+  "replace": "True"
+ },
+ {
+  "test": "tests.test_runner.Status.test_waiting_with_a_live_ask_does_nothing",
+  "file": "ev/runner.py",
+  "find": "if not snap.live_of(project):",
+  "replace": "if True:"
+ },
+ {
+  "test": "tests.test_runner.Status.test_done_sets_done_and_no_more_turns",
+  "file": "ev/runner.py",
+  "find": "    items.set_project(project, state=\"done\")\n    return None",
+  "replace": "    return None"
+ },
+ {
+  "test": "tests.test_runner.Status.test_live_stopped_ask_pauses_continue",
+  "file": "ev/runner.py",
+  "find": "    if stopped_live:\n        return None",
+  "replace": "    if False:\n        return None"
+ },
+ {
+  "test": "tests.test_runner.Status.test_stopped_with_an_error_raises_one_ask",
+  "file": "ev/runner.py",
+  "find": "and not any(a.get(\"project\") == project and a.get(\"kind\") == \"stopped\"",
+  "replace": "and not any(False and a.get(\"kind\") == \"stopped\""
+ },
+ {
+  "test": "tests.test_runner.Care.test_after_care_the_same_boundary_starts_no_second_care_and_no_reminder",
+  "file": "ev/runner.py",
+  "find": "    after_care = str(last.get(\"purpose\", \"\")).startswith(\"care:\")",
+  "replace": "    after_care = False"
+ },
+ {
+  "test": "tests.test_runner.Loop.test_second_runner_exits",
+  "file": "ev/runner.py",
+  "find": "            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)",
+  "replace": "            pass"
+ },
+ {
+  "test": "tests.test_runner.Loop.test_recover_leaves_a_process_that_is_not_a_turn",
+  "file": "ev/runner.py",
+  "find": " and driver_module.is_turn_process(pid):",
+  "replace": ":"
+ },
+ {
+  "test": "tests.test_runner.Loop.test_invalid_config_exits_before_any_step",
+  "file": "ev/runner.py",
+  "find": "    problems = config.validate(cfg)\n    if problems:",
+  "replace": "    problems = []\n    if problems:"
+ },
+ {
+  "test": "tests.test_runner.Fixes.test_retry_reply_keeps_the_replies_cursor",
+  "file": "ev/runner.py",
+  "find": "    if retry:\n        log.error(",
+  "replace": "    if False:\n        log.error("
+ },
+ {
+  "test": "tests.test_runner.Fixes.test_missing_grant_is_repaired_once",
+  "file": "ev/runner.py",
+  "find": "f\"intake {ask['id']}\" in grants)",
+  "replace": "True)"
+ },
+ {
+  "test": "tests.test_runner.Fixes.test_repo_gone_from_config_raises_one_ask_and_no_turn",
+  "file": "ev/runner.py",
+  "find": "if config.repo_of(cfg, row.get(\"repo\") or \"/nonexistent-repo\") is None:",
+  "replace": "if False:"
+ },
+ {
+  "test": "tests.test_runner.Fixes.test_refused_turn_raises_one_ask_and_stops_turns",
+  "file": "ev/runner.py",
+  "find": "        _stopped(row[\"id\"], f\"Project {row['id']} cannot run a turn. Look at it?\", f\"{REFUSED}: {turn.error}\")",
+  "replace": "        pass"
+ },
+ {
+  "test": "tests.test_runner.Fixes.test_failed_first_turn_is_sent_again",
+  "file": "ev/runner.py",
+  "find": "resume = row.get(\"session_id\") in snap.sessions",
+  "replace": "resume = False"
+ },
+ {
+  "test": "tests.test_runner.Fixes.test_two_failed_first_turns_raise_one_stopped_ask",
+  "file": "ev/runner.py",
+  "find": "if snap.failures(project, \"start\") >= MAX_FAILS:",
+  "replace": "if False:"
+ },
+ {
+  "test": "tests.test_runner.Fixes.test_runner_care_ask_answered_stop_stops_the_project",
+  "file": "ev/runner.py",
+  "find": "ask.get(\"by\") == \"runner\" and end is not None",
+  "replace": "ask.get(\"kind\") == \"stopped\" and end is not None"
+ },
+ {
+  "test": "tests.test_runner.Fixes.test_every_project_gets_a_turn_under_the_cap",
+  "file": "ev/runner.py",
+  "find": "return (0 if rank is None else 1, rank or 0, _order(project))",
+  "replace": "return _order(project)"
+ },
+ {
+  "test": "tests.test_channels.PostOff.test_post_off_sends_nothing_and_writes_no_row",
+  "file": "ev/channels/base.py",
+  "find": "if self.gate.get(\"post\") is not True:\n            return False",
+  "replace": "if False:\n            return False"
+ },
+ {
+  "test": "tests.test_channels.PostOn.test_post_to_a_live_intake_is_refused",
+  "file": "ev/channels/base.py",
+  "find": "        if end is None or end.get(\"end\") != \"answer\" or end.get(\"key\") != \"accept\":\n            return None",
+  "replace": "        if False:\n            return None"
+ },
+ {
+  "test": "tests.test_channels.PostOn.test_post_to_a_dropped_intake_is_refused",
+  "file": "ev/channels/base.py",
+  "find": "        if end is None or end.get(\"end\") != \"answer\" or end.get(\"key\") != \"accept\":\n            return None",
+  "replace": "        if False:\n            return None"
+ },
+ {
+  "test": "tests.test_channels.PostOn.test_same_post_key_is_sent_once_with_the_version_line",
+  "file": "ev/channels/base.py",
+  "find": "if any((r[\"gate\"], r[\"thread\"], r[\"kind\"], r[\"ask_id\"]) == key for r in found):",
+  "replace": "if False:"
+ },
+ {
+  "test": "tests.test_channels.PostOn.test_post_for_an_item_of_another_gate_is_refused",
+  "file": "ev/channels/base.py",
+  "find": "if not isinstance(item, dict) or item.get(\"gate\") != self.name or not item.get(\"ref\"):\n            return None\n        stored = items.item_by_ref(self.name, str(item[\"ref\"]))",
+  "replace": "if not isinstance(item, dict):\n            return None\n        stored = items.item_by_ref(str(item[\"gate\"]), str(item[\"ref\"]))"
+ },
+ {
+  "test": "tests.test_channels.PostOn.test_bad_posts_line_refuses_with_a_log_line",
+  "file": "ev/channels/base.py",
+  "find": "log.error(\"post refused: %s line %s is bad (%s)\", bad[0][\"file\"], bad[0][\"line\"], bad[0][\"why\"])\n                return False",
+  "replace": "return False"
+ },
+ {
+  "test": "tests.test_channels.PostOn.test_failed_send_is_logged_and_recorded",
+  "file": "ev/channels/base.py",
+  "find": "if not ok:\n                log.error(\"post not sent: gate %s, thread %s, kind %s, ask %s\", *key)",
+  "replace": "if False:\n                pass"
+ },
+ {
+  "test": "tests.test_channels.PostOn.test_version_line_is_not_doubled",
+  "file": "ev/channels/base.py",
+  "find": "if lines[-1].strip() == last:",
+  "replace": "if False:"
+ },
+ {
+  "test": "tests.test_channels.Ingest.test_ingest_drops_a_message_without_the_mention",
+  "file": "ev/channels/base.py",
+  "find": "if mention in str(item.text).casefold()]",
+  "replace": "if True]"
+ },
+ {
+  "test": "tests.test_channels.Replies.test_owner_only_answerers_turn_a_non_owner_answer_into_feedback",
+  "file": "ev/channels/base.py",
+  "find": "if not owner and cfg.get(\"channel_answerers\") != \"everyone\":",
+  "replace": "if False:"
+ },
+ {
+  "test": "tests.test_channels.Replies.test_non_owner_non_answer_is_feedback_and_never_chat",
+  "file": "ev/channels/base.py",
+  "find": "if owner and project is not None:",
+  "replace": "if project is not None:"
+ },
+ {
+  "test": "tests.test_channels.Replies.test_owner_non_answer_before_a_project_is_feedback",
+  "file": "ev/channels/base.py",
+  "find": "if owner and project is not None:",
+  "replace": "if owner:"
+ },
+ {
+  "test": "tests.test_channels.Replies.test_page_answer_first_then_channel_answer_is_ignored",
+  "file": "ev/channels/base.py",
+  "find": "if status == 409:",
+  "replace": "if False:"
+ },
+ {
+  "test": "tests.test_channels.Replies.test_reply_in_an_unknown_thread_is_ignored",
+  "file": "ev/channels/base.py",
+  "find": "if item is None:\n        return \"ignored\", \"\", None, \"\", True",
+  "replace": "if item is None:\n        return \"ignored\", \"\", None, \"\", False"
+ },
+ {
+  "test": "tests.test_channels.Replies.test_bad_ask_line_is_retry_and_unmarked",
+  "file": "ev/channels/base.py",
+  "find": "if bad:\n        return \"retry\", \"\", None, \"\", False",
+  "replace": "if bad:\n        return \"ignored\", \"\", None, \"\", True"
+ },
+ {
+  "test": "tests.test_channels.Replies.test_end_ask_503_is_retry_and_unmarked",
+  "file": "ev/channels/base.py",
+  "find": "if status == 503:\n            return \"retry\", \"\", None, \"\", False",
+  "replace": "if status == 503:\n            return \"ignored\", \"\", None, \"\", True"
+ },
+ {
+  "test": "tests.test_channels.Replies.test_owner_id_with_a_space_is_the_owner",
+  "file": "ev/channels/base.py",
+  "find": "str(reply.author_id or \"\").strip() == owner",
+  "replace": "str(reply.author_id or \"\") == owner"
+ },
+ {
+  "test": "tests.test_channels.Replies.test_person_id_is_stored_stripped",
+  "file": "ev/channels/base.py",
+  "find": "items.add_feedback(str(reply.author_id or \"\").strip(), reply.author,",
+  "replace": "items.add_feedback(reply.author_id, reply.author,"
+ },
+ {
+  "test": "tests.test_channels.Replies.test_kinds_agree_with_config",
+  "file": "ev/channels/__init__.py",
+  "find": "KINDS = {\"slack\": SlackViaClaude, \"linear\": LinearChannel}",
+  "replace": "KINDS = {\"slack\": SlackViaClaude, \"linear\": LinearChannel, \"pager\": LinearChannel}"
+ },
+ {
+  "test": "tests.test_channels.Replies.test_two_live_asks_sharing_a_key_is_not_an_answer",
+  "file": "ev/channels/base.py",
+  "find": "if len(matches) == 1:",
+  "replace": "if len(matches) >= 1:"
+ },
+ {
+  "test": "tests.test_channels.Replies.test_same_reply_handled_twice_writes_once",
+  "file": "ev/channels/base.py",
+  "find": "if reply.ref in handled:",
+  "replace": "if False:"
+ },
+ {
+  "test": "tests.test_channels.RepliesPostOn.test_short_reply_to_an_interrupt_ends_nothing_and_asks_once",
+  "file": "ev/channels/base.py",
+  "find": "if status == 400 and str(body.get(\"error\", \"\")).startswith(\"reason:\"):",
+  "replace": "if False:"
+ },
+ {
+  "test": "tests.test_channels.ParseAnswer.test_key_later_in_the_sentence_is_not_an_answer",
+  "file": "ev/channels/base.py",
+  "find": "matches = [key for key in keys if key.casefold() == word.casefold()]",
+  "replace": "matches = [key for key in keys if key.casefold() in text.casefold().replace(\".\", \" \").split() or key.casefold() == word.casefold()[:len(key)]]"
+ },
+ {
+  "test": "tests.test_channels.ParseAnswer.test_budget_out_of_range_is_not_an_answer",
+  "file": "ev/channels/base.py",
+  "find": "if not math.isfinite(number) or not 0 <= number <= MAX_BUDGET_USD:\n                return None",
+  "replace": "if False:\n                return None"
+ },
+ {
+  "test": "tests.test_channels.SlackParser.test_a_line_out_of_format_is_unparseable",
+  "file": "ev/channels/slack.py",
+  "find": "            message[\"lines\"].append(_quoted(line))\n        else:\n            return None\n    if not _finish(message, out):\n        return None\n    return out\n\n\ndef parse_thread",
+  "replace": "            message[\"lines\"].append(_quoted(line))\n        else:\n            continue\n    if not _finish(message, out):\n        return None\n    return out\n\n\ndef parse_thread"
+ },
+ {
+  "test": "tests.test_channels.SlackParser.test_payload_not_json_is_none",
+  "file": "ev/channels/slack.py",
+  "find": "except ValueError:\n        return None",
+  "replace": "except ValueError:\n        data = {\"messages\": content}"
+ },
+ {
+  "test": "tests.test_channels.SlackParser.test_payload_without_messages_is_none",
+  "file": "ev/channels/slack.py",
+  "find": "if not isinstance(data, dict) or not isinstance(data.get(\"messages\"), str):\n        return None",
+  "replace": "if not isinstance(data, dict):\n        return None\n    if not isinstance(data.get(\"messages\"), str):\n        return json.dumps(data)"
+ },
+ {
+  "test": "tests.test_channels.SlackParser.test_error_result_is_none",
+  "file": "ev/channels/slack.py",
+  "find": "if result.get(\"is_error\") is True:\n        return None",
+  "replace": "if False:\n        return None"
+ },
+ {
+  "test": "tests.test_channels.SlackChannel.test_unparseable_result_makes_an_empty_result",
+  "file": "ev/channels/slack.py",
+  "find": "log.error(\"%s: ingest result not in the known format; nothing read\", self.name)\n                return [], cursor",
+  "replace": "continue"
+ },
+ {
+  "test": "tests.test_channels.SlackChannel.test_error_result_makes_an_empty_result",
+  "file": "ev/channels/slack.py",
+  "find": "log.error(\"%s: ingest result not in the known format; nothing read\", self.name)\n                return [], cursor",
+  "replace": "continue"
+ },
+ {
+  "test": "tests.test_channels.SlackChannel.test_result_for_another_channel_is_dropped",
+  "file": "ev/channels/slack.py",
+  "find": "if tool_input.get(\"channel_id\") != self.gate[\"channel\"]:\n                log.error(\"%s: %s result for another channel dropped\", self.name, what)\n                continue",
+  "replace": "if False:\n                continue"
+ },
+ {
+  "test": "tests.test_channels.SlackChannel.test_cursor_stops_old_messages",
+  "file": "ev/channels/slack.py",
+  "find": "if _newer(m[\"ts\"], cursor)), key",
+  "replace": "if True), key"
+ },
+ {
+  "test": "tests.test_channels.SlackChannel.test_replies_unparseable_keep_the_cursor",
+  "file": "ev/channels/slack.py",
+  "find": "log.error(\"%s: replies result not in the known format; nothing read\", self.name)\n                return [], cursor",
+  "replace": "continue"
+ },
+ {
+  "test": "tests.test_channels.SlackChannel.test_replies_rotate_over_all_threads",
+  "file": "ev/channels/slack.py",
+  "find": "wanted = [every[(start + n) % len(every)] for n in range(count)]",
+  "replace": "wanted = every[:count]"
+ },
+ {
+  "test": "tests.test_channels.SlackChannel.test_failed_replies_call_keeps_the_rotation",
+  "file": "ev/channels/slack.py",
+  "find": "results = self._results(turn, READ_THREAD, \"replies\")\n        if results is None:\n            return [], cursor",
+  "replace": "results = self._results(turn, READ_THREAD, \"replies\")\n        if results is None:\n            return [], json.dumps({**marks, NEXT: start + count})"
+ },
+ {
+  "test": "tests.test_channels.SlackChannel.test_post_is_false_when_the_send_result_is_an_error",
+  "file": "ev/channels/slack.py",
+  "find": "and r.get(\"is_error\") is not True]",
+  "replace": "]"
+ },
+ {
+  "test": "tests.test_channels.SlackChannel.test_post_is_false_when_the_turn_failed",
+  "file": "ev/channels/slack.py",
+  "find": "if not turn.ok:\n            return \"the turn failed\"",
+  "replace": "if False:\n            return \"the turn failed\""
+ },
+ {
+  "test": "tests.test_channels.SlackChannel.test_post_is_false_in_the_wrong_thread",
+  "file": "ev/channels/slack.py",
+  "find": "if tool_input.get(\"thread_ts\") != thread:",
+  "replace": "if False:"
+ },
+ {
+  "test": "tests.test_channels.SlackChannel.test_post_is_false_at_top_level",
+  "file": "ev/channels/slack.py",
+  "find": "if tool_input.get(\"thread_ts\") != thread:",
+  "replace": "if False:"
+ },
+ {
+  "test": "tests.test_channels.SlackChannel.test_post_is_false_when_the_text_was_reworded",
+  "file": "ev/channels/slack.py",
+  "find": "if not any(isinstance(v, str) and v.rstrip() == want for v in tool_input.values()):",
+  "replace": "if False:"
+ },
+ {
+  "test": "tests.test_channels.SlackChannel.test_post_is_false_for_two_sends",
+  "file": "ev/channels/slack.py",
+  "find": "if len(sends) != 1:",
+  "replace": "if not sends:"
+ },
+ {
+  "test": "tests.test_channels.SlackChannel.test_post_is_false_for_another_channel",
+  "file": "ev/channels/slack.py",
+  "find": "if tool_input.get(\"channel_id\") != self.gate[\"channel\"]:\n            return \"sent to another channel\"",
+  "replace": "if False:\n            return \"sent to another channel\""
+ },
+ {
+  "test": "tests.test_channels.SlackChannel.test_empty_server_key_reads_nothing_and_calls_no_driver",
+  "file": "ev/channels/slack.py",
+  "find": "if not slack.get(\"server_key\") or not found:",
+  "replace": "if not found:"
+ },
+ {
+  "test": "tests.test_channels.SlackChannel.test_empty_slack_config_calls_no_driver",
+  "file": "ev/channels/slack.py",
+  "find": "found = next((n for n in names if isinstance(n, str) and n.endswith(suffix)), \"\")\n        if not slack.get(\"server_key\") or not found:",
+  "replace": "found = next((n for n in names if isinstance(n, str) and n.endswith(suffix)), \"\") or \"mcp__x__\" + suffix\n        if False:"
+ },
+ {
+  "test": "tests.test_channels.SlackChannel.test_make_builds_each_kind_and_refuses_an_unknown_one",
+  "file": "ev/channels/__init__.py",
+  "find": "if kind not in KINDS:",
+  "replace": "if False:"
+ },
+ {
+  "test": "tests.test_cli.InitTest.test_init_refuses_path_that_is_not_a_git_work_tree",
+  "file": "ev/cli.py",
+  "find": "problems = config.save(cfg)",
+  "replace": "problems = []; rows.write_json(paths.config(), cfg)"
+ },
+ {
+  "test": "tests.test_cli.InitTest.test_show_writes_nothing",
+  "file": "ev/cli.py",
+  "find": "    if args.show:\n",
+  "replace": "    if False:\n"
+ },
+ {
+  "test": "tests.test_cli.SlackFromInitTest.test_none_without_a_slack_server",
+  "file": "ev/cli.py",
+  "find": "if \"slack\" in s[\"name\"].lower() and",
+  "replace": "if"
+ },
+ {
+  "test": "tests.test_cli.SlackFromInitTest.test_ignores_a_needs_auth_server",
+  "file": "ev/cli.py",
+  "find": "s.get(\"status\") == \"connected\"",
+  "replace": "s.get(\"status\") != \"x\""
+ },
+ {
+  "test": "tests.test_cli.ItemAskSpendTest.test_item_add_empty_text_refused",
+  "file": "ev/items.py",
+  "find": "        return 400, {\"error\": \"text: an item needs a text.\"}",
+  "replace": "        text = \"(empty)\""
+ },
+ {
+  "test": "tests.test_cli.ItemAskSpendTest.test_ask_add_bad_file_refused",
+  "file": "ev/asks.py",
+  "find": "for field in (\"project\", \"why_now\", \"reversible\", \"touches\", \"by\"):",
+  "replace": "for field in (\"project\", \"reversible\", \"touches\", \"by\"):"
+ },
+ {
+  "test": "tests.test_cli.ItemAskSpendTest.test_ask_withdraw_needs_a_reason",
+  "file": "ev/rows.py",
+  "find": "            return 400, {\"error\": \"reason: a withdraw needs a reason of a few words.\"}",
+  "replace": "            pass"
+ },
+ {
+  "test": "tests.test_cli.ItemAskSpendTest.test_ask_check_returns_1_on_a_changed_source",
+  "file": "ev/cli.py",
+  "find": "    if ask_problems:\n        return 1\n",
+  "replace": "    if ask_problems:\n        return 0\n"
+ },
+ {
+  "test": "tests.test_cli.ItemAskSpendTest.test_spend_add_refuses_a_grant_not_by_the_owner",
+  "file": "ev/spend.py",
+  "find": "        why.append(\"by: a grant is made by the owner only\")",
+  "replace": "        pass"
+ },
+ {
+  "test": "tests.test_cli.ItemAskSpendTest.test_spend_add_refuses_a_bad_source",
+  "file": "ev/spend.py",
+  "find": "            why.append('the source is not file:lines, \"owner said\" or \"intake <ask id>\"')",
+  "replace": "            pass"
+ },
+ {
+  "test": "tests.test_cli.ItemAskSpendTest.test_unsafe_project_name_is_a_refusal",
+  "file": "ev/cli.py",
+  "find": "    except ValueError as error:\n        return refuse(error)",
+  "replace": "    except ZeroDivisionError as error:\n        return refuse(error)"
+ },
+ {
+  "test": "tests.test_cli.PiTest.test_pi_ask_fixes_project_and_by",
+  "file": "ev/cli.py",
+  "find": "    ask[\"project\"] = project\n",
+  "replace": "    pass\n"
+ },
+ {
+  "test": "tests.test_cli.PiTest.test_pi_ask_refuses_intake",
+  "file": "ev/cli.py",
+  "find": "if ask.get(\"kind\") == asks.INTAKE:",
+  "replace": "if False:"
+ },
+ {
+  "test": "tests.test_cli.PiTest.test_pi_ask_refuses_a_wrong_token",
+  "file": "ev/cli.py",
+  "find": "    if pi_row is None:\n",
+  "replace": "    if False:\n"
+ },
+ {
+  "test": "tests.test_cli.PiTest.test_pi_ask_refuses_a_missing_token",
+  "file": "ev/cli.py",
+  "find": "    if pi_row is None:\n",
+  "replace": "    if False:\n"
+ },
+ {
+  "test": "tests.test_cli.PiTest.test_pi_ask_refuses_replacing_another_projects_ask",
+  "file": "ev/cli.py",
+  "find": "        if args.replaces not in own:\n",
+  "replace": "        if False:\n"
+ },
+ {
+  "test": "tests.test_cli.PiTest.test_pi_ask_refuses_a_proxy_pick_label",
+  "file": "ev/cli.py",
+  "find": "if ask.get(\"pick_by\") not in (None, \"\", \"pi\", \"none\"):",
+  "replace": "if False:"
+ },
+ {
+  "test": "tests.test_cli.PiTest.test_pi_spend_refuses_grant",
+  "file": "ev/cli.py",
+  "find": "    if args.type == \"grant\":\n",
+  "replace": "    if False:\n"
+ },
+ {
+  "test": "tests.test_cli.PiTest.test_pi_spend_refuses_by",
+  "file": "ev/cli.py",
+  "find": "    if args.by is not None:\n",
+  "replace": "    if False:\n"
+ },
+ {
+  "test": "tests.test_cli.PiTest.test_pi_guard_refuses_push_to_main",
+  "file": "ev/cli.py",
+  "find": "    return guard_code\n",
+  "replace": "    return 0\n"
+ },
+ {
+  "test": "tests.test_cli.OpsTest.test_doctor_names_a_slack_gate_that_is_not_set_up",
+  "file": "ev/cli.py",
+  "find": "                check(not missing, what,",
+  "replace": "                check(True, what,"
+ },
+ {
+  "test": "tests.test_cli.OpsTest.test_doctor_returns_1_on_a_config_problem",
+  "file": "ev/cli.py",
+  "find": "    return 1 if doctor_failed else 0\n",
+  "replace": "    return 0\n"
+ },
+ {
+  "test": "tests.test_cli.OpsTest.test_stop_does_not_kill_a_pid_that_is_not_ours",
+  "file": "ev/cli.py",
+  "find": "        if pid > 1 and is_ours(pid):\n",
+  "replace": "        if pid > 1:\n"
+ },
+ {
+  "test": "tests.test_cli.OpsTest.test_start_does_not_start_a_second_one",
+  "file": "ev/cli.py",
+  "find": "        if running and is_ours(running):\n",
+  "replace": "        if False:\n"
+ },
+ {
+  "test": "tests.test_guard.DefaultBranchTest.test_push_to_main",
+  "file": "ev/guard.py",
+  "find": "            if _is_default(dst, defaults):",
+  "replace": "            if False:"
+ },
+ {
+  "test": "tests.test_guard.DefaultBranchTest.test_bare_push_on_main",
+  "file": "ev/guard.py",
+  "find": "        if current in defaults:",
+  "replace": "        if False:"
+ },
+ {
+  "test": "tests.test_guard.DefaultBranchTest.test_push_head_on_main",
+  "file": "ev/guard.py",
+  "find": "                dst = self.current(cwd, extra)",
+  "replace": "                dst = 'x'"
+ },
+ {
+  "test": "tests.test_guard.DefaultBranchTest.test_refspec_to_main",
+  "file": "ev/guard.py",
+  "find": "src, colon, dst = spec.partition(\":\")",
+  "replace": "src, colon, dst = spec, \"\", \"\""
+ },
+ {
+  "test": "tests.test_guard.DefaultBranchTest.test_refspec_full_ref_to_main",
+  "file": "ev/guard.py",
+  "find": "    name = name.removeprefix(\"refs/heads/\").removeprefix(\"heads/\")\n    names = {d.lower() for d in defaults}\n    low = name.lower()\n    return low in names or low.rsplit(\"/\", 1)[-1] in names",
+  "replace": "    return name in defaults"
+ },
+ {
+  "test": "tests.test_guard.DefaultBranchTest.test_upstream_is_main",
+  "file": "ev/guard.py",
+  "find": "if merge and _is_default(merge, defaults):",
+  "replace": "if False:"
+ },
+ {
+  "test": "tests.test_guard.DefaultBranchTest.test_detached_head",
+  "file": "ev/guard.py",
+  "find": "if not name or name == \"HEAD\":",
+  "replace": "if not name:"
+ },
+ {
+  "test": "tests.test_guard.DefaultBranchTest.test_dash_c_dir",
+  "file": "ev/guard.py",
+  "find": "if word == \"-C\":",
+  "replace": "if word == \"-C-off\":"
+ },
+ {
+  "test": "tests.test_guard.DefaultBranchTest.test_cd_first",
+  "file": "ev/guard.py",
+  "find": "            if current:\n                commands.append(current)\n            current = []\n",
+  "replace": ""
+ },
+ {
+  "test": "tests.test_guard.DefaultBranchTest.test_cd_then_bare_push_cannot_be_read",
+  "file": "ev/guard.py",
+  "find": "self.cwd = self.cwd / args[0]",
+  "replace": "self.cwd = self.cwd"
+ },
+ {
+  "test": "tests.test_guard.DefaultBranchTest.test_env_assignment",
+  "file": "ev/guard.py",
+  "find": "            match = _ASSIGN.match(first.raw)\n",
+  "replace": "            match = None\n"
+ },
+ {
+  "test": "tests.test_guard.DefaultBranchTest.test_sudo",
+  "file": "ev/guard.py",
+  "find": "if name in _WRAPPERS or name in (\"env\", \"nohup\"):",
+  "replace": "if False:"
+ },
+ {
+  "test": "tests.test_guard.DefaultBranchTest.test_bash_dash_c",
+  "file": "ev/guard.py",
+  "find": "        self.text(words[i].value)",
+  "replace": "        pass"
+ },
+ {
+  "test": "tests.test_guard.DefaultBranchTest.test_command_substitution",
+  "file": "ev/guard.py",
+  "find": "def _unreadable(text: str) -> bool:\n    return ",
+  "replace": "def _unreadable(text: str) -> bool:\n    return False and "
+ },
+ {
+  "test": "tests.test_guard.DefaultBranchTest.test_default_from_remote_head",
+  "file": "ev/guard.py",
+  "find": "names.add(sym[len(prefix):])",
+  "replace": "pass"
+ },
+ {
+  "test": "tests.test_guard.DefaultBranchTest.test_default_from_init_config",
+  "file": "ev/guard.py",
+  "find": "        if init:",
+  "replace": "        if False:"
+ },
+ {
+  "test": "tests.test_guard.DefaultBranchTest.test_git_alias",
+  "file": "ev/guard.py",
+  "find": "        self.git(words + rest, cwd, resolved + 1)",
+  "replace": "        return"
+ },
+ {
+  "test": "tests.test_guard.DefaultBranchTest.test_shell_git_alias",
+  "file": "ev/guard.py",
+  "find": "            if _mentions_risk(alias, self.deploy_raw):",
+  "replace": "            if False:"
+ },
+ {
+  "test": "tests.test_guard.ForceAndDeleteTest.test_force",
+  "file": "ev/guard.py",
+  "find": "            if any(full.startswith(name) for full in _FORCE_OPTS):\n                raise _Refuse(FORCE_PUSH)\n",
+  "replace": ""
+ },
+ {
+  "test": "tests.test_guard.ForceAndDeleteTest.test_short_force",
+  "file": "ev/guard.py",
+  "find": "        if \"f\" in letters:\n            raise _Refuse(FORCE_PUSH)\n",
+  "replace": ""
+ },
+ {
+  "test": "tests.test_guard.ForceAndDeleteTest.test_plus_refspec",
+  "file": "ev/guard.py",
+  "find": "if spec.startswith(\"+\"):",
+  "replace": "if False:"
+ },
+ {
+  "test": "tests.test_guard.ForceAndDeleteTest.test_force_with_lease",
+  "file": "ev/guard.py",
+  "find": "            if any(full.startswith(name) for full in _FORCE_OPTS):\n                raise _Refuse(FORCE_PUSH)\n",
+  "replace": ""
+ },
+ {
+  "test": "tests.test_guard.ForceAndDeleteTest.test_combined_short_force",
+  "file": "ev/guard.py",
+  "find": "        if \"f\" in letters:\n            raise _Refuse(FORCE_PUSH)\n",
+  "replace": ""
+ },
+ {
+  "test": "tests.test_guard.ForceAndDeleteTest.test_mirror",
+  "file": "ev/guard.py",
+  "find": "            if any(full.startswith(name) for full in _DELETE_OPTS):\n                raise _Refuse(DELETE_PUSH)\n",
+  "replace": ""
+ },
+ {
+  "test": "tests.test_guard.ForceAndDeleteTest.test_all",
+  "file": "ev/guard.py",
+  "find": "            if any(full.startswith(name) for full in _DELETE_OPTS):\n                raise _Refuse(DELETE_PUSH)\n",
+  "replace": ""
+ },
+ {
+  "test": "tests.test_guard.ForceAndDeleteTest.test_colon_delete",
+  "file": "ev/guard.py",
+  "find": "if colon and not src:",
+  "replace": "if False:"
+ },
+ {
+  "test": "tests.test_guard.ForceAndDeleteTest.test_delete_flag",
+  "file": "ev/guard.py",
+  "find": "            if any(full.startswith(name) for full in _DELETE_OPTS):\n                raise _Refuse(DELETE_PUSH)\n",
+  "replace": ""
+ },
+ {
+  "test": "tests.test_guard.GhTest.test_pr_merge",
+  "file": "ev/guard.py",
+  "find": "if sub == \"pr\" and second == \"merge\":",
+  "replace": "if False:"
+ },
+ {
+  "test": "tests.test_guard.GhTest.test_release",
+  "file": "ev/guard.py",
+  "find": "if sub == \"release\":",
+  "replace": "if False:"
+ },
+ {
+  "test": "tests.test_guard.GhTest.test_workflow_run",
+  "file": "ev/guard.py",
+  "find": "if sub == \"workflow\" and second == \"run\":",
+  "replace": "if False:"
+ },
+ {
+  "test": "tests.test_guard.GhTest.test_api_post",
+  "file": "ev/guard.py",
+  "find": "if method.upper() != \"GET\":",
+  "replace": "if False:"
+ },
+ {
+  "test": "tests.test_guard.GhTest.test_api_method_delete",
+  "file": "ev/guard.py",
+  "find": "method = word.split(\"=\", 1)[1]",
+  "replace": "pass"
+ },
+ {
+  "test": "tests.test_guard.GhTest.test_api_field_makes_post",
+  "file": "ev/guard.py",
+  "find": "        if fields:",
+  "replace": "        if False:"
+ },
+ {
+  "test": "tests.test_guard.GhTest.test_repo_flag_before_subcommand",
+  "file": "ev/guard.py",
+  "find": "if sub == \"pr\" and second == \"merge\":",
+  "replace": "if False:"
+ },
+ {
+  "test": "tests.test_guard.DeployTest.test_vercel",
+  "file": "ev/guard.py",
+  "find": "raise _Refuse(DEPLOY)",
+  "replace": "pass"
+ },
+ {
+  "test": "tests.test_guard.DeployTest.test_npx_vercel",
+  "file": "ev/guard.py",
+  "find": "candidates.append(rest)",
+  "replace": "pass"
+ },
+ {
+  "test": "tests.test_guard.DeployTest.test_kubectl_apply",
+  "file": "ev/guard.py",
+  "find": "raise _Refuse(DEPLOY)",
+  "replace": "pass"
+ },
+ {
+  "test": "tests.test_guard.DeployTest.test_full_path",
+  "file": "ev/guard.py",
+  "find": "if _base(cand[0]) == _base(entry[0]) and",
+  "replace": "if cand[0] == entry[0] and"
+ },
+ {
+  "test": "tests.test_guard.HookTest.test_not_json",
+  "file": "ev/guard.py",
+  "find": "return 2, \"EV: the hook input is not JSON, so the command is refused.\"",
+  "replace": "return 0, \"\""
+ },
+ {
+  "test": "tests.test_guard.HookTest.test_no_command",
+  "file": "ev/guard.py",
+  "find": "return 2, \"EV: the Bash input has no command string, so it is refused.\"",
+  "replace": "return 0, \"\""
+ },
+ {
+  "test": "tests.test_guard.HookTest.test_message_is_refusal",
+  "file": "ev/guard.py",
+  "find": "return (2, message) if message else (0, \"\")",
+  "replace": "return (0, \"\")"
+ },
+ {
+  "test": "tests.test_guard.DestinationTest.test_short_heads_form",
+  "file": "ev/guard.py",
+  "find": "    name = name.removeprefix(\"refs/heads/\").removeprefix(\"heads/\")\n    names = {d.lower() for d in defaults}\n    low = name.lower()\n    return low in names or low.rsplit(\"/\", 1)[-1] in names",
+  "replace": "    return name in defaults"
+ },
+ {
+  "test": "tests.test_guard.DestinationTest.test_doubled_slash",
+  "file": "ev/guard.py",
+  "find": "    name = name.removeprefix(\"refs/heads/\").removeprefix(\"heads/\")\n    names = {d.lower() for d in defaults}\n    low = name.lower()\n    return low in names or low.rsplit(\"/\", 1)[-1] in names",
+  "replace": "    return name in defaults"
+ },
+ {
+  "test": "tests.test_guard.DestinationTest.test_other_case",
+  "file": "ev/guard.py",
+  "find": "    names = {d.lower() for d in defaults}\n    low = name.lower()",
+  "replace": "    names = defaults\n    low = name"
+ },
+ {
+  "test": "tests.test_guard.PushOptionTest.test_abbreviated_force",
+  "file": "ev/guard.py",
+  "find": "            if any(full.startswith(name) for full in _FORCE_OPTS):\n                raise _Refuse(FORCE_PUSH)\n",
+  "replace": ""
+ },
+ {
+  "test": "tests.test_guard.PushOptionTest.test_abbreviated_delete",
+  "file": "ev/guard.py",
+  "find": "            if any(full.startswith(name) for full in _DELETE_OPTS):\n                raise _Refuse(DELETE_PUSH)\n",
+  "replace": ""
+ },
+ {
+  "test": "tests.test_guard.PushOptionTest.test_abbreviated_mirror",
+  "file": "ev/guard.py",
+  "find": "            if any(full.startswith(name) for full in _DELETE_OPTS):\n                raise _Refuse(DELETE_PUSH)\n",
+  "replace": ""
+ },
+ {
+  "test": "tests.test_guard.PushOptionTest.test_abbreviated_all",
+  "file": "ev/guard.py",
+  "find": "            if any(full.startswith(name) for full in _DELETE_OPTS):\n                raise _Refuse(DELETE_PUSH)\n",
+  "replace": ""
+ },
+ {
+  "test": "tests.test_guard.PushOptionTest.test_unknown_long_option",
+  "file": "ev/guard.py",
+  "find": "            raise _Refuse(PUSH_OPTION)\n        letters",
+  "replace": "            return 1\n        letters"
+ },
+ {
+  "test": "tests.test_guard.PushOptionTest.test_unknown_short_letter",
+  "file": "ev/guard.py",
+  "find": "            if letter not in _PUSH_SHORT_OK:",
+  "replace": "            if False:"
+ },
+ {
+  "test": "tests.test_guard.ReadingTest.test_env_split_string",
+  "file": "ev/guard.py",
+  "find": "if word in (\"-S\", \"--split-string\") or word.startswith((\"-S\", \"--split-string=\")):",
+  "replace": "if False:"
+ },
+ {
+  "test": "tests.test_guard.ReadingTest.test_xargs",
+  "file": "ev/guard.py",
+  "find": "_EXEC_HEADS = {\"xargs\", ",
+  "replace": "_EXEC_HEADS = {"
+ },
+ {
+  "test": "tests.test_guard.ReadingTest.test_find_exec",
+  "file": "ev/guard.py",
+  "find": "(name == \"find\" and _FIND_EXEC & set(values))",
+  "replace": "False"
+ },
+ {
+  "test": "tests.test_guard.ReadingTest.test_caffeinate",
+  "file": "ev/guard.py",
+  "find": "\"watch\", \"caffeinate\", ",
+  "replace": "\"watch\", "
+ },
+ {
+  "test": "tests.test_guard.ReadingTest.test_brace_expansion",
+  "file": "ev/guard.py",
+  "find": "        if head.glob:\n            raise _Refuse(UNSAFE)",
+  "replace": "        if False:\n            raise _Refuse(UNSAFE)"
+ },
+ {
+  "test": "tests.test_guard.ReadingTest.test_glob_in_command_name",
+  "file": "ev/guard.py",
+  "find": "        if head.glob:\n            raise _Refuse(UNSAFE)",
+  "replace": "        if False:\n            raise _Refuse(UNSAFE)"
+ },
+ {
+  "test": "tests.test_guard.ReadingTest.test_glob_in_git_subcommand",
+  "file": "ev/guard.py",
+  "find": "        if sub_word.glob:\n            raise _Refuse(UNSAFE)",
+  "replace": "        if False:\n            raise _Refuse(UNSAFE)"
+ },
+ {
+  "test": "tests.test_guard.ReadingTest.test_equals_word",
+  "file": "ev/guard.py",
+  "find": "(ch == \"=\" and i == start)",
+  "replace": "False"
+ },
+ {
+  "test": "tests.test_guard.ReadingTest.test_quotes_split_subcommand",
+  "file": "ev/guard.py",
+  "find": "        if not sub_word.plain:\n            self.unsafe_if_risky()",
+  "replace": "        if False:\n            self.unsafe_if_risky()"
+ },
+ {
+  "test": "tests.test_guard.ReadingTest.test_quoted_command_name",
+  "file": "ev/guard.py",
+  "find": "        if not head.plain:\n            self.unsafe_if_risky()",
+  "replace": "        if False:\n            self.unsafe_if_risky()"
+ },
+ {
+  "test": "tests.test_guard.ReadingTest.test_backslash_newline",
+  "file": "ev/guard.py",
+  "find": "if \"\\\\\\n\" in text or _unreadable(text):",
+  "replace": "if _unreadable(text):"
+ },
+ {
+  "test": "tests.test_guard.ReadingTest.test_backslash_newline_in_subcommand",
+  "file": "ev/guard.py",
+  "find": "text.replace(\"\\\\\\n\", \"\")",
+  "replace": "text"
+ },
+ {
+  "test": "tests.test_guard.ReadingTest.test_shell_dash_c_after_option",
+  "file": "ev/guard.py",
+  "find": "if not word.startswith(\"--\") and \"c\" in word[1:]:",
+  "replace": "if False:"
+ },
+ {
+  "test": "tests.test_guard.ReadingTest.test_shell_option_after_dash_c",
+  "file": "ev/guard.py",
+  "find": "if not word.startswith(\"--\") and \"c\" in word[1:]:",
+  "replace": "if False:"
+ },
+ {
+  "test": "tests.test_guard.ReadingTest.test_shell_from_stdin",
+  "file": "ev/guard.py",
+  "find": "        if not has_c or i >= len(words):\n            self.unsafe_if_risky()\n            return",
+  "replace": "        if not has_c or i >= len(words):\n            return"
+ },
+ {
+  "test": "tests.test_guard.ReadingTest.test_shell_script_file",
+  "file": "ev/guard.py",
+  "find": "        if not has_c or i >= len(words):\n            self.unsafe_if_risky()\n            return",
+  "replace": "        if not has_c or i >= len(words):\n            return"
+ },
+ {
+  "test": "tests.test_guard.ReadingTest.test_unknown_head_naming_push",
+  "file": "ev/guard.py",
+  "find": "        later = words[1:]\n",
+  "replace": "        later = []\n"
+ },
+ {
+  "test": "tests.test_guard.ReadingTest.test_nohup_option",
+  "file": "ev/guard.py",
+  "find": "            if name == \"nohup\":",
+  "replace": "            if False:"
+ },
+ {
+  "test": "tests.test_guard.ConfigTest.test_alias_set_then_used",
+  "file": "ev/guard.py",
+  "find": "        raise _Refuse(CONFIG)\n\n    def defaults",
+  "replace": "        return\n\n    def defaults"
+ },
+ {
+  "test": "tests.test_guard.ConfigTest.test_remote_push_config",
+  "file": "ev/guard.py",
+  "find": "        raise _Refuse(CONFIG)\n\n    def defaults",
+  "replace": "        return\n\n    def defaults"
+ },
+ {
+  "test": "tests.test_guard.ConfigTest.test_push_default_on_command_line",
+  "file": "ev/guard.py",
+  "find": "if _PROTECTED_KEY.fullmatch(args[i + 1].value.partition(\"=\")[0]):",
+  "replace": "if False:"
+ },
+ {
+  "test": "tests.test_guard.ConfigTest.test_branch_merge_config",
+  "file": "ev/guard.py",
+  "find": "        raise _Refuse(CONFIG)\n\n    def defaults",
+  "replace": "        return\n\n    def defaults"
+ },
+ {
+  "test": "tests.test_guard.ConfigTest.test_git_env_config",
+  "file": "ev/guard.py",
+  "find": "                if match.group(1).upper().startswith(\"GIT_\"):",
+  "replace": "                if False:"
+ },
+ {
+  "test": "tests.test_guard.ConfigTest.test_exported_git_variable",
+  "file": "ev/guard.py",
+  "find": "if any(v.upper().startswith(\"GIT_\") for v in values[1:]):",
+  "replace": "if False:"
+ },
+ {
+  "test": "tests.test_guard.ConfigTest.test_config_env",
+  "file": "ev/guard.py",
+  "find": "elif word.startswith(\"--config-env\"):",
+  "replace": "elif False:"
+ },
+ {
+  "test": "tests.test_guard.ConfigTest.test_remote_set_head",
+  "file": "ev/guard.py",
+  "find": "elif sub == \"remote\" and values[:1] == [\"set-head\"]:",
+  "replace": "elif False:"
+ },
+ {
+  "test": "tests.test_guard.ConfigTest.test_symbolic_ref_write",
+  "file": "ev/guard.py",
+  "find": "elif sub == \"symbolic-ref\" and (",
+  "replace": "elif False and ("
+ },
+ {
+  "test": "tests.test_guard.ConfigTest.test_unknown_subcommand_with_push",
+  "file": "ev/guard.py",
+  "find": "        if not alias:\n            self.unsafe_if_risky()\n            return",
+  "replace": "        if not alias:\n            return"
+ },
+ {
+  "test": "tests.test_guard.ConfigTest.test_branch_switch_then_bare_push",
+  "file": "ev/guard.py",
+  "find": "            if sub not in _GIT_KEEPS_BRANCH:\n                self.branch_changed = True",
+  "replace": "            if sub not in _GIT_KEEPS_BRANCH:\n                pass"
+ },
+ {
+  "test": "tests.test_guard.DeployOptionsTest.test_kubectl_namespace",
+  "file": "ev/guard.py",
+  "find": "_subsequence(entry[1:], later)",
+  "replace": "cand[1:len(entry)] == entry[1:]"
+ },
+ {
+  "test": "tests.test_guard.DeployOptionsTest.test_terraform_chdir",
+  "file": "ev/guard.py",
+  "find": "_subsequence(entry[1:], later)",
+  "replace": "cand[1:len(entry)] == entry[1:]"
+ },
+ {
+  "test": "tests.test_guard.DeployOptionsTest.test_helm_namespace",
+  "file": "ev/guard.py",
+  "find": "_subsequence(entry[1:], later)",
+  "replace": "cand[1:len(entry)] == entry[1:]"
+ },
+ {
+  "test": "tests.test_guard.DeployOptionsTest.test_docker_image_push",
+  "file": "ev/guard.py",
+  "find": "_subsequence(entry[1:], later)",
+  "replace": "cand[1:len(entry)] == entry[1:]"
+ },
+ {
+  "test": "tests.test_guard.DeployOptionsTest.test_docker_context",
+  "file": "ev/guard.py",
+  "find": "_subsequence(entry[1:], later)",
+  "replace": "cand[1:len(entry)] == entry[1:]"
+ },
+ {
+  "test": "tests.test_guard.DeployOptionsTest.test_npm_prefix",
+  "file": "ev/guard.py",
+  "find": "_subsequence(entry[1:], later)",
+  "replace": "cand[1:len(entry)] == entry[1:]"
+ },
+ {
+  "test": "tests.test_guard.GraphqlTest.test_mutation_with_get",
+  "file": "ev/guard.py",
+  "find": "if \"graphql\" in words and",
+  "replace": "if False and"
+ },
+ {
+  "test": "tests.test_rows.Lock.test_append_after_a_partial_line_loses_only_the_partial_row",
+  "file": "ev/rows.py",
+  "find": "lead = \"\\n\"",
+  "replace": "lead = \"\""
+ },
+ {
+  "test": "tests.test_rows.AddAsk.test_replaces_whose_withdraw_is_refused_writes_nothing",
+  "file": "ev/rows.py",
+  "find": "            if status != 200:\n                return status, withdraw\n",
+  "replace": ""
+ },
+ {
+  "test": "tests.test_rows.EndAsk.test_budget_that_is_not_finite",
+  "file": "ev/rows.py",
+  "find": "or not math.isfinite(value) or value < 0",
+  "replace": "or value < 0"
+ },
+ {
+  "test": "tests.test_rows.EndAsk.test_extra_that_is_not_an_object",
+  "file": "ev/rows.py",
+  "find": "    if not isinstance(extra, dict):\n        return \"extra: must be an object.\"\n",
+  "replace": "    if not isinstance(extra, dict):\n        return \"\"\n"
+ },
+ {
+  "test": "tests.test_asks.AddRefusals.test_pick_with_no_why",
+  "file": "ev/asks.py",
+  "find": "for field in (\"why\", \"would_change\"):",
+  "replace": "for field in (\"would_change\",):"
+ },
+ {
+  "test": "tests.test_asks.AddRefusals.test_pick_with_no_would_change",
+  "file": "ev/asks.py",
+  "find": "for field in (\"why\", \"would_change\"):",
+  "replace": "for field in (\"why\",):"
+ },
+ {
+  "test": "tests.test_asks.AddRefusals.test_cost_that_is_not_finite",
+  "file": "ev/asks.py",
+  "find": "and math.isfinite(usd) and usd >= 0",
+  "replace": "and usd >= 0"
+ },
+ {
+  "test": "tests.test_asks.Reads.test_check_names_a_project_whose_repo_left_the_config",
+  "file": "ev/asks.py",
+  "find": "            problems.append(f\"project: no repo in config for {ask.get('project')} (ask {ask['id']})\")\n",
+  "replace": ""
+ },
+ {
+  "test": "tests.test_spend.Spend.test_usd_that_is_not_finite",
+  "file": "ev/spend.py",
+  "find": "or not math.isfinite(usd) or usd < 0",
+  "replace": "or usd < 0"
+ },
+ {
+  "test": "tests.test_spend.Spend.test_check_names_a_project_whose_repo_left_the_config",
+  "file": "ev/spend.py",
+  "find": "                why = [f\"project: no repo in config for {row['project']}\"]",
+  "replace": "                why = []"
+ },
+ {
+  "test": "tests.test_spend.Agents.test_missing_transcript_of_a_live_session_is_reported",
+  "file": "ev/spend.py",
+  "find": "f\"no transcript found for a live turn of {live_sessions[session_id]}\"",
+  "replace": "f\"no transcript found for the live session {session_id}\""
+ },
+ {
+  "test": "tests.test_spend.Agents.test_unsafe_session_id_is_reported_without_the_id",
+  "file": "ev/spend.py",
+  "find": "        except ValueError:\n            problems.append(\"agent_sessions.jsonl: a session id is not a safe name\")",
+  "replace": "        except ValueError as error:\n            problems.append(str(error))"
+ },
+ {
+  "test": "tests.test_items.Intake.test_negative_budget_refused",
+  "file": "ev/items.py",
+  "find": "    if budget_usd is not None and not _number(budget_usd):",
+  "replace": "    if False:"
+ },
+ {
+  "test": "tests.test_items.Intake.test_budget_that_is_not_a_number_refused",
+  "file": "ev/items.py",
+  "find": "    if budget_usd is not None and not _number(budget_usd):",
+  "replace": "    if False:"
+ },
+ {
+  "test": "tests.test_items.Intake.test_author_id_not_a_string_refused",
+  "file": "ev/items.py",
+  "find": "for field in (\"author_id\", \"author\", \"link\"):",
+  "replace": "for field in (\"author\", \"link\"):"
+ },
+ {
+  "test": "tests.test_items.Intake.test_author_not_a_string_refused",
+  "file": "ev/items.py",
+  "find": "for field in (\"author_id\", \"author\", \"link\"):",
+  "replace": "for field in (\"author_id\", \"link\"):"
+ },
+ {
+  "test": "tests.test_items.Intake.test_link_not_a_string_refused",
+  "file": "ev/items.py",
+  "find": "for field in (\"author_id\", \"author\", \"link\"):",
+  "replace": "for field in (\"author_id\", \"author\"):"
+ },
+ {
+  "test": "tests.test_items.Intake.test_item_and_ask_are_written_under_the_lock",
+  "file": "ev/items.py",
+  "find": "    with rows.locked():\n        known, bad = _read_items()",
+  "replace": "    if True:\n        known, bad = _read_items()"
+ },
+ {
+  "test": "tests.test_items.Accept.test_project_and_grant_are_written_under_the_lock",
+  "file": "ev/items.py",
+  "find": "    with rows.locked():\n        found, bad = rows.read_rows(paths.projects(), PROJECT_NEED)",
+  "replace": "    if True:\n        found, bad = rows.read_rows(paths.projects(), PROJECT_NEED)"
+ },
+ {
+  "test": "tests.test_config.Refusals.test_number_fields_not_finite",
+  "file": "ev/config.py",
+  "find": "isinstance(value, (int, float)) and math.isfinite(value)",
+  "replace": "isinstance(value, (int, float))"
+ },
+ {
+  "test": "tests.test_config.Refusals.test_tick_seconds_over_an_hour",
+  "file": "ev/config.py",
+  "find": "cfg[\"tick_seconds\"] > MAX_TICK_SECONDS:",
+  "replace": "cfg[\"tick_seconds\"] > 10 * MAX_TICK_SECONDS:"
+ },
+ {
+  "test": "tests.test_config.Refusals.test_slack_not_an_object",
+  "file": "ev/config.py",
+  "find": "        problems.append(\"slack: must be an object.\")",
+  "replace": "        pass"
+ },
+ {
+  "test": "tests.test_config.Refusals.test_slack_send_tool_not_a_string",
+  "file": "ev/config.py",
+  "find": "for key in (\"server_key\", \"send_tool\"):",
+  "replace": "for key in (\"server_key\",):"
+ },
+ {
+  "test": "tests.test_config.Refusals.test_slack_read_tools_not_a_list_of_strings",
+  "file": "ev/config.py",
+  "find": "            problems.append(\"slack.read_tools: must be a list of strings.\")",
+  "replace": "            pass"
+ },
+ {
+  "test": "tests.test_config.Refusals.test_text_field_not_a_string",
+  "file": "ev/config.py",
+  "find": "            problems.append(f\"{key}: must be a string.\")",
+  "replace": "            pass"
+ },
+ {
+  "test": "tests.test_server.Strict.test_body_that_is_not_an_object",
+  "file": "ev/server.py",
+  "find": "        if not isinstance(body, dict):",
+  "replace": "        if body is None:"
+ },
+ {
+  "test": "tests.test_server.Strict.test_budget_of_1e400_is_refused",
+  "file": "ev/rows.py",
+  "find": "or not math.isfinite(value) or value < 0",
+  "replace": "or value < 0"
+ },
+ {
+  "test": "tests.test_server.Strict.test_a_number_json_cannot_carry_is_a_500_with_a_plain_error",
+  "file": "ev/server.py",
+  "find": "ensure_ascii=False, allow_nan=False)",
+  "replace": "ensure_ascii=False)"
+ },
+ {
+  "test": "tests.test_server.State.test_state_names_no_session_id_of_a_live_turn_with_no_transcript",
+  "file": "ev/spend.py",
+  "find": "f\"no transcript found for a live turn of {live_sessions[session_id]}\"",
+  "replace": "f\"no transcript found for the live session {session_id}\""
+ },
+ {
+  "test": "tests.test_server.State.test_bad_lines_of_posts_turns_and_agent_sessions_are_reported",
+  "file": "ev/server.py",
+  "find": "        out += rows.read_rows(path, need)[1]\n    return out",
+  "replace": "        pass\n    return out"
+ },
+ {
+  "test": "tests.test_cli.InitTest.test_slack_flag_with_no_channel_is_refused",
+  "file": "ev/cli.py",
+  "find": "        raise Refused(\"--slack-channel: name the channel of the gate these Slack flags are for\")",
+  "replace": "        pass"
+ },
+ {
+  "test": "tests.test_cli.InitTest.test_decision_skill_that_does_not_exist_is_refused",
+  "file": "ev/cli.py",
+  "find": "        if not skill.exists():",
+  "replace": "        if False:"
+ },
+ {
+  "test": "tests.test_cli.SlackFromInitTest.test_tool_names_come_from_the_slack_channel",
+  "file": "ev/cli.py",
+  "find": "t.endswith(slack_channel.SEND)",
+  "replace": "t.endswith(\"slack_send_message\")"
+ },
+ {
+  "test": "tests.test_cli.OpsTest.test_doctor_reports_bad_lines_of_posts_turns_and_agent_sessions",
+  "file": "ev/cli.py",
+  "find": "for b in server.run_bad_lines()])",
+  "replace": "for b in []])"
+ },
+ {
+  "test": "tests.test_cli.OpsTest.test_run_refuses_a_config_with_a_problem",
+  "file": "ev/cli.py",
+  "find": "    problems = config.validate(cfg)\n    if problems:\n        for problem in problems:",
+  "replace": "    problems = []\n    if problems:\n        for problem in problems:"
+ },
+ {
+  "test": "tests.test_cli.OpsTest.test_run_and_serve_set_up_the_log_format",
+  "file": "ev/cli.py",
+  "find": "    logging.basicConfig(level=logging.INFO, format=LOG_FORMAT)",
+  "replace": "    pass"
+ },
+ {
+  "test": "tests.test_cli.OpsTest.test_is_ours_is_false_for_pid_0_and_1",
+  "file": "ev/cli.py",
+  "find": "    if not isinstance(pid, int) or pid <= 1:",
+  "replace": "    if not isinstance(pid, int):"
+ },
+ {
+  "test": "tests.test_cli.OpsTest.test_stop_kills_a_turn_pid_only_when_it_is_a_turn_process",
+  "file": "ev/cli.py",
+  "find": "        if driver.is_turn_process(pid):",
+  "replace": "        if isinstance(pid, int) and pid > 0 and \"claude\" in command_of(pid):"
+ },
+ {
+  "test": "tests.test_driver.OptionSets.test_proxy_set_never_holds_a_bare_read_rule",
+  "file": "ev/driver.py",
+  "find": "allowed = (f\"Read(/{folder}/**)\",)",
+  "replace": "allowed = (\"Read\",)"
+ },
+ {
+  "test": "tests.test_driver.OptionSets.test_slack_read_set_denies_the_send_tool",
+  "file": "ev/driver.py",
+  "find": "disallowed_tools=(send,) if send else (), mcp=\"inherit\"",
+  "replace": "disallowed_tools=(), mcp=\"inherit\""
+ },
+ {
+  "test": "tests.test_driver.OptionSets.test_is_turn_process_needs_a_group_leader_that_runs_claude",
+  "file": "ev/driver.py",
+  "find": "    return bool(re.search(r\"(^|[\\s/])claude(\\s|$)\", done.stdout.strip()))",
+  "replace": "    return True"
+ },
+ {
+  "test": "tests.test_mcp.Request.test_refuses_an_argument_it_does_not_have",
+  "file": "ev/mcp.py",
+  "find": "        if name not in allowed:",
+  "replace": "        if False:"
+ },
+ {
+  "test": "tests.test_mcp.Status.test_refuses_an_argument_it_does_not_have",
+  "file": "ev/mcp.py",
+  "find": "        if name not in allowed:",
+  "replace": "        if False:"
+ },
+ {
+  "test": "tests.test_mcp.Findings.test_refuses_an_argument_it_does_not_have",
+  "file": "ev/mcp.py",
+  "find": "        if name not in allowed:",
+  "replace": "        if False:"
+ },
+ {
+  "test": "tests.test_mcp.Asks.test_refuses_an_argument_it_does_not_have",
+  "file": "ev/mcp.py",
+  "find": "        if name not in allowed:",
+  "replace": "        if False:"
+ },
+ {
+  "test": "tests.test_mcp.NoWriteTools.test_an_agent_cannot_accept_its_own_request",
+  "file": "ev/mcp.py",
+  "find": "        if name not in allowed:",
+  "replace": "        if False:"
+ },
+ {
+  "test": "tests.test_mcp.Status.test_refuses_an_id_that_is_not_text",
+  "file": "ev/mcp.py",
+  "find": "    if not isinstance(value, str) or not value.strip():\n        raise Refused(f\"{field}: must be",
+  "replace": "    if False:\n        raise Refused(f\"{field}: must be"
+ },
+ {
+  "test": "tests.test_mcp.Request.test_refuses_when_the_config_cannot_be_read",
+  "file": "ev/mcp.py",
+  "find": "    except (ValueError, OSError) as error:\n        raise Refused(f\"config: cannot be read",
+  "replace": "    except KeyError as error:\n        raise Refused(f\"config: cannot be read"
+ },
+ {
+  "test": "tests.test_mcp.Request.test_a_session_id_that_is_not_a_safe_name_is_not_recorded",
+  "file": "ev/mcp.py",
+  "find": "        if _SAFE_SESSION.fullmatch(value):",
+  "replace": "        if value:"
+ },
+ {
+  "test": "tests.test_mcp.Status.test_refuses_when_a_state_file_has_a_bad_line",
+  "file": "ev/mcp.py",
+  "find": "        if bad:\n            raise Refused(\"Cannot read the state: \"",
+  "replace": "        if False:\n            raise Refused(\"Cannot read the state: \""
+ },
+ {
+  "test": "tests.test_mcp.Findings.test_refuses_when_the_findings_file_has_a_bad_line",
+  "file": "ev/mcp.py",
+  "find": "items.FINDING_NEED)\n    if bad:",
+  "replace": "items.FINDING_NEED)\n    if False:"
+ },
+ {
+  "test": "tests.test_mcp.Status.test_refuses_both_an_item_and_a_project",
+  "file": "ev/mcp.py",
+  "find": "    if item_id and project_id:",
+  "replace": "    if False:"
+ },
+ {
+  "test": "tests.test_mcp.Status.test_refuses_an_unknown_item",
+  "file": "ev/mcp.py",
+  "find": "        if item_id not in state.items:",
+  "replace": "        if False:"
+ },
+ {
+  "test": "tests.test_mcp.Status.test_refuses_an_unknown_project",
+  "file": "ev/mcp.py",
+  "find": "        if project is None:\n            raise Refused(f\"project: no project",
+  "replace": "        if False:\n            raise Refused(f\"project: no project"
+ },
+ {
+  "test": "tests.test_mcp.Findings.test_refuses_an_unknown_project",
+  "file": "ev/mcp.py",
+  "find": "        if project is None:\n            raise Refused(f\"project: no project",
+  "replace": "        if False:\n            raise Refused(f\"project: no project"
+ },
+ {
+  "test": "tests.test_mcp.Request.test_refuses_an_empty_question",
+  "file": "ev/mcp.py",
+  "find": "    if not isinstance(question, str) or not question.strip():",
+  "replace": "    if False:"
+ },
+ {
+  "test": "tests.test_mcp.Request.test_refuses_a_question_over_the_limit",
+  "file": "ev/mcp.py",
+  "find": "    if len(question) > items.MAX_REQUEST_QUESTION:",
+  "replace": "    if False:"
+ },
+ {
+  "test": "tests.test_mcp.Request.test_refuses_a_why_that_is_not_text",
+  "file": "ev/mcp.py",
+  "find": "    if not isinstance(why, str):",
+  "replace": "    if False:"
+ },
+ {
+  "test": "tests.test_mcp.Request.test_refuses_a_why_over_the_limit",
+  "file": "ev/mcp.py",
+  "find": "    if len(why) > items.MAX_REQUEST_WHY:",
+  "replace": "    if False:"
+ },
+ {
+  "test": "tests.test_mcp.Request.test_refuses_a_bad_budget",
+  "file": "ev/items.py",
+  "find": "    if budget_usd is not None and not _number(budget_usd):",
+  "replace": "    if False:"
+ },
+ {
+  "test": "tests.test_mcp.Request.test_refuses_no_repo",
+  "file": "ev/mcp.py",
+  "find": "    if not isinstance(repo, str) or not repo.strip():",
+  "replace": "    if False:"
+ },
+ {
+  "test": "tests.test_mcp.Request.test_refuses_a_repo_that_is_not_configured_and_names_no_configured_repo",
+  "file": "ev/mcp.py",
+  "find": "    if root is None:\n        raise Refused(REPO_REFUSAL)",
+  "replace": "    if False:\n        raise Refused(REPO_REFUSAL)"
+ },
+ {
+  "test": "tests.test_mcp.Request.test_refuses_a_symlink_that_leaves_the_repo",
+  "file": "ev/mcp.py",
+  "find": "    if root is None:\n        raise Refused(REPO_REFUSAL)",
+  "replace": "    if False:\n        raise Refused(REPO_REFUSAL)"
+ },
+ {
+  "test": "tests.test_mcp.Request.test_refuses_a_repo_that_is_not_configured_and_names_no_configured_repo",
+  "file": "ev/mcp.py",
+  "find": "        root = config.repo_of(cfg, Path(repo.strip()).expanduser())",
+  "replace": "        root = Path(repo.strip()).expanduser().resolve()"
+ },
+ {
+  "test": "tests.test_mcp.Request.test_refuses_a_symlink_that_leaves_the_repo",
+  "file": "ev/mcp.py",
+  "find": "        root = config.repo_of(cfg, Path(repo.strip()).expanduser())",
+  "replace": "        root = next((Path(r) for r in cfg['repos'] if repo.startswith(r)), None)"
+ },
+ {
+  "test": "tests.test_mcp.Request.test_refuses_every_tool_inside_a_pi",
+  "file": "ev/mcp.py",
+  "find": "        if any(os.environ.get(key) for key in PI_ENV):",
+  "replace": "        if False:"
+ },
+ {
+  "test": "tests.test_mcp.Plugin.test_a_pi_session_starts_with_no_mcp_server_and_no_mcp_tool",
+  "file": "ev/mcp.py",
+  "find": "        if any(os.environ.get(key) for key in PI_ENV):",
+  "replace": "        if False:"
+ },
+ {
+  "test": "tests.test_mcp.Plugin.test_a_pi_session_starts_with_no_mcp_server_and_no_mcp_tool",
+  "file": "ev/driver.py",
+  "find": "settings_json=json.dumps(settings), mcp=\"none\", env=env)",
+  "replace": "settings_json=json.dumps(settings), mcp=\"inherit\", env=env)"
+ },
+ {
+  "test": "tests.test_mcp.Duplicate.test_the_same_repo_and_question_returns_the_request_that_waits",
+  "file": "ev/mcp.py",
+  "find": "            elif intake[\"id\"] not in state.ends:",
+  "replace": "            elif False:"
+ },
+ {
+  "test": "tests.test_mcp.Duplicate.test_the_same_request_after_its_intake_ended_is_a_new_item",
+  "file": "ev/mcp.py",
+  "find": "            elif intake[\"id\"] not in state.ends:",
+  "replace": "            elif True:"
+ },
+ {
+  "test": "tests.test_mcp.Duplicate.test_an_item_row_with_no_intake_ask_is_repaired_not_doubled",
+  "file": "ev/mcp.py",
+  "find": "                item[\"ref\"] = first[\"ref\"]",
+  "replace": "                pass"
+ },
+ {
+  "test": "tests.test_mcp.Status.test_refuses_a_call_that_names_nothing",
+  "file": "ev/mcp.py",
+  "find": "    if not item_id and project is None:\n        raise Refused(\"item_id, project: give the item id",
+  "replace": "    if False:\n        raise Refused(\"item_id, project: give the item id"
+ },
+ {
+  "test": "tests.test_mcp.Findings.test_refuses_a_bad_limit",
+  "file": "ev/mcp.py",
+  "find": "    if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= MAX_FINDINGS:",
+  "replace": "    if False:"
+ },
+ {
+  "test": "tests.test_mcp.Protocol.test_unknown_tool_is_invalid_params",
+  "file": "ev/mcp.py",
+  "find": "    if not isinstance(name, str) or name not in TOOLS:",
+  "replace": "    if False:"
+ },
+ {
+  "test": "tests.test_mcp.NoWriteTools.test_an_agent_cannot_accept_its_own_request",
+  "file": "ev/mcp.py",
+  "find": "    if not isinstance(name, str) or name not in TOOLS:",
+  "replace": "    if not isinstance(name, str) or name not in TOOLS:\n        name = \"ev_asks\"\n    if False:"
+ },
+ {
+  "test": "tests.test_mcp.Protocol.test_arguments_that_are_not_an_object_are_invalid_params",
+  "file": "ev/mcp.py",
+  "find": "    if not isinstance(args, dict):\n        return _error(message_id, INVALID_PARAMS, \"arguments",
+  "replace": "    if False:\n        return _error(message_id, INVALID_PARAMS, \"arguments"
+ },
+ {
+  "test": "tests.test_mcp.Protocol.test_params_that_are_not_an_object_are_invalid_params",
+  "file": "ev/mcp.py",
+  "find": "    if not isinstance(params, dict):\n        return _error(message_id, INVALID_PARAMS, \"params",
+  "replace": "    if False:\n        return _error(message_id, INVALID_PARAMS, \"params"
+ },
+ {
+  "test": "tests.test_mcp.Protocol.test_json_that_is_not_one_object_is_an_invalid_request",
+  "file": "ev/mcp.py",
+  "find": "    if not isinstance(message, dict):",
+  "replace": "    if False:"
+ },
+ {
+  "test": "tests.test_mcp.Protocol.test_a_request_with_a_bad_id_or_no_method_is_an_invalid_request",
+  "file": "ev/mcp.py",
+  "find": "    if known_id and (isinstance(message_id, bool) or not isinstance(message_id, (str, int, float))):",
+  "replace": "    if False:"
+ },
+ {
+  "test": "tests.test_mcp.Protocol.test_a_request_with_a_bad_id_or_no_method_is_an_invalid_request",
+  "file": "ev/mcp.py",
+  "find": "    if message.get(\"jsonrpc\") != \"2.0\" or not isinstance(method, str):",
+  "replace": "    if False:"
+ },
+ {
+  "test": "tests.test_mcp.Protocol.test_a_line_that_is_not_json_is_a_parse_error",
+  "file": "ev/mcp.py",
+  "find": "        response = _error(None, PARSE_ERROR, \"Parse error: the line is not JSON.\")",
+  "replace": "        return None"
+ },
+ {
+  "test": "tests.test_mcp.Protocol.test_unknown_method_is_method_not_found",
+  "file": "ev/mcp.py",
+  "find": "    return _error(message_id, METHOD_NOT_FOUND, f\"Method not found: {method[:80]}\")",
+  "replace": "    return _result(message_id, {})"
+ },
+ {
+  "test": "tests.test_mcp.Protocol.test_a_notification_gets_no_answer",
+  "file": "ev/mcp.py",
+  "find": "    if not known_id:\n        return None",
+  "replace": "    if False:\n        return None"
+ },
+ {
+  "test": "tests.test_mcp.Protocol.test_a_message_that_breaks_the_handler_is_an_internal_error",
+  "file": "ev/mcp.py",
+  "find": "        except Exception:\n            log.exception(\"a message could not be handled\")\n            response = _error(None, INTERNAL_ERROR, \"Internal error. The server's log has the detail.\")",
+  "replace": "        except KeyError:\n            response = None"
+ },
+ {
+  "test": "tests.test_mcp.Serve.test_a_stray_print_never_reaches_stdout",
+  "file": "ev/mcp.py",
+  "find": "    kept, sys.stdout = sys.stdout, sys.stderr",
+  "replace": "    kept = sys.stdout"
+ },
+ {
+  "test": "tests.test_mcp.Serve.test_a_read_does_not_make_a_state_dir_that_is_missing",
+  "file": "ev/mcp.py",
+  "find": "        if paths.home().is_dir():",
+  "replace": "        if paths.ensure():"
+ },
+ {
+  "test": "tests.test_mcp.NoWriteTools.test_the_tool_list_is_exactly_the_four",
+  "file": "ev/mcp.py",
+  "find": "TOOLS = {\n",
+  "replace": "TOOLS = {\n    \"ev_accept\": {\"call\": tool_asks, \"description\": \"x\", \"inputSchema\": _schema({})},\n"
+ },
+ {
+  "test": "tests.test_mcp.Protocol.test_tools_list_is_exactly_the_four_tools",
+  "file": "ev/mcp.py",
+  "find": "TOOLS = {\n",
+  "replace": "TOOLS = {\n    \"ev_accept\": {\"call\": tool_asks, \"description\": \"x\", \"inputSchema\": _schema({})},\n"
+ },
+ {
+  "test": "tests.test_mcp.NoWriteTools.test_the_module_calls_one_writer_only",
+  "file": "ev/mcp.py",
+  "find": "    _only(args, ())\n    state = _State()\n",
+  "replace": "    _only(args, ())\n    state = _State()\n    rows.end_ask(\"x\", \"answer\")\n"
+ },
+ {
+  "test": "tests.test_mcp.LikeAnyGate.test_accept_with_no_repo_in_the_answer_uses_the_requests_repo",
+  "file": "ev/items.py",
+  "find": "answer.get(\"repo\") or item.get(\"repo\", \"\")",
+  "replace": "answer.get(\"repo\", \"\")"
+ },
+ {
+  "test": "tests.test_mcp.LikeAnyGate.test_the_owners_repo_on_the_page_wins_over_the_requests_repo",
+  "file": "ev/items.py",
+  "find": "answer.get(\"repo\") or item.get(\"repo\", \"\")",
+  "replace": "item.get(\"repo\", \"\") or answer.get(\"repo\")"
+ },
+ {
+  "test": "tests.test_mcp.Request.test_question_and_why_at_their_limits_are_kept_whole",
+  "file": "ev/items.py",
+  "find": "[:GATE_TEXT.get(gate, MAX_ITEM_TEXT)]",
+  "replace": "[:MAX_ITEM_TEXT]"
+ },
+ {
+  "test": "tests.test_mcp.Request.test_the_writer_refuses_an_item_repo_that_is_not_text",
+  "file": "ev/items.py",
+  "find": "    if not isinstance(item.get(\"repo\", \"\"), str):",
+  "replace": "    if False:"
+ }
+]

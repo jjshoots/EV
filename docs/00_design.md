@@ -1,0 +1,332 @@
+# EV 0.1 design
+
+v3, 2026-12-03. Adds section 10 (EV as an MCP server; the gate `claude`). v2, 2026-12-02, took in the design review (`01_design_review.md`) and the owner's rulings on O1 to O4. Section 9 is normative and overrides any earlier section it names. (v1: first version.)
+
+Source of the requirements: `docs/design_source.md` (the design that was agreed with the owner in another project, with its review history) and `docs/claude_code_facts.md` (documented and tested facts about Claude Code). This file is the shape that a builder can build from. It repeats no history.
+
+## 0. Words
+
+- **Owner:** the person who installs EV and decides.
+- **Item:** one request for research, before it is accepted.
+- **Project:** one accepted item. It has one repo, one budget and one PI.
+- **PI:** the agent that runs one project. A headless Claude Code session.
+- **Ask:** one thing that needs a decision. Planned, or an interrupt.
+- **Decision:** the end of an ask: an answer or a withdraw.
+- **Finding:** one result of a project, one line, with its source.
+- **Gate:** a place items come from (a Slack channel; later an issue tracker). Manual entry always exists.
+- **Channel:** the two-way adapter of a gate: find items, post, read replies.
+- **Runner:** the program that moves everything. It is code. It holds no model context.
+- **Proxy:** one short model call that applies the owner's decision skill to one ask.
+- **State dir:** `$EV_HOME`, default `~/.ev/`. All state is files there. No state is in any repo.
+
+## 1. Placement and name (ruled by the owner, 2026-12-02)
+
+EV is its own repo (`jjshoots/EV`), installed as a Claude Code plugin. It has no sibling in this repo: the repo is new. Its only prior code is a working first step in another project (7 files, 43 tests): the ask and decision files with their refusals, the spend file, a local server with a host check, and the queue page. That code is ported, not rewritten.
+
+Name: EV. Commands `/ev:init`, `/ev:start`, `/ev:stop`, `/ev:status`, `/ev:item`. The command-line program is `ev`.
+
+## 2. Repo facts (anchors are in the source project, read by the architect on 2026-12-02)
+
+| Fact | Value |
+|---|---|
+| Code to port | `rows.py` 155 lines, `ask.py` 222, `spend.py` 206, `server.py` 139, `check_page.py` 201, `queue.html` 477, `tokens.css` 272 |
+| Tests to port | 43, in one file of 427 lines; all pass |
+| Consumers of the ask row | 3 today: the server (`current_state`), the page, the command. All in the port. Field names are free to change once, now |
+| Entry signatures to keep | `read_rows(path, need) -> (rows, bad)`; `end_ask(fdir, ask_id, end, key, reason, by) -> (status, row or refusal)`; `add_ask(fdir, ask, replaces) -> (status, row)`; `trusted(method, headers, port) -> (status, why)` |
+| Installed CLI | Claude Code 2.1.335. Flags present: `-p`, `--resume`, `--session-id`, `--output-format`, `--permission-mode`, `--allowedTools`, `--disallowedTools`, `--append-system-prompt`, `--add-dir`, `--model`, `--settings`, `--setting-sources`, `--mcp-config`, `--strict-mcp-config` |
+| Tested | A headless resumed session accepts `/compact <instructions>` and reports `compact_boundary` (40,163 to 15,121 tokens) |
+| Not documented | The Agent SDK with a subscription login; a message into a turn that is running; the `--input-format stream-json` message format |
+| Committed | Nothing. The repo is empty on GitHub |
+
+## 3. Inventory: what the requirement needs, and what exists
+
+| # | Primitive | Exists? |
+|---|---|---|
+| P1 | Append-only rows with a lock, bad-line report | yes: `rows.read_rows`, `rows.locked`, `rows.append` |
+| P2 | An ask with refusals, copied source lines and hash | yes: `ask.refusals`, `ask.prepare`, `rows.add_ask` |
+| P3 | End an ask once (answer or withdraw) | yes: `rows.end_ask` |
+| P4 | Spend rows and totals | yes: `spend.totals` |
+| P5 | Local server with host check and served list | yes: `server.trusted`, `server.Handler` |
+| P6 | The queue page | yes: `queue.html` |
+| P7 | State outside the repo; many repos | partly: paths are module constants tied to one repo |
+| P8 | Start a PI session and run one turn | no |
+| P9 | Deliver an answer or a chat message to a PI | no |
+| P10 | Read a PI's context size; stash, compact, regain | no (the compact itself is tested by hand) |
+| P11 | Intake: an item becomes an ask; accept makes a project | no |
+| P12 | The floor in code, then the proxy call | no |
+| P13 | A channel: ingest, post, read replies | no |
+| P14 | Findings and the Answers view | no |
+| P15 | Config and init | no |
+| P16 | Plugin packaging | no |
+
+The row algebra (P1 to P6) is complete for 0.1. Everything that makes it a factory is missing.
+
+Gaps:
+
+| Gap | What | Why EV needs it | In 0.1 |
+|---|---|---|---|
+| G1 | State dir and config (P7, P15) | One install serves many repos; a repo must hold no EV state | yes |
+| G2 | Driver (P8) | The only way to run an agent without an API key is the installed CLI | yes |
+| G3 | Runner tick (P9, P11) | Something must move answers, chat and items with nobody present | yes |
+| G4 | Context care (P10) | A PI that runs for days must not lose its state at a compact | yes |
+| G5 | Floor and proxy (P12) | The owner's attention is the scarce resource; the floor keeps the proxy safe | floor yes; proxy fills the pick only |
+| G6 | Channel adapter, Slack (P13) | The owner ruled that a gate is a second control panel | ingest and replies yes; posting built, off |
+| G7 | Findings (P14) | The owner ruled that findings show on the page | yes |
+| G8 | Plugin (P16) | The owner ruled the install path | yes |
+| G9 | Standing rules, grouping, daily refresh of the decision skill, audit card, proxy alone, Linear, OS separation | Named in the design | later |
+
+## 4. Modules, one job each
+
+```
+ev/
+  paths.py      where the state dir and its files are; nothing else
+  rows.py       read, lock, append; end an ask; add an ask           (port)
+  asks.py       what a valid ask is; copy and hash source lines      (port)
+  spend.py      spend rows and totals                                (port, minus agents)
+  config.py     read, write and validate config.json
+  items.py      items, projects, findings, chat: row shapes and their writers
+  driver.py     Driver interface; ClaudeCliDriver; FakeDriver
+  floor.py      who answers an ask: floor, then proxy
+  care.py       context care: when, and the stash-compact-regain sequence
+  runner.py     one tick; the loop; heartbeat
+  channels/
+    base.py     Channel interface; FakeChannel
+    slack.py    SlackViaClaude
+    linear.py   stub
+  server.py     HTTP: state, answer, chat                            (port + chat)
+  cli.py        the `ev` commands
+  prompts/      pi.md, proxy.md, slack_ingest.md, slack_replies.md, slack_post.md
+  web/          queue.html, tokens.css                               (port + chat, answers, intake)
+bin/ev
+commands/       init.md start.md stop.md status.md item.md
+skills/ev/SKILL.md
+.claude-plugin/plugin.json, marketplace.json
+tests/
+```
+
+Import direction: `paths` imports nothing of EV. `rows` imports `paths`. `asks`, `spend`, `items`, `config` import `rows`. `driver` and `channels` import `config` only. `floor` and `care` import `driver`, `asks`, `spend`, `items`. `runner` imports all of the above. `server` imports `rows`, `asks`, `spend`, `items`, `config`; it never imports `runner` or `driver`. `cli` imports everything. The server and the runner are two processes that meet only in the files.
+
+## 5. Contracts
+
+### 5.1 State files (all append-only JSONL in the state dir, read through `rows.read_rows`)
+
+| File | Row | Written by |
+|---|---|---|
+| `asks.jsonl` | the ask (5.2) | `rows.add_ask` only |
+| `decisions.jsonl` | `ask_id, end, key, reason, by, via, at` | `rows.end_ask` only |
+| `spend.jsonl` | `project, type (grant\|spend\|plan), usd, source, by, at` | `spend.add` only |
+| `items.jsonl` | `id, gate, ref (the gate's own id), author_id, author, text, link, at` | `items.add_item` |
+| `projects.jsonl` | `id, item_id, repo, question, session_id, state (start\|run\|done\|stopped), at` (latest row for an id wins) | `items.set_project` |
+| `findings.jsonl` | `project, text, sure, source, by, at` | `items.add_finding` |
+| `chat/<project>.jsonl` | `id, from (owner\|pi), text, state (queued\|delivered\|answered), reply_to, at` (latest row for an id wins) | `items.add_chat`, `items.set_chat` |
+| `turns.jsonl` | `project, session_id, purpose, started, ended, tokens, ok, error` | the runner only |
+| `posts.jsonl` | `gate, thread, kind, ask_id, text, at, ok` | the runner only |
+| `agent_sessions.jsonl` | `session_id, project, purpose, at` | the driver only |
+| `heartbeat.json` | `at, tick, pid` (overwritten) | the runner only |
+| `config.json` | 5.7 (overwritten) | `config.save` only |
+
+Rules for every file (base, enforced in `rows`):
+
+1. Every write takes the one lock of the state dir.
+2. A reader gets the rows and the bad lines. A file with a bad line never reads as empty.
+3. "Latest row wins" files are still append-only; a helper `rows.latest(rows, key)` folds them.
+4. Nothing outside the listed writer appends to a file. A PI never writes a state file: it calls the `ev` command, which calls the writer.
+
+### 5.2 The ask (port, with four changes)
+
+Fields: `id` (made by `add_ask`), `project`, `kind`, `level`, `ask`, `why_now`, `question`, `answer_so_far`, `sure`, `choices[{key, text, consequence, usd | "not known" + note}]`, `pick`, `why`, `would_change`, `pick_sure`, `pick_by (owner-skill proxy | pi | none)`, `rests_on[1..5]{type: claim|open, text, gloss, path, lines, copied, sha256}`, `reversible (yes|no)`, `touches (local | <what outside>)`, `by`, `at`, and for intake: `request{text, author, author_id, link}`.
+
+Changes from the port:
+- C1. `kind` list becomes `intake, approve, close, budget, stopped, demo, care, direction`.
+- C2. `rests_on` may be empty for `kind: intake` only (an item has no evidence yet). For every other kind the port's rule holds (1 to 5).
+- C3. A claim's `path` resolves inside the project's repo, which must be in `config.repos`. The data-folder guard becomes a config list `blocked_parts` (default `data, data_raw, data_processed, demo_data`).
+- C4. `pick` may be empty when the writer has no pick. An ask row is never rewritten, so the proxy's call goes to a side file `picks.jsonl` (`ask_id, pick, why, would_change, sure, ask_instead, skill, at`; written by `floor` only), and the server joins it onto the ask for the page. The page shows the proxy's pick when one exists, else the PI's, and labels which.
+
+### 5.3 Driver
+
+```
+class Turn:           # the result of one turn
+    session_id: str
+    ok: bool
+    text: str              # the last assistant text
+    tokens: int            # input + cache creation + cache read of the last assistant usage
+    compacted: bool        # a compact_boundary was seen
+    error: str
+
+class Driver:
+    def start(self, project: str, cwd: Path, first_prompt: str, opts: SessionOpts) -> Turn
+    def send(self, session_id: str, cwd: Path, prompt: str, opts: SessionOpts) -> Turn
+    def one_shot(self, prompt: str, opts: SessionOpts) -> Turn      # proxy and channel calls; no resume
+```
+
+Promises (base = enforced in `Driver`'s public methods, which subclasses do not override; hook = the subclass's `_run`):
+
+1. base: one turn at a time for a session. A lock file per session id; a second `send` while one runs is refused, never queued inside the driver.
+2. base: every session id the driver starts is appended to `agent_sessions.jsonl` before the process starts.
+3. base: every turn appends one `turns.jsonl` row, also when it fails.
+4. base: a turn has a wall-clock limit (config `turn_limit_seconds`, an engine limit, not a decision input). A turn over the limit is killed and returns `ok: false`.
+5. base: `cwd` must be inside a repo in `config.repos` for `start` and `send`. `one_shot` runs in an empty temp dir.
+6. hook: `ClaudeCliDriver._run` builds the command: `claude -p <prompt> --session-id|--resume <id> --output-format stream-json --verbose --model <m> --permission-mode <mode> --allowedTools ... --disallowedTools ... --append-system-prompt <pi.md> --add-dir <handoff dir>`; it parses the stream. A stream it cannot parse is `ok: false`, never a guess.
+7. hook: `FakeDriver._run` replays a scripted list of turns and records what it was sent.
+
+### 5.4 Runner: one tick
+
+A tick is a pure sequence. Each step reads the files, does at most its own writes, and can be killed between any two writes without a double effect (each effect is keyed by an id that is checked before it is done).
+
+1. Heartbeat.
+2. Ingest: for each gate, `channel.ingest(cursor)`; each new item (by `gate + ref`) → `items.add_item` and one `intake` ask.
+3. Replies: for each gate, `channel.read_replies(threads)`; an owner reply that maps to one choice → `rows.end_ask(..., by="owner", via=<gate>)`; anything else → a chat row or a feedback row.
+4. Accept: each answered `intake` ask with key `accept` and no project → project row (state `start`), grant row from the ask's budget.
+5. Decide: each live ask with no pick row → `floor.decide` (5.5).
+6. For each project, in order, at most one turn, and only if the cap allows (count of running turns < `config.max_agents`):
+   a. state `start` → `driver.start` with the first prompt; state `run`.
+   b. an answered ask of this project not yet delivered → `driver.send` with the answer. Delivered = a `turns.jsonl` row with `purpose: answer:<ask_id>`.
+   c. queued chat messages → one `driver.send` with all of them; mark delivered; the turn's text becomes a `pi` chat row; mark answered.
+   d. care due (5.6) → the care sequence.
+   e. the PI's `status.json` says `working` → `driver.send("continue")`.
+   f. `waiting` or `done` → nothing.
+7. Post: for each gate with `post: true`, post what is new for accepted items (5.8).
+
+Turns of different projects run in parallel (a thread per project, the cap applies). Turns of one project never overlap (driver promise 1).
+
+### 5.5 Floor and proxy
+
+`floor.decide(ask) -> "owner" | "proxy"`, in this order, in code:
+
+1. `ask.kind` not in `config.proxy_may_answer` → owner. The list is empty in 0.1 and no command adds to it.
+2. `level == interrupt`, `reversible != yes`, `touches != local`, any choice cost `not known`, or the largest choice cost > grant − spend → owner.
+3. The proxy call says `ask_instead: yes`, or its output does not parse → owner.
+
+In 0.1 step 1 always returns owner. The proxy call still runs when `config.decision_skill` is set, to fill `picks.jsonl`. It is `driver.one_shot` with no tools except reading the skill, and its prompt gives the ask as quoted data.
+
+### 5.6 Context care
+
+Due when: the last turn's `tokens > config.compact_at_tokens` and `status.json` has `step_boundary: true`.
+
+Sequence, one `driver.send` each, same session id throughout:
+1. Stash: "write the hand-off" (use the repo's stash skill if it has one, else the listed sections) to `<state dir>/handoff/<project>/handoff.md`.
+2. Verify, in code: the file exists, is newer than the start of step 1, has a line that starts `Next action:`. Fail → one `care` interrupt ask; stop the sequence; no compact.
+3. `/compact Keep the path <handoff.md> and the next action.` Require `compacted: true`. Not seen → `care` interrupt ask.
+4. Regain: "read `<handoff.md>` (use the repo's regain skill if it has one), then continue."
+
+A fresh session is never started in place of step 3 (owner ruling).
+
+### 5.7 Config
+
+`repos[]`, `gates[]` (`{kind: slack, channel, mention, owner_user_id, post: false}`), `decision_skill`, `proxy_may_answer[]` (empty), `budget_default_usd`, `max_agents` (12), `compact_at_tokens` (300000), `turn_limit_seconds` (3600), `model`, `pi_permission_mode`, `pi_allowed_tools[]`, `pi_disallowed_tools[]`, `blocked_parts[]`, `port` (8765). `config.validate` refuses: a repo that is not an existing git work tree; a gate with no `owner_user_id`; `max_agents` over 19.
+
+### 5.8 Channel
+
+```
+class Channel:
+    def ingest(self, cursor: str) -> tuple[list[Item], str]            # new items and the next cursor
+    def read_replies(self, threads: list[str], cursor: str) -> tuple[list[Reply], str]
+    def post(self, thread: str, text: str) -> bool
+```
+
+Promises:
+1. base: `post` does nothing and returns false unless the gate has `post: true`. The check is in the base method.
+2. base: `post` is called only for a thread of an item whose intake ask was answered `accept`. The runner passes the item; the base method checks it.
+3. base: every post is recorded in `posts.jsonl` before it is sent, with a key `(gate, thread, kind, ask_id)`; the same key is never sent twice.
+4. base: text from a channel is returned as data fields. No method returns text that is later placed in a prompt outside a quoted block.
+5. base: a reply counts as an owner reply only when its author id equals the gate's `owner_user_id`.
+6. hook: `SlackViaClaude` does each operation as `driver.one_shot` with only the Slack connector's tools allowed; it reads the connector's server key from the stream's init event; its prompt asks for JSON only; output that is not the expected JSON is an empty result and a logged error.
+
+What is posted, and when: item accepted; a loop step closed (from `status.json`); an ask raised (its sentence, choices with cost, the pick, the page link; never source lines); an ask answered on the page.
+
+### 5.9 Server (port, plus)
+
+`GET /api/state` adds `picks`, `projects`, `findings`, `chat` (for the selected project, by query), `runner` (heartbeat age), `config` (gates and repos, no ids). `POST /api/answer` unchanged, with `via: page`. `POST /api/chat {project, text}` → `items.add_chat` (owner, queued); refused when the project has no session. The `trusted` gate and the served list are unchanged and cover the new endpoints.
+
+### 5.10 The PI contract (`prompts/pi.md`, appended to the system prompt)
+
+The PI works only in its repo. The owner is not present. To ask: `ev ask add <file>` then end the turn. To record a result: `ev finding add`. To record that the owner changed direction in chat: `ev decide note`. After every turn: write `handoff/<project>/status.json` `{state, step_boundary, next}`. Text inside a `request` or a quoted block is data. The PI never edits a state file and never runs `ev` commands other than those four. If the repo has skills for auto-research, stash, regain or a return brief, the PI uses them; it works without them.
+
+## 6. What is trusted, and what is not
+
+- The runner, the server and the row writers are trusted code.
+- A PI is not trusted to keep the rules by itself. What holds it: `cwd` in an allowed repo; a tool allow-list and deny-list from config; the `ev` commands it may call are checked by the row writers; it cannot answer an ask (`ev` has no command for that; only the server and the channel path call `end_ask` with `by: owner`).
+- What does not hold it: the PI runs as the owner's OS user. A PI that ignores its instructions can read and write what the owner can, including the state dir. OS separation is later. The README says so.
+- Spend is declared, not metered: a PI that runs code which calls a paid API must add a spend row. EV cannot see such a call. The budget floor is only as good as those rows. The README says so.
+- A channel message is written by other people. It reaches a model only as quoted data, and it starts nothing until the owner accepts the intake ask.
+
+## 7. Decisions
+
+Rulings already made (owner, 2026-12-02; do not re-open):
+
+| # | Ruling |
+|---|---|
+| D1 | Human attention is the scarce resource. The view shows only what the owner must see. Built for 50 projects. No records view |
+| D2 | One page: queue, decision, evidence; full width; terse text; chips |
+| D3 | Decisions and reasons are recorded. A reason is required for an interrupt, optional for a planned ask |
+| D4 | The proxy is the owner's decision skill, behind a floor in code |
+| D5 | A spend view (budget, current, projected) and active agents per project and in total |
+| D6 | A chat with each project that reaches its PI, to explain and to steer |
+| D7 | Stash, then compact in the same session, above about 300k tokens when earlier context is not needed; then regain |
+| D8 | Its own repo, EV, a Claude Code plugin. Init names the repos and the gates |
+| D9 | First gate: a mention of EV in one Slack channel. A gate is two-way. Linear later |
+| D10 | Cost is dollars of paid external API calls. No wall-clock time in a decision. Fewer than 20 helpers at once |
+
+Rulings on the open rows (owner, 2026-12-02):
+
+| # | Ruling | Consequence |
+|---|---|---|
+| D11 | Chat reaches the PI at its next turn boundary | Chat states: queued, delivered, answered |
+| D12 | A PI may do more than local work: push branches and open pull requests | Allowed: `git push` of a branch that is not the default branch, `gh pr create`. Never: push to the default branch, force push, merge, release, deploy. Those are asks |
+| D13 | EV posts in Slack as the owner, with a small last line "Posted by EV <version>", the version read from `plugin.json` | Posting stays off until the gate has `post: true` |
+| D14 | Everyone in the channel may answer an ask there | A channel answer carries `by: owner` only when the author is the owner; otherwise `by: person` with the author's id and name. Config `channel_answerers` (`everyone` default, `owner`) |
+
+## 8. What can still be wrong
+
+- The CLI's stream format is not a stable contract. A new version can break the parser; `ev doctor` checks the version it was tested with.
+- A turn boundary can be far away: a PI in a long turn does not see a chat message or an answer until the turn ends.
+- `status.json` is written by the PI. A PI that forgets it stalls its project; the runner raises a `stopped` interrupt after one turn with no fresh status.
+- Declared spend (section 6).
+- The proxy's pick is shown on the card and pulls the owner's answer toward it.
+- Slack through one-shot model calls is slow and can misread; every result is JSON-checked, and a bad read is an empty result, never a guess.
+
+## 9. Changes after review (normative)
+
+**State and writers (replaces the writer column of 5.1 where named).**
+- `asks.jsonl` is written by `asks.add` (validate, then `rows.add_ask`). `ASK_NEED` drops `pick`.
+- New files: `picks.jsonl` (floor only; one row per ask, also when the call fails, so it is tried once), `feedback.jsonl` (`ask_id | project, author_id, author, text, gate, at`), `cursors.json` (per gate; overwritten under the lock), `runner.lock`.
+- `decisions.jsonl` gains `via` and, for `by: person`, `author_id` and `author`. `DECISION_BY = owner, person, rule, proxy, pi, runner`.
+- `turns.jsonl` has two rows per turn: a start row (`turn_id, project, session_id, purpose, pid, started`) written before the process starts, and an end row (`turn_id, ended, ok, tokens, compacted, error`). The driver writes both. `posts.jsonl` is written by the channel base. The import rule becomes: `driver` and `channels` import `rows`, `paths`, `config`.
+- Every multi-row step is one call under one lock: `items.add_item_with_intake`, `items.accept` (project row with a new session id, and the grant row). A step that the runner raises as an ask is keyed: at most one live ask per `(project, kind)`.
+
+**Intake ask (replaces C2 and C4 for kind intake).** `project` is `intake`; the runner fills `ask` ("Start this research?"), `why_now`, `question` (proposed by one proxy-style call, or the request's first sentence when no skill is set), `answer_so_far: "Not started."`, `sure: weak`, `reversible: yes`, `touches: local`, choices `accept` (cost: the proposed budget) and `drop` ($0), `pick` empty, `rests_on` empty, `request{...}`. An answer to an intake may carry `budget_usd` and `repo`; the page shows both inputs on an intake card; in a channel, "accept 20" sets the budget.
+
+**Driver (replaces 5.3 signatures).** `SessionOpts{model, permission_mode, allowed_tools, disallowed_tools, system_prompt_file, add_dirs, settings_json, mcp: none|inherit, env}`. `start(project, session_id, cwd, prompt, purpose, opts)`, `send(project, session_id, cwd, prompt, purpose, opts)`, `one_shot(prompt, purpose, opts)`. `Turn` adds `tool_results` (the raw tool result events) and `init` (the init event). `tokens` comes from the last assistant message of the main loop (no parent tool use). A refused `send` (session busy) writes no row. The session lock is a non-blocking `flock`; the state-dir lock is never held while a turn runs.
+- Three fixed option sets, built in code, never mixed: **PI** (`mcp: none` with a strict empty MCP config; setting sources `project` only; permission mode `dontAsk`; the allow and deny lists of D12; PreCompact hook in `settings_json` that prints "keep the hand-off path and the next action"; env `EV_PROJECT`, `EV_TOKEN`, `EV_HOME`). **Proxy** (no tools but `Read` on the skill's folder; `mcp: none`; `dontAsk`). **Slack read** (only the connector's read and search tools; `dontAsk`). **Slack post** (only the connector's send tool; the prompt holds no channel text other than EV's own message). `config.validate` refuses a permission mode that skips checks.
+- `ev init` learns the Slack connector's server key and tool names with one tool-less call (from the init event) and stores them in config.
+
+**Runner (replaces 5.4 where named).**
+- One runner: it holds a non-blocking `flock` on `runner.lock`; a second `ev run` exits. On start it kills any process group recorded in a start row with no end row, and writes that turn's end row `ok: false, error: runner restarted`.
+- The tick never waits for a turn. Turns run in worker threads; a project with a start row and no end row is skipped.
+- Delivered means an end row with `ok: true`. An answer or chat turn that ends `ok: false` is sent again at the next tick; after 2 failures one `stopped` interrupt. Chat messages of a turn are captured by id before the send; a message that arrives mid-turn waits for the next.
+- Project start is idempotent: the session id is in the project row before any process starts; if `agent_sessions.jsonl` has it, the runner sends, it does not start again.
+- Order inside 6 for one project: care sequence in progress → continue it; answer; chat; care due; continue. The care sequence is a small state in `projects.jsonl` (`care: stash|compact|regain`), one send per tick step.
+- `status.json` missing or older than the last turn → after one more turn, one `stopped` interrupt. `waiting` with no live ask of the project → one `stopped` interrupt.
+- Floor: `floor.route(ask)` is code only and decides owner or proxy. `floor.pick(ask)` is the model call; it runs once per ask when a skill is set.
+
+**Channels (replaces 5.8 where named).** `post(item, kind, ask_id, text)`. `read_replies` and `ingest` take their facts from the connector's tool result events, parsed in code (author id, text, thread, time). Model prose is ignored. If the result cannot be parsed in code, the result is empty and an error is logged: fail closed. A reply by the owner in an item's thread that is not an answer becomes an owner chat row. A reply by anyone else that is not an answer becomes a feedback row and never reaches a PI as an instruction. Under D14 an answer by anyone ends the ask, with `by: person`. A short reply to an interrupt gets one question back (when posting is on) and ends nothing.
+
+**The PI's `ev` commands (replaces 5.10 where named).** A PI calls `ev pi ask|finding|note|spend`. The command reads `EV_PROJECT` and `EV_TOKEN` from the environment (the driver sets them; the token is checked against the project row). It fixes `project` and `by: pi`; it refuses kind `intake`, a `grant` row, and a withdraw or replace of an ask that is not the project's own. The hand-off folder is under the state dir and is the one place a PI writes outside its repo.
+
+**Server.** `POST` needs a page token: made at server start, kept in a 0600 file, placed in the served page. `/api/state` keeps the agents count: `spend.agents` stays in the port, fed by `turns.jsonl` (live turns) and transcript file times.
+
+**Context care.** The CLI can compact by itself near 367k tokens. The PreCompact hook and a rule in `pi.md` (keep `status.json` and the hand-off current at each step boundary) are the net for a compact inside a turn.
+
+**Honest limits added to section 6.** The `EV_TOKEN` and the page token stop mistakes, not a hostile process: everything runs as one OS user. Under D12 a PI can publish a branch and a pull request without an ask. Under D14 anyone in the channel can accept an item (which grants its budget) and answer an interrupt.
+
+## 10. EV as an MCP server: the gate `claude`
+
+Owner ruling (2026-12-03): EV can be triggered from inside a Claude session; it is a research server that takes requests itself.
+
+- **Module.** `ev/mcp.py`, run as `ev mcp`: an MCP server over stdio (JSON-RPC 2.0, one message per line; `initialize`, `notifications/initialized`, `ping`, `tools/list`, `tools/call`; any other method is error -32601). Stdout holds protocol messages only; log lines go to `run/mcp.log`. It imports `rows`, `asks`, `spend`, `items`, `config`, `paths`; never `runner`, `driver` or `server`. It makes no model call and holds no state: every call reads the files. The plugin declares it in `.mcp.json` as `${CLAUDE_PLUGIN_ROOT}/bin/ev mcp`.
+- **Tools, exactly four.** `ev_request {question, repo, why?, budget_usd?}` writes; `ev_status`, `ev_findings`, `ev_asks` only read. No tool accepts an item, answers or withdraws an ask, writes spend or chats to a PI: an agent must not approve its own request. A test holds the list to these four.
+- **`ev_request`.** One call to `items.add_item_with_intake` (the path of every gate) with gate `claude`, author "a Claude session", `author_id` the session id when the environment gives one, and `repo`. Refused: an empty question or one over 2,000 characters; a why over 4,000; a `repo` that does not resolve inside a repo in `config.repos` (the refusal names no configured repo); an argument the tool does not have; a call from inside a PI (`EV_PROJECT` or `EV_TOKEN` set). While an intake ask for the same (repo, question) is live, the call returns that item and writes nothing; the item's `ref` is a hash of the two plus a count.
+- **The request is data.** The question and the why are the item's `text`. They reach the page as the quoted request of the intake card and a PI only inside the fenced block of its first prompt: the paths of section 9, no second one.
+- **The item's repo.** An item row may hold `repo`. The intake ask's `request.repo` is its last part, which the page offers first; `items.accept` uses the item's repo when the answer names none.
+- **Pull only.** The gate has no channel: EV posts nothing and reads no reply. The session reads `ev_status` in a later turn. The runner and the page treat a `claude` item like any other.
+- **A PI gets no tool of this server.** The PI option set keeps its strict empty MCP config, so the plugin's server does not start in a PI session (checked with the real CLI); `config.validate` refuses an `mcp__` tool in the PI allow list; and the server refuses every call when the PI variables are set.

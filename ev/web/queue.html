@@ -1,0 +1,643 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="ev-token" content="__EV_PAGE_TOKEN__">
+<title>Queue</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="tokens.css">
+<style>
+/* Frame: a bar and three panes, edge to edge. The page holds no text about an ask: every word of an ask comes from /api/state.
+   The kinds of things on the page (level, how sure, evidence type, who, cost, project, agents) are the chips of tokens.css 3.12. */
+html, body { height: 100%; }
+body { display: grid; grid-template-rows: 52px minmax(0, 1fr); overflow: hidden; }
+.bar-in { max-width: none; padding: 0 var(--s-4); }
+.bar-end { min-width: 0; }
+.quiet-btn { all: unset; box-sizing: border-box; cursor: pointer; display: inline-flex; flex-wrap: wrap; align-items: center; gap: 2px var(--s-4); padding: 4px 10px; border-radius: var(--r-control); border: 1px solid transparent; font-size: var(--t-meta); color: var(--ink-2); min-width: 0; }
+.quiet-btn:hover, .quiet-btn[aria-expanded="true"] { border-color: var(--line-strong); background: var(--surface); }
+.quiet-btn:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.quiet-btn .chip { cursor: pointer; }
+
+.app { display: grid; grid-template-columns: clamp(320px, 23vw, 460px) minmax(0, 1fr) clamp(400px, 31vw, 820px); min-height: 0; grid-row: 2; grid-column: 1; }
+.pane { min-height: 0; overflow: auto; }
+.pane + .pane { border-left: 1px solid var(--line); }
+
+/* Left: the queue */
+.left { display: grid; grid-template-rows: minmax(0, 1fr) auto; overflow: hidden; background: var(--bg); }
+.queue-wrap { overflow: auto; }
+.queue { list-style: none; margin: 0; padding: var(--s-2); display: grid; align-content: start; gap: 2px; }
+.grp { padding: var(--s-2) 10px 4px; }
+.grp + li ~ .grp { padding-top: var(--s-4); }
+.row { all: unset; box-sizing: border-box; width: 100%; cursor: pointer; display: grid; grid-template-columns: 12px minmax(0, 1fr) auto; align-items: center; gap: 4px var(--s-2); padding: 9px 10px; border-radius: var(--r-control); border: 1px solid transparent; }
+.row:hover { background: var(--surface); }
+.row[aria-current="true"] { background: var(--surface); border-color: var(--line-strong); box-shadow: var(--e1); }
+.row:focus-visible { outline: 2px solid var(--focus); outline-offset: 0; }
+.row .p { min-width: 0; display: flex; }
+.row .a { grid-column: 2 / 4; font-size: var(--t-meta); line-height: 18px; color: var(--ink-2); }
+.clamp2 { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
+.done { list-style: none; margin: 0; padding: 0 var(--s-4) var(--s-3); display: grid; gap: var(--s-2); font-size: var(--t-meta); line-height: var(--lh-meta); color: var(--ink-2); }
+.done li { padding: var(--s-2) 0 0 var(--s-3); border-left: 2px solid var(--line-strong); display: grid; gap: 2px; }
+.done b { color: var(--ink); }
+.qlabel { font: 600 11px/16px var(--font-sans); letter-spacing: .06em; text-transform: uppercase; color: var(--ink-3); padding: var(--s-3) var(--s-4) 4px; }
+.keys { padding: var(--s-3) var(--s-4); border-top: 1px solid var(--line); font-size: 12px; color: var(--ink-3); display: flex; flex-wrap: wrap; gap: 6px 12px; }
+.keys span { white-space: nowrap; }
+
+/* Centre: the decision. One column; two when the pane is wide (what is known on the left, the choice on the right). */
+.centre { container-type: inline-size; background: var(--surface); }
+.dec { padding: var(--s-6) clamp(24px, 3vw, 56px) var(--s-7); display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s-6); }
+.dec > * { min-width: 0; }
+.col { display: contents; }
+.o1 { order: 1; } .o2 { order: 2; } .o3 { order: 3; } .o4 { order: 4; } .o5 { order: 5; } .o6 { order: 6; }
+@container (min-width: 1040px) {
+  .dec { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); column-gap: clamp(32px, 4cqw, 72px); align-items: start; }
+  .dec > .ask, .dec > .foot { grid-column: 1 / -1; }
+  .col { display: grid; gap: var(--s-6); align-content: start; order: 3; }
+  .foot { order: 6; }
+}
+.meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px var(--s-2); }
+.ask { display: grid; gap: var(--s-2); }
+.ask h1 { font: 600 var(--t-title)/var(--lh-title) var(--font-sans); letter-spacing: -.01em; max-width: 40em; }
+.ask p { color: var(--ink-2); max-width: 68ch; }
+.ask p b, .sofar b, .foot b { color: var(--ink); font-weight: 600; }
+.block { display: grid; gap: var(--s-3); }
+.q { font: 400 22px/30px var(--font-serif); max-width: 34em; text-wrap: pretty; }
+.sofar { display: grid; gap: 6px; justify-items: start; padding-left: var(--s-4); border-left: 2px solid var(--line); max-width: 68ch; }
+.sofar p.a { font: 400 var(--t-lead)/var(--lh-lead) var(--font-serif); color: var(--ink); }
+.sofar p.a b { font-family: var(--font-sans); font-size: var(--t-meta); }
+.request { display: grid; gap: 6px; max-width: 68ch; }
+.request blockquote { margin: 0; padding: var(--s-2) var(--s-4); border-left: 3px solid var(--line-strong); background: var(--sunken); border-radius: 0 var(--r-control) var(--r-control) 0; font: 400 var(--t-body)/var(--lh-body) var(--font-serif); white-space: pre-wrap; }
+.request .by { font-size: var(--t-meta); color: var(--ink-3); }
+.request .by b { color: var(--ink); font-weight: 600; }
+.choices { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: var(--s-3); list-style: none; margin: 0; padding: 0; }
+.ch { all: unset; box-sizing: border-box; cursor: pointer; width: 100%; height: 100%; display: grid; grid-template-rows: auto auto 1fr auto; gap: 6px; padding: var(--s-4); border: 1px solid var(--line-strong); border-radius: var(--r-card); background: var(--surface); transition: border-color .12s var(--ease), box-shadow .12s var(--ease); }
+.ch:hover { border-color: var(--ink-2); }
+.ch:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.ch[aria-checked="true"] { border-color: var(--ink); box-shadow: inset 0 0 0 1px var(--ink), var(--e2); }
+.ch[disabled] { cursor: progress; opacity: .6; }
+.ch .top { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 4px var(--s-2); }
+.ch .name { font-weight: 600; display: inline-flex; gap: var(--s-2); align-items: center; }
+.ch .name kbd { min-width: 18px; text-align: center; }
+.ch[aria-checked="true"] .name kbd { background: var(--primary); color: var(--on-primary); border-color: var(--primary); }
+.ch .then { font-size: var(--t-meta); line-height: var(--lh-meta); color: var(--ink-2); }
+.ch .usd { display: grid; gap: 4px; justify-items: start; padding-top: var(--s-2); border-top: 1px solid var(--line); }
+.ch .usd .nt { font: 400 var(--t-meta)/var(--lh-meta) var(--font-sans); color: var(--ink-3); }
+.ch:not([aria-checked="true"]) .nt { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
+.pick { background: var(--sunken); border: 1px solid var(--line); border-radius: var(--r-card); padding: var(--s-4) var(--s-5); display: grid; gap: var(--s-2); }
+.pick .lab { display: flex; flex-wrap: wrap; gap: 6px var(--s-3); align-items: center; }
+.pick h3 { font: 600 var(--t-lead)/var(--lh-lead) var(--font-sans); margin-right: auto; }
+.pick p { color: var(--ink-2); max-width: 68ch; }
+.pick .flip { font-size: var(--t-meta); border-top: 1px dashed var(--line-strong); padding-top: var(--s-2); }
+.pick b { color: var(--ink); }
+.rec { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--s-2) var(--s-5); align-items: end; max-width: 60em; }
+.rec textarea { min-height: 52px; }
+.rec .side { display: grid; gap: 6px; justify-items: end; }
+.rec .side .hint { font-size: 12px; color: var(--ink-3); white-space: nowrap; }
+.field label .optional { color: var(--ink-3); }
+.intake-in { display: flex; flex-wrap: wrap; gap: var(--s-3) var(--s-5); grid-column: 1 / -1; }
+input[type="number"], select { font: var(--t-body)/var(--lh-body) var(--font-sans); color: var(--ink); background: var(--sunken); border: 1px solid var(--line-strong); border-radius: var(--r-control); padding: 6px 10px; min-width: 9em; }
+input[type="number"]:focus-visible, select:focus-visible { border-color: var(--ink); }
+.btn[disabled] { opacity: .5; cursor: progress; }
+.foot { font-size: var(--t-meta); color: var(--ink-3); display: grid; gap: 4px; }
+.note { padding: var(--s-7) clamp(24px, 4vw, 80px); display: grid; gap: var(--s-3); align-content: start; }
+.note h1 { font: 400 30px/38px var(--font-serif); max-width: 30em; }
+.note p { color: var(--ink-2); font-size: var(--t-lead); line-height: var(--lh-lead); }
+
+/* Right: chat, then what it rests on */
+.right { background: var(--bg); }
+.ev { padding: var(--s-5) var(--s-5) var(--s-7); display: grid; gap: var(--s-3); align-content: start; }
+.claims { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--s-3); }
+.claim { border: 1px solid var(--line-strong); border-radius: var(--r-card); background: var(--surface); box-shadow: var(--e1); padding: var(--s-3); display: grid; gap: var(--s-2); }
+.claim.open-point { border-style: dashed; box-shadow: none; }
+.claim .head { display: grid; grid-template-columns: 22px minmax(0, 1fr); gap: 6px var(--s-2); align-items: baseline; }
+.claim .i { font: 500 12px/1 var(--font-mono); color: var(--ink-3); }
+.claim .h { font-weight: 600; max-width: 68ch; }
+.claim .kinds { grid-column: 2; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.gloss { font: 400 var(--t-body)/var(--lh-body) var(--font-serif); color: var(--ink); padding-left: var(--s-3); border-left: 2px solid var(--line-strong); max-width: 72ch; margin-top: 4px; }
+.chat { border: 1px solid var(--line); border-radius: var(--r-card); background: var(--surface); margin-bottom: var(--s-3); }
+.chat-head { all: unset; box-sizing: border-box; cursor: pointer; width: 100%; display: flex; justify-content: space-between; align-items: center; padding: var(--s-2) var(--s-3); }
+.chat-head:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.chat-body { display: grid; gap: var(--s-2); padding: 0 var(--s-3) var(--s-3); }
+.chat-list { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--s-2); max-height: 40vh; overflow: auto; }
+.cm { display: grid; gap: 2px; padding: var(--s-2) 0 0 var(--s-3); border-left: 2px solid var(--line-strong); }
+.cm.from-pi { border-left-color: var(--proj-line); }
+.cm-top { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; font-size: 12px; color: var(--ink-3); }
+.cm-tx { white-space: pre-wrap; font-size: var(--t-meta); line-height: var(--lh-meta); }
+.cm-none { font-size: var(--t-meta); color: var(--ink-3); }
+.chat textarea[disabled] { opacity: .6; cursor: not-allowed; }
+
+/* Empty: the whole screen is calm */
+.empty-view { grid-row: 2; grid-column: 1; display: grid; align-content: center; justify-items: start; gap: var(--s-4); padding: var(--s-7) clamp(32px, 8vw, 160px); }
+.ring { width: 64px; height: 64px; border: 1.5px solid var(--ink-3); border-radius: 50%; }
+.empty-view h1 { font: 400 40px/48px var(--font-serif); letter-spacing: -.01em; }
+.empty-view p { color: var(--ink-2); font-size: var(--t-lead); line-height: var(--lh-lead); }
+
+/* Views over the panes, full width: spend and agents, answers, findings */
+.spendview { grid-row: 2; grid-column: 1; z-index: 5; background: var(--bg); overflow: auto; padding: var(--s-6) clamp(24px, 4vw, 80px) var(--s-7); display: grid; gap: var(--s-5); align-content: start; }
+.sv-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: var(--s-3); }
+.sv-head h1 { font: 400 30px/38px var(--font-serif); }
+.sv-head .btn { display: inline-flex; align-items: center; gap: var(--s-2); }
+.sv-sub { font-size: var(--t-meta); color: var(--ink-3); display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.sv-rows { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--line); }
+.sv-rows li { display: grid; grid-template-columns: minmax(160px, 300px) minmax(160px, 1fr) minmax(0, 1fr) minmax(110px, auto); gap: var(--s-2) var(--s-5); align-items: center; padding: var(--s-3) 0; border-bottom: 1px solid var(--line); }
+.sv-rows .nm { display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; }
+.sv-rows li > .chip { justify-self: start; }
+.sv-rows .tx { max-width: 72ch; }
+.sv-rows .sub { font-size: var(--t-meta); color: var(--ink-3); }
+.sv-rows .sub b { color: var(--ink); }
+.sv-none { color: var(--ink-3); }
+.track { position: relative; height: 14px; border-radius: 7px; background: var(--meter-off); overflow: hidden; border: 1px solid var(--line-strong); }
+.track i { position: absolute; left: 0; top: 0; bottom: 0; }
+.track .proj { background: repeating-linear-gradient(135deg, var(--proj) 0 3px, var(--proj-tint) 3px 6px); }
+.track .cur { background: var(--ink); }
+.figs { display: flex; flex-wrap: wrap; gap: 2px var(--s-4); }
+.ag { text-align: right; font-size: var(--t-meta); color: var(--ink-3); }
+
+@media (max-width: 1000px) {
+  html, body { height: auto; }
+  body { display: block; overflow: auto; }
+  .bar-in { height: auto; min-height: 52px; flex-wrap: wrap; gap: 4px var(--s-3); padding-top: 6px; padding-bottom: 6px; }
+  .bar-end { flex-wrap: wrap; justify-content: flex-end; }
+  .app { display: block; }
+  .view-open .app, .view-open .empty-view { display: none; }
+  .pane { overflow: visible; }
+  .pane + .pane { border-left: 0; border-top: 1px solid var(--line); }
+  .left { display: block; }
+  .keys { display: none; }
+  .dec { padding: var(--s-5) var(--s-4) var(--s-6); gap: var(--s-5); }
+  .ev { padding: var(--s-5) var(--s-4) var(--s-7); }
+  .rec { grid-template-columns: minmax(0, 1fr); }
+  .rec .side { justify-items: start; }
+  .sv-rows li { grid-template-columns: minmax(0, 1fr); }
+  .ag { text-align: left; }
+}
+</style>
+</head>
+<body>
+<header class="bar"><div class="bar-in">
+  <a class="mark" href="/" aria-label="Queue" title="Queue"><span class="mark-glyph" aria-hidden="true"></span></a>
+  <div class="bar-end">
+    <span id="runner"></span>
+    <span id="other-bad"></span>
+    <button type="button" class="quiet-btn" id="answers-btn" aria-expanded="false" aria-controls="answersview" title="Answers (a)">Answers</button>
+    <button type="button" class="quiet-btn" id="findings-btn" aria-expanded="false" aria-controls="findingsview" title="Findings (f)">Findings</button>
+    <button type="button" class="quiet-btn" id="spend-line" aria-expanded="false" aria-controls="spendview" title="Spend and agents (s)"></button>
+    <div class="theme" role="group" aria-label="Colour scheme">
+      <button type="button" data-t="auto">Auto</button><button type="button" data-t="light">Light</button><button type="button" data-t="dark">Dark</button>
+    </div>
+  </div>
+</div></header>
+
+<div class="app" id="app" hidden>
+  <aside class="pane left" id="left" aria-label="Queue">
+    <div class="queue-wrap">
+      <ol class="queue" id="queue" aria-label="Asks, stopped first"></ol>
+      <div id="done-wrap" hidden><p class="qlabel">Recorded</p><ol class="done" id="done" aria-live="polite"></ol></div>
+    </div>
+    <div class="keys" aria-label="Keys">
+      <span><kbd>j</kbd> <kbd>k</kbd> move</span><span><kbd>c</kbd> chat</span><span><kbd>a</kbd> answers</span><span><kbd>f</kbd> findings</span><span><kbd>s</kbd> spend</span>
+    </div>
+  </aside>
+  <main class="pane centre" id="centre" tabindex="-1" aria-label="Decision"></main>
+  <aside class="pane right" id="right" aria-label="Evidence"></aside>
+</div>
+
+<section class="empty-view" id="calm" hidden aria-live="polite"></section>
+<section class="spendview" id="spendview" hidden tabindex="-1" aria-label="Spend and agents"></section>
+<section class="spendview" id="answersview" hidden tabindex="-1" aria-label="Answers"></section>
+<section class="spendview" id="findingsview" hidden tabindex="-1" aria-label="Findings"></section>
+
+<script>
+"use strict";
+// Theme: light, dark, or the system scheme.
+(function () {
+  const root = document.documentElement, btns = document.querySelectorAll(".theme button");
+  function set(t) {
+    if (t === "auto") delete root.dataset.theme; else root.dataset.theme = t;
+    try { localStorage.setItem("queue-theme", t); } catch (e) {}
+    btns.forEach(b => b.setAttribute("aria-pressed", String(b.dataset.t === t)));
+  }
+  btns.forEach(b => b.addEventListener("click", () => set(b.dataset.t)));
+  let saved = "auto"; try { saved = localStorage.getItem("queue-theme") || "auto"; } catch (e) {}
+  set(saved);
+})();
+
+const $ = id => document.getElementById(id);
+const TOKEN = (document.querySelector('meta[name="ev-token"]') || {}).content || "";
+// Every node is built with the DOM. No markup is ever set from a string.
+function el(tag, attrs, ...kids) {
+  const e = document.createElement(tag);
+  for (const k in (attrs || {})) if (attrs[k] != null && attrs[k] !== false) e.setAttribute(k, attrs[k] === true ? "" : attrs[k]);
+  for (const k of kids) if (k != null && k !== "") e.append(k);
+  return e;
+}
+// ---------- Chips: one per kind of thing, the same on every pane (tokens.css 3.12) ----------
+const SURE = { strong: 3, moderate: 2, weak: 1 };
+const chip = (kind, text, title) => el("span", { class: "chip " + kind, title }, el("span", { class: "t" }, text));
+function sureChip(sure) {
+  const cells = el("span", { class: "cells", "aria-hidden": "true" });
+  for (let i = 1; i <= 3; i++) cells.append(el("i", { class: i <= (SURE[sure] || 0) ? "on" : null }));
+  return el("span", { class: "chip sure " + (SURE[sure] ? sure : "weak"), title: "How sure" }, cells, "Sure: " + sure);
+}
+const levelChip = (stop, n) => chip(stop ? "stop" : "need", (n == null ? "" : n + " ") + (stop ? (n == null ? "Stopped" : "stopped") : (n == null ? "Waiting" : "waiting")));
+const usd = n => "$" + (Number.isInteger(n) ? String(n) : n.toFixed(2));
+const costChip = (c, title) => typeof c === "number" ? chip("cost", usd(c), title || "Paid calls, in dollars") : chip("unknown", String(c), title || "Cost");
+const projectChip = name => chip("project", name, name);
+const WHO = { owner: "You", person: "Person", rule: "Rule", proxy: "Proxy", pi: "Agent", runner: "Runner" };
+const whoKind = by => WHO[String(by)] ? String(by) : "";
+const whoChip = (kind, tail, title) => chip("who " + kind, ((WHO[kind] || String(kind || "")) + " " + (tail || "")).trim(), title);
+const agentsChip = n => chip("agents", `${n} ${n === 1 ? "agent" : "agents"}`);
+const atLeast = (n, on) => usd(n) + (on ? "+" : "");
+const fig = (kind, value, word, title) => el("span", { class: "fig " + kind, title }, el("i", { class: "sw", "aria-hidden": "true" }), value + " ", el("span", { class: "w" }, word));
+const webLink = s => /^https?:\/\/\S+$/.test(String(s || ""));
+function when(iso) {
+  const d = new Date(iso);
+  if (isNaN(d)) return String(iso);
+  return d.toLocaleString("en-GB", { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit", timeZoneName: "short" });
+}
+
+// sel follows the first row of the sorted queue until you move, choose or type: then it stays where you put it.
+// The hash may name a view (spend, answers, findings), open the chat (chat) and select an ask (ask=<id>), joined by "&".
+const HASH = location.hash.slice(1).split("&").filter(Boolean);
+let state = null, sel = null, shown = null, touched = false, busy = false, loading = false;
+let lastAsks = "", lastSide = "", lastChat = "", lastViews = "";
+let view = ["spend", "answers", "findings"].find(v => HASH.includes(v)) || null, chatOpen = HASH.includes("chat");
+const hashAsk = HASH.find(x => x.startsWith("ask="));
+if (hashAsk) { sel = decodeURIComponent(hashAsk.slice(4)); touched = true; }
+const drafts = {}, chatDrafts = {}, recorded = [];
+const isStop = a => a.level === "interrupt";
+const isIntake = a => a.kind === "intake";
+// Stopped first. The server already sorts this way; the page does not depend on it.
+const sorted = asks => asks.filter(isStop).concat(asks.filter(a => !isStop(a)));
+const selected = () => state && state.asks.find(x => x.id === sel);
+const chatProject = () => { const a = selected(); return a && !isIntake(a) ? a.project : ""; };
+
+async function post(path, body) {
+  const r = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json", "X-EV-Token": TOKEN }, body: JSON.stringify(body) });
+  let j = {};
+  try { j = await r.json(); } catch (e) {}
+  if (!r.ok) { const e = new Error(j.error || "The server refused."); e.first = j.first; throw e; }
+  return j;
+}
+
+// The pick shown: the proxy's when it has one, else the agent's. None: no pick line.
+function shownPick(a) {
+  const p = a.proxy_pick;
+  if (p && p.pick && !p.error && a.choices.some(c => c.key === p.pick))
+    return { key: p.pick, why: p.why, would_change: p.would_change, sure: p.sure, kind: "proxy", label: "Proxy pick", defer: p.ask_instead && p.ask_instead !== "no" };
+  if (a.pick) return { key: a.pick, why: a.why, would_change: a.would_change, sure: a.pick_sure, kind: "pi", label: "Agent pick" };
+  return null;
+}
+
+// ---------- The queue, the decision, what it rests on ----------
+function drawQueue() {
+  const asks = state.asks, items = [];
+  for (const stop of [true, false]) {
+    const group = asks.filter(a => isStop(a) === stop);
+    if (!group.length) continue;
+    items.push(el("li", { class: "grp", id: stop ? "n-stopped" : "n-waiting" }, levelChip(stop, group.length)));
+    for (const a of group) {
+      const row = el("button", { type: "button", class: "row", "aria-current": String(a.id === sel) },
+        el("span", { class: "lv " + (stop ? "stop" : "need"), "aria-hidden": "true" }), el("span", { class: "p" }, projectChip(a.project)),
+        a.usd != null ? costChip(a.usd, "Cost of the pick") : null, el("span", { class: "a clamp2", title: a.ask }, a.ask));
+      row.addEventListener("click", () => { sel = a.id; touched = true; drawAsks(); $("centre").focus(); syncChat(); });
+      items.push(el("li", null, row));
+    }
+  }
+  $("queue").replaceChildren(...items);
+  $("done-wrap").hidden = !recorded.length;
+  $("done").replaceChildren(...recorded.map(r => el("li", null, el("span", { class: "clamp2", title: r.ask }, r.ask),
+    el("span", null, whoChip("owner"), " ", el("b", null, r.key), r.reason ? ": " + r.reason.replace(/[.\s]+$/, "") : "", " · " + when(r.at)))));
+}
+
+function intakeInputs(a, d) {
+  const accept = a.choices.find(c => c.key === "accept"), repos = (state.config && state.config.repos) || [];
+  if (d.budget == null) d.budget = accept && typeof accept.usd === "number" ? String(accept.usd) : String(state.config.budget_default_usd ?? "");
+  const asked = (a.request && a.request.repo) || "";
+  if (d.repo == null || !repos.includes(d.repo)) d.repo = (repos.includes(asked) ? asked : repos[0]) || "";
+  const budget = el("input", { type: "number", min: "0", step: "any", id: "budget", value: d.budget });
+  budget.value = d.budget;
+  budget.addEventListener("input", () => { d.budget = budget.value; touched = true; });
+  const repo = el("select", { id: "repo" }, ...repos.map(r => el("option", { value: r, selected: r === d.repo }, r)));
+  repo.value = d.repo;
+  repo.addEventListener("change", () => { d.repo = repo.value; touched = true; });
+  return el("div", { class: "intake-in", id: "intake-inputs" },
+    el("div", { class: "field" }, el("label", { for: "budget" }, "Budget, $"), budget),
+    el("div", { class: "field", id: "repo-field", hidden: repos.length <= 1 }, el("label", { for: "repo" }, "Repo"), repo));
+}
+
+function drawDecision(a) {
+  const d = drafts[a.id] = drafts[a.id] || { key: "", reason: "" };
+  const stop = isStop(a), intake = isIntake(a), pk = shownPick(a);
+  const msg = el("p", { class: "msg", id: "msg", role: "status" });
+  const ta = el("textarea", { id: "reason", "aria-describedby": "msg", "aria-required": String(stop) });
+  ta.value = d.reason; ta.addEventListener("input", () => { d.reason = ta.value; touched = true; ta.removeAttribute("aria-invalid"); });
+  const cards = a.choices.map((c, i) => {
+    const b = el("button", { type: "button", class: "ch", role: "radio", "aria-checked": String(d.key === c.key), "data-key": c.key },
+      el("span", { class: "top" }, el("span", { class: "name" }, el("kbd", { "aria-hidden": "true" }, String(i + 1)), c.key),
+        pk && c.key === pk.key ? chip("who " + pk.kind, pk.label) : null),
+      el("span", { class: "what" }, c.text), el("span", { class: "then" }, c.consequence),
+      el("span", { class: "usd" }, costChip(c.usd), c.note ? el("span", { class: "nt", title: c.note }, c.note) : null));
+    b.addEventListener("click", () => choose(a, c.key));
+    return el("li", null, b);
+  });
+  const send = el("button", { type: "button", class: "btn", id: "record" }, "Record");
+  send.addEventListener("click", () => record(a));
+  const r = a.request || {};
+  const request = intake ? el("div", { class: "request", id: "request" },
+    el("blockquote", { id: "request-text" }, r.text || ""),
+    el("p", { class: "by" }, "From ", el("b", { id: "request-author" }, r.author || r.author_id || "unknown"),
+      r.repo ? " · repo " + r.repo : null,
+      webLink(r.link) ? " · " : null, webLink(r.link) ? el("a", { href: r.link, target: "_blank", rel: "noopener noreferrer", id: "request-link" }, "Open thread") : null)) : null;
+  $("centre").replaceChildren(el("div", { class: "dec" },
+    el("div", { class: "ask o1" },
+      el("div", { class: "meta" }, levelChip(stop), projectChip(a.project)),
+      el("h1", { id: "ask-text" }, a.ask),
+      el("p", { id: "why-now" }, el("b", null, "Why now: "), a.why_now)),
+    el("div", { class: "col" },
+      el("div", { class: "block o2" },
+        request,
+        el("p", { class: "q", id: "question" }, a.question),
+        el("div", { class: "sofar" }, el("p", { class: "a", id: "answer-so-far" }, el("b", null, "So far: "), a.answer_so_far), sureChip(a.sure))),
+      pk ? el("div", { class: "pick o4", id: "pick" },
+        el("div", { class: "lab" }, el("h3", null, pk.key), chip("who " + pk.kind, pk.label), pk.sure ? sureChip(pk.sure) : null, pk.defer ? chip("warn", "Proxy defers") : null),
+        el("p", null, el("b", null, "Why: "), pk.why || ""),
+        el("p", { class: "flip" }, el("b", null, "Would change it: "), pk.would_change || "")) : null),
+    el("div", { class: "col" },
+      el("ol", { class: "choices o3", id: "choices", role: "radiogroup", "aria-label": "Choices" }, ...cards),
+      el("div", { class: "rec o5" },
+        intake ? intakeInputs(a, d) : null,
+        el("div", { class: "field" },
+          el("label", { for: "reason" }, "Your reason: ", el("span", { class: stop ? "req" : "optional" }, stop ? "needed" : "optional")), ta),
+        el("div", { class: "side" }, send, el("span", { class: "hint" }, el("kbd", null, "Enter"), " Answers are final.")),
+        msg),
+      webLink(a.demo) ? el("p", { class: "o5" }, el("a", { class: "go", href: a.demo, target: "_blank", rel: "noopener", id: "demo" }, "Try the demo")) : null),
+    el("div", { class: "foot o6", id: "written" },
+      el("span", null, el("b", null, "Written by "), a.by + ", " + when(a.at) + "."),
+      el("span", null, `Can be undone: ${a.reversible} · Touches: ${a.touches} · ${a.id}`))));
+}
+
+function chatBlock(a) {
+  if (isIntake(a)) return null;
+  const p = (state.projects || []).find(x => x.id === a.project), has = !!(p && p.has_session);
+  const head = el("button", { type: "button", class: "chat-head", id: "chat-toggle", "aria-expanded": String(chatOpen), "aria-controls": "chat-body" },
+    el("span", { class: "label" }, "Chat ", el("span", { class: "n", id: "chat-n" }, "0")), el("kbd", null, "c"));
+  head.addEventListener("click", () => toggleChat());
+  const ta = el("textarea", { id: "chat-text", "aria-label": "Message", disabled: !has });
+  ta.value = chatDrafts[a.project] || "";
+  ta.addEventListener("input", () => { chatDrafts[a.project] = ta.value; });
+  const send = el("button", { type: "button", class: "btn quiet", id: "chat-send", disabled: !has }, "Send");
+  send.addEventListener("click", () => sendChat(a.project));
+  const msg = el("p", { class: "msg", id: "chat-msg", role: "status" }, has ? "" : "No agent yet");
+  return el("section", { class: "chat", id: "chat", "aria-label": "Chat", "data-project": a.project }, head,
+    el("div", { class: "chat-body", id: "chat-body", hidden: !chatOpen },
+      el("ol", { class: "chat-list", id: "chat-list" }), ta, el("div", { class: "actions" }, send, msg)));
+}
+function drawChatList() {
+  const list = $("chat-list");
+  if (!list) return;
+  const msgs = state.chat_project === chatProject() ? (state.chat || []) : [];
+  $("chat-n").textContent = String(msgs.length);
+  list.replaceChildren(...(msgs.length ? msgs.map(m => el("li", { class: "cm " + (m.from === "pi" ? "from-pi" : "from-owner"), "data-id": m.id },
+    el("div", { class: "cm-top" }, whoChip(m.from === "pi" ? "pi" : "owner"), chip("state " + m.state, m.state), el("span", null, when(m.at))),
+    el("p", { class: "cm-tx" }, m.text))) : [el("li", { class: "cm-none" }, "No messages.")]));
+}
+function toggleChat(on) {
+  chatOpen = on == null ? !chatOpen : on;
+  const body = $("chat-body"), head = $("chat-toggle");
+  if (body) body.hidden = !chatOpen;
+  if (head) head.setAttribute("aria-expanded", String(chatOpen));
+  if (chatOpen && $("chat-text") && !$("chat-text").disabled) $("chat-text").focus();
+}
+async function sendChat(project) {
+  const ta = $("chat-text"), msg = $("chat-msg"), text = ta.value.trim();
+  if (!text) { msg.className = "msg err"; msg.textContent = "Write a message first."; return; }
+  try {
+    await post("/api/chat", { project, text });
+    chatDrafts[project] = ""; ta.value = "";
+    msg.className = "msg"; msg.textContent = "Queued.";
+    lastChat = ""; await load();
+  } catch (e) { msg.className = "msg err"; msg.textContent = e.message; }
+}
+
+function drawRests(a) {
+  const claims = a.rests_on.map((x, i) => {
+    const isClaim = x.type === "claim";
+    const head = el("div", { class: "head" }, el("span", { class: "i" }, String(i + 1)), el("span", { class: "h" }, x.text),
+      el("span", { class: "kinds" }, ...(isClaim ? [chip("src", "Claim", "Has source lines"), sureChip(x.sure || ""),
+        x.changed ? chip("warn changed", "source changed since written", "The lines below are as they were copied") : null] : [chip("unknown", "Not known", "No source lines")])));
+    if (!isClaim) return el("li", { class: "claim open-point" }, head);
+    const well = el("div", { class: "well", title: "Copied when the ask was written" }, el("div", { class: "path" }, el("b", null, x.path), el("span", null, "lines " + x.lines)),
+      ...(x.copied || []).map(l => el("div", { class: "ln" }, el("span", { class: "no" }, String(l.n)), el("span", { class: "tx" }, l.t))));
+    return el("li", { class: "claim" }, head, el("p", { class: "gloss" }, x.gloss), well);
+  });
+  $("right").replaceChildren(el("div", { class: "ev" },
+    chatBlock(a),
+    el("p", { class: "label" }, "Rests on ", el("span", { class: "n" }, String(a.rests_on.length))),
+    el("ol", { class: "claims", id: "claims" }, ...claims)));
+  drawChatList();
+}
+
+function drawAsks() {
+  const bad = state.bad_lines, asks = state.asks;
+  $("app").hidden = true; $("calm").hidden = true;
+  if (bad.length) {
+    // A file that cannot be read in full: say so, and show no empty state.
+    $("calm").hidden = false;
+    $("calm").replaceChildren(el("h1", { id: "cannot-tell" }, "Cannot tell what needs you: " + bad.map(b => `${b.file} line ${b.line}`).join(", ")),
+      el("p", null, "That file cannot be read in full. No queue."));
+    return;
+  }
+  if (!asks.length && !recorded.length) {
+    $("calm").hidden = false;
+    $("calm").replaceChildren(el("span", { class: "ring", "aria-hidden": "true" }), el("h1", { id: "empty" }, "Nothing in the asks."), el("p", null, "New asks show here."));
+    return;
+  }
+  $("app").hidden = false;
+  if (!touched || !asks.some(a => a.id === sel)) sel = asks.length ? asks[0].id : null;
+  drawQueue();
+  const a = asks.find(x => x.id === sel);
+  if (a) {
+    drawDecision(a); drawRests(a);
+    if (shown !== a.id) { shown = a.id; $("centre").scrollTop = 0; $("right").scrollTop = 0; }
+    return;
+  }
+  $("centre").replaceChildren(el("div", { class: "note" }, el("h1", { id: "empty" }, "Nothing in the asks."), el("p", null, "New asks show here.")));
+  $("right").replaceChildren();
+}
+
+function choose(a, key) {
+  if (busy) return;
+  touched = true;
+  drafts[a.id].key = key;
+  document.querySelectorAll("#choices .ch").forEach(b => b.setAttribute("aria-checked", String(b.dataset.key === key)));
+  $("msg").className = "msg"; $("msg").textContent = "";
+}
+function setBusy(on) {
+  busy = on;
+  document.querySelectorAll("#choices .ch, #record").forEach(b => { b.disabled = on; });
+}
+async function record(a) {
+  if (busy) return;
+  const d = drafts[a.id], msg = $("msg"), ta = $("reason");
+  const fail = (text, field) => { msg.className = "msg err"; msg.textContent = text; if (field) { field.setAttribute("aria-invalid", "true"); field.focus(); } };
+  if (!d.key) return fail("Choose one first.");
+  if (isStop(a) && d.reason.trim().split(/\s+/).filter(Boolean).length < 3) return fail("A stopped ask needs a reason: a few words.", ta);
+  const body = { ask_id: a.id, key: d.key, reason: d.reason };
+  if (isIntake(a) && d.key === "accept") {
+    const n = Number(d.budget);
+    if (String(d.budget).trim() === "" || !isFinite(n) || n < 0) return fail("Budget: a number, 0 or more.", $("budget"));
+    body.budget_usd = n;
+    if (d.repo) body.repo = d.repo;
+  }
+  setBusy(true); msg.className = "msg"; msg.textContent = "Recording.";
+  try {
+    const row = await post("/api/answer", body);
+    recorded.unshift({ ask: a.ask, key: row.key, reason: row.reason, at: row.at });
+    delete drafts[a.id];
+    busy = false; touched = false; lastAsks = ""; await load();
+  } catch (e) {
+    setBusy(false);
+    fail(e.first ? `Already answered: "${e.first.key}", ${when(e.first.at)}. That answer stays.` : e.message);
+  }
+}
+
+// ---------- Views: spend and agents, answers, findings ----------
+const TIP = { cur: "Spent on paid calls", proj: "Current + planned spend + the cost of each pick", bud: "Granted", more: ". The + means at least: a cost is not known" };
+function closeBtn() {
+  const close = el("button", { type: "button", class: "btn quiet" }, "Close ", el("kbd", null, "Esc"));
+  close.addEventListener("click", () => toggleView(null));
+  return close;
+}
+function drawSide() {
+  const S = state.spend, A = state.agents || { total: 0, by_project: {}, helpers: 0, problems: [] }, line = $("spend-line"), box = $("spendview");
+  const sBad = S.bad_lines, where = b => b.map(x => `${x.file} line ${x.line}`).join(", ");
+  const sCannot = sBad && "Cannot tell what is spent: " + where(sBad);
+  line.replaceChildren(...(sBad ? [el("span", null, sCannot)] : [
+    fig("cur", usd(S.total.current), "current", TIP.cur), fig("proj", atLeast(S.total.projected, S.total.at_least), "projected", TIP.proj + (S.total.at_least ? TIP.more : "")),
+    fig("bud", usd(S.total.budget), "budget", TIP.bud + (S.total.no_budget.length ? ". No budget: " + S.total.no_budget.join(", ") : ""))]),
+    agentsChip(A.total));
+  const kids = [el("div", { class: "sv-head" }, el("h1", null, "Spend and agents"), closeBtn())];
+  if (sBad) kids.push(el("p", { class: "msg err", id: "spend-cannot" }, sCannot));
+  if (A.problems && A.problems.length) kids.push(el("p", { class: "msg err", id: "agents-cannot" }, "Agents: " + A.problems.join("; ")));
+  kids.push(el("p", { class: "sv-sub", id: "sv-total" },
+    el("span", { class: "chip agents" }, el("b", { id: "agents-total" }, String(A.total)), A.total === 1 ? " agent" : " agents"),
+    ` running · ${A.helpers} ${A.helpers === 1 ? "helper" : "helpers"} active in the last 2 minutes`));
+  const names = new Set([...(sBad ? [] : S.projects.map(p => p.project)), ...Object.keys(A.by_project || {})]);
+  const rowsOf = sBad ? [...names].map(n => ({ project: n })) : S.projects.concat([...names].filter(n => !S.projects.some(p => p.project === n)).map(n => ({ project: n })));
+  kids.push(el("ol", { class: "sv-rows", id: "sv-rows" }, ...rowsOf.map(p => spendRow(p, (A.by_project || {})[p.project]))));
+  box.replaceChildren(...kids);
+}
+function spendRow(p, running) {
+  const has = p.current != null, pct = n => Math.min(100, 100 * n / p.budget).toFixed(1) + "%";
+  const src = list => list.join("; ") || "no row";
+  const bar = !has ? chip("unknown", "no spend") : p.budget == null ? chip("unknown", "no budget", "no grant row")
+    : el("div", { class: "track", role: "img", "aria-label": `Current ${usd(p.current)}, projected ${atLeast(p.projected, p.at_least)}, budget ${usd(p.budget)}` },
+      el("i", { class: "proj", style: "width:" + pct(p.projected) }), el("i", { class: "cur", style: "width:" + pct(p.current) }));
+  const figs = !has ? el("div", { class: "figs" }) : el("div", { class: "figs" },
+    fig("cur", usd(p.current), "current", src(p.from.current)), fig("proj", atLeast(p.projected, p.at_least), "projected", src(p.from.projected)),
+    p.budget == null ? null : fig("bud", usd(p.budget), "budget", src(p.from.budget)));
+  return el("li", { "data-project": p.project },
+    el("div", { class: "nm" }, projectChip(p.project), p.over ? chip("warn over", "over budget") : null),
+    bar, figs, el("div", { class: "ag" }, running ? agentsChip(running) : "no agent"));
+}
+function drawAnswers() {
+  const list = state.answers || [];
+  $("answersview").replaceChildren(el("div", { class: "sv-head" }, el("h1", null, "Answers"), closeBtn()),
+    list.length ? el("ol", { class: "sv-rows", id: "answer-rows" }, ...list.map(r => el("li", { "data-ask": r.ask_id },
+      el("div", { class: "nm" }, projectChip(r.project), isStop(r) ? levelChip(true) : null),
+      el("div", { class: "tx" }, el("p", null, r.ask), el("p", { class: "sub" }, el("b", null, r.end === "answer" ? r.key : "withdrawn"), r.reason ? ": " + r.reason : "")),
+      el("div", { class: "sub" }, whoChip(whoKind(r.by) || r.by, r.author || ""), " via " + (r.via || "none"),
+        r.budget_usd != null ? " · " : null, r.budget_usd != null ? costChip(r.budget_usd, "Budget") : null, r.repo ? " · " + r.repo : null),
+      el("div", { class: "ag" }, when(r.at)))))
+      : el("p", { class: "sv-none" }, "No answers yet."));
+}
+function drawFindings() {
+  const list = state.findings || [];
+  $("findingsview").replaceChildren(el("div", { class: "sv-head" }, el("h1", null, "Findings"), closeBtn()),
+    list.length ? el("ol", { class: "sv-rows", id: "finding-rows" }, ...list.map(f => el("li", null,
+      el("div", { class: "nm" }, projectChip(f.project), sureChip(f.sure)),
+      el("p", { class: "tx" }, f.text),
+      el("div", { class: "sub mono" }, f.source),
+      el("div", { class: "ag" }, whoChip(whoKind(f.by) || f.by), " " + when(f.at)))))
+      : el("p", { class: "sv-none" }, "No findings yet."));
+}
+function drawViews() {
+  for (const [name, box, btn] of [["spend", "spendview", "spend-line"], ["answers", "answersview", "answers-btn"], ["findings", "findingsview", "findings-btn"]]) {
+    $(box).hidden = view !== name;
+    $(btn).setAttribute("aria-expanded", String(view === name));
+  }
+  document.body.classList.toggle("view-open", !!view);
+}
+function toggleView(name) {
+  view = name == null || view === name ? null : name;
+  drawViews();
+  if (view) $(view + "view").focus();
+}
+$("spend-line").addEventListener("click", () => toggleView("spend"));
+$("answers-btn").addEventListener("click", () => toggleView("answers"));
+$("findings-btn").addEventListener("click", () => toggleView("findings"));
+
+function drawBar() {
+  const R = state.runner || {}, other = state.other_bad_lines || [];
+  $("runner").replaceChildren(...(R.off ? [chip("runner-off", "runner off", R.at ? `Last beat ${Math.round(R.age_seconds)}s ago` : "No heartbeat")] : []));
+  $("other-bad").replaceChildren(...(other.length ? [chip("warn", other.length + " bad rows", other.map(b => `${b.file} line ${b.line}`).join(", "))] : []));
+}
+
+// ---------- Keys ----------
+document.addEventListener("keydown", ev => {
+  if (ev.altKey || !state) return;
+  const t = ev.target, typing = t instanceof HTMLTextAreaElement || t instanceof HTMLInputElement || t instanceof HTMLSelectElement;
+  if (ev.key === "Escape") { if (view) { toggleView(null); ev.preventDefault(); } else if (typing) t.blur(); return; }
+  const a = selected(), ready = a && !view && !state.bad_lines.length;
+  if (typing) {
+    if (ev.key === "Enter" && (ev.metaKey || ev.ctrlKey) && ready) { ev.preventDefault(); if (t.id === "chat-text") sendChat(a.project); else record(a); }
+    return;
+  }
+  if (ev.metaKey || ev.ctrlKey) return;
+  const views = { s: "spend", a: "answers", f: "findings" };
+  if (views[ev.key]) { toggleView(views[ev.key]); ev.preventDefault(); return; }
+  if (!ready) return;
+  const i = state.asks.indexOf(a);
+  if (ev.key === "c" && !isIntake(a)) { toggleChat(); ev.preventDefault(); }
+  else if (ev.key === "j" || ev.key === "ArrowDown") { sel = state.asks[Math.min(state.asks.length - 1, i + 1)].id; touched = true; drawAsks(); syncChat(); ev.preventDefault(); }
+  else if (ev.key === "k" || ev.key === "ArrowUp") { sel = state.asks[Math.max(0, i - 1)].id; touched = true; drawAsks(); syncChat(); ev.preventDefault(); }
+  else if (/^[1-9]$/.test(ev.key) && a.choices[+ev.key - 1]) { choose(a, a.choices[+ev.key - 1].key); ev.preventDefault(); }
+  else if (ev.key === "Enter" && !(t instanceof HTMLButtonElement)) { record(a); ev.preventDefault(); }
+});
+
+// ---------- Poll. Draw again only when something changed, so that text you type stays in place. ----------
+function syncChat() { if (state && chatProject() !== state.chat_project) load(); }
+async function load() {
+  if (loading) return;
+  loading = true;
+  let s;
+  try {
+    const r = await fetch("/api/state?project=" + encodeURIComponent(chatProject()), { cache: "no-store" });
+    if (!r.ok) throw new Error();
+    s = await r.json();
+  } catch (e) {
+    loading = false;
+    if (!state) { $("calm").hidden = false; $("calm").replaceChildren(el("h1", null, "The server does not answer."), el("p", null, "Start it: ev start")); }
+    $("spend-line").replaceChildren(chip("warn", "No server: this page can be old"));
+    lastSide = "";
+    return;
+  }
+  loading = false;
+  s.asks = sorted(s.asks);
+  state = s;
+  const asksJson = JSON.stringify([s.asks, s.bad_lines, s.projects, s.config.repos]);
+  if (asksJson !== lastAsks && !busy) { lastAsks = asksJson; lastChat = ""; drawAsks(); }
+  const chatJson = JSON.stringify([s.chat_project, s.chat]);
+  if (chatJson !== lastChat) { lastChat = chatJson; drawChatList(); }
+  const sideJson = JSON.stringify([s.spend, s.agents]);
+  if (sideJson !== lastSide) { lastSide = sideJson; drawSide(); }
+  const viewsJson = JSON.stringify([s.answers, s.findings]);
+  if (viewsJson !== lastViews) { lastViews = viewsJson; drawAnswers(); drawFindings(); }
+  drawBar(); drawViews();
+  syncChat();
+}
+load(); setInterval(load, 5000);
+</script>
+</body>
+</html>
