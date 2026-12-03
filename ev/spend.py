@@ -14,6 +14,7 @@ import math
 import os
 import re
 import time
+from datetime import datetime
 from pathlib import Path, PurePath
 
 from ev import config, paths, rows
@@ -22,6 +23,7 @@ TYPES = ("grant", "spend", "plan")
 OWNER_SAID = "owner said"
 SPEND_NEED = ("project", "type", "usd", "source", "by", "at")
 ACTIVE_SECONDS = 120
+QUIET_MARGIN = 5  # seconds: an end time is written to the second, after the process ended
 _FILE_LINES = re.compile(r"[^:\s]+:\d+(-\d+)?(,\s*\d+(-\d+)?)*")
 _INTAKE = re.compile(r"intake \S+")
 
@@ -182,12 +184,44 @@ def _stat_files(folder: str) -> list[float]:
     return found
 
 
-def _session_times(session_id: str) -> list[float] | None:
-    """The mtimes of the transcript files of one session; None when none is found. Opens no file."""
-    times, seen = [], False
+def _transcript_folders() -> list[str] | None:
+    """The working-folder folders under transcripts_root(): one os.scandir. None when it cannot be listed."""
     try:
-        folders = [entry.path for entry in os.scandir(transcripts_root()) if entry.is_dir(follow_symlinks=False)]
+        return [entry.path for entry in os.scandir(transcripts_root()) if entry.is_dir(follow_symlinks=False)]
     except OSError:
+        return None
+
+
+def _quiet_sessions(turn_rows: list[dict], at: float) -> set[str]:
+    """The session ids whose turns all ended more than ACTIVE_SECONDS (+ QUIET_MARGIN) before `at`. A transcript
+    is written only while a turn of its session runs, so no file of such a session can count as active: its
+    files need no os.stat. A session with a live turn, an end time that cannot be read, or no turn is not quiet."""
+    ends: dict[str, float | None] = {}
+    for turn in _merged_turns(turn_rows).values():
+        session_id = turn.get("session_id")
+        if not session_id:
+            continue
+        ended = _when(turn["ended"]) if turn.get("ended") else None
+        if ended is None or ends.get(session_id, 0.0) is None:
+            ends[session_id] = None
+        else:
+            ends[session_id] = max(ended, ends.get(session_id, 0.0))
+    return {sid for sid, ended in ends.items() if ended is not None and at - ended > ACTIVE_SECONDS + QUIET_MARGIN}
+
+
+def _when(text) -> float | None:
+    try:
+        return datetime.fromisoformat(str(text)).timestamp()
+    except ValueError:
+        return None
+
+
+def _session_times(session_id: str, folders: list[str] | None = None) -> list[float] | None:
+    """The mtimes of the transcript files of one session; None when none is found. Opens no file.
+    `folders`: from _transcript_folders(), listed once per call of agents(); listed here when not given."""
+    times, seen = [], False
+    folders = _transcript_folders() if folders is None else folders
+    if folders is None:
         return None
     for folder in folders:
         try:
@@ -202,11 +236,15 @@ def _session_times(session_id: str) -> list[float] | None:
     return times if seen else None
 
 
-def _live_turns(turn_rows: list[dict]) -> list[dict]:
+def _merged_turns(turn_rows: list[dict]) -> dict[str, dict]:
     merged: dict[str, dict] = {}
     for row in turn_rows:
         merged.setdefault(row["turn_id"], {}).update(row)
-    return [row for row in merged.values() if row.get("started") and not row.get("ended")]
+    return merged
+
+
+def _live_turns(turn_rows: list[dict]) -> list[dict]:
+    return [row for row in _merged_turns(turn_rows).values() if row.get("started") and not row.get("ended")]
 
 
 def agents(at: float | None = None) -> dict:
@@ -224,13 +262,16 @@ def agents(at: float | None = None) -> dict:
             by_project[turn["project"]] = by_project.get(turn["project"], 0) + 1
     helpers = 0
     live_sessions = {turn.get("session_id"): turn.get("project") or "?" for turn in live}
+    quiet, folders = _quiet_sessions(turn_rows, at), _transcript_folders()
     for session_id in dict.fromkeys(row["session_id"] for row in session_rows):
         try:
             paths.safe_name(session_id, "session_id")
         except ValueError:
             problems.append("agent_sessions.jsonl: a session id is not a safe name")
             continue
-        times = _session_times(session_id)
+        if session_id in quiet:
+            continue
+        times = None if folders is None else _session_times(session_id, folders)
         if times is None:
             if session_id in live_sessions:
                 problems.append(f"no transcript found for a live turn of {live_sessions[session_id]}")
