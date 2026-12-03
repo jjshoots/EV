@@ -154,6 +154,22 @@ input[type="number"]:focus-visible, select:focus-visible { border-color: var(--i
 .track .cur { background: var(--ink); }
 .figs { display: flex; flex-wrap: wrap; gap: 2px var(--s-4); }
 .ag { text-align: right; font-size: var(--t-meta); color: var(--ink-3); }
+/* A project: its title first, its id (p1) as a small chip after it, so ids in logs and Slack posts still match. */
+.plabel { display: inline-flex; align-items: center; gap: 6px; min-width: 0; max-width: 100%; }
+.plabel .ptitle { font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.plabel .chip { flex: none; }
+.row .plabel .ptitle { font-size: var(--t-meta); }
+/* Filter and sort of a view: one row of labelled controls over the list */
+.filters { display: flex; flex-wrap: wrap; align-items: flex-start; gap: var(--s-3) var(--s-6); }
+.filters fieldset { border: 0; margin: 0; padding: 0; min-width: 0; display: grid; gap: 4px; }
+.filters legend { font-size: var(--t-meta); color: var(--ink-2); padding: 0; margin-bottom: 4px; }
+.filters legend .optional { color: var(--ink-3); }
+.filters .opts { display: flex; flex-wrap: wrap; gap: 4px var(--s-3); }
+.filters .opt { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; min-width: 0; max-width: 28em; }
+.filters .opt input:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.filters .field { gap: 4px; }
+.count { font-size: var(--t-meta); color: var(--ink-3); display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-3); }
+.count .btn { padding: 4px 10px; font-size: var(--t-meta); }
 
 @media (max-width: 1000px) {
   html, body { height: auto; }
@@ -234,17 +250,32 @@ function el(tag, attrs, ...kids) {
   return e;
 }
 // ---------- Chips: one per kind of thing, the same on every pane (tokens.css 3.12) ----------
-const SURE = { strong: 3, moderate: 2, weak: 1 };
+// The values of "how sure" come from the server (state.sure_values), strongest first.
+const sureValues = () => (state && state.sure_values) || [];
 const chip = (kind, text, title) => el("span", { class: "chip " + kind, title }, el("span", { class: "t" }, text));
 function sureChip(sure) {
+  const vals = sureValues(), at = vals.indexOf(sure), level = at < 0 ? 0 : vals.length - at;
   const cells = el("span", { class: "cells", "aria-hidden": "true" });
-  for (let i = 1; i <= 3; i++) cells.append(el("i", { class: i <= (SURE[sure] || 0) ? "on" : null }));
-  return el("span", { class: "chip sure " + (SURE[sure] ? sure : "weak"), title: "How sure" }, cells, "Sure: " + sure);
+  for (let i = 1; i <= vals.length; i++) cells.append(el("i", { class: i <= level ? "on" : null }));
+  return el("span", { class: "chip sure " + (at < 0 ? "weak" : sure), title: "How sure" }, cells, "Sure: " + sure);
 }
 const levelChip = (stop, n) => chip(stop ? "stop" : "need", (n == null ? "" : n + " ") + (stop ? (n == null ? "Stopped" : "stopped") : (n == null ? "Waiting" : "waiting")));
 const usd = n => "$" + (Number.isInteger(n) ? String(n) : n.toFixed(2));
 const costChip = (c, title) => typeof c === "number" ? chip("cost", usd(c), title || "Paid calls, in dollars") : chip("unknown", String(c), title || "Cost");
-const projectChip = name => chip("project", name, name);
+// A project's title: the row's own (an intake ask, an answer), else the project's from state.projects.
+function titleOf(id, row) {
+  if (row && row.title) return String(row.title);
+  const p = ((state && state.projects) || []).find(x => x.id === id);
+  return p && p.title ? String(p.title) : "";
+}
+// An item not yet accepted has the project "intake": its chip names the item instead.
+const shownId = (id, row) => id === "intake" && row && row.item_id ? row.item_id : String(id || "");
+// The title as the main label (text, never markup; the full title in the tooltip), the id as a small chip.
+function projectChip(id, row) {
+  const t = titleOf(id, row) || (id === "intake" ? "Request not yet accepted" : "Unknown project");
+  return el("span", { class: "plabel", "data-project": String(id || "") },
+    el("span", { class: "ptitle", title: t }, t), chip("project", shownId(id, row), "Project id"));
+}
 const WHO = { owner: "You", person: "Person", rule: "Rule", proxy: "Proxy", pi: "Agent", runner: "Runner" };
 const whoKind = by => WHO[String(by)] ? String(by) : "";
 const whoChip = (kind, tail, title) => chip("who " + kind, ((WHO[kind] || String(kind || "")) + " " + (tail || "")).trim(), title);
@@ -303,7 +334,7 @@ function drawQueue() {
     items.push(el("li", { class: "grp", id: stop ? "n-stopped" : "n-waiting" }, levelChip(stop, group.length)));
     for (const a of group) {
       const row = el("button", { type: "button", class: "row", "aria-current": String(a.id === sel) },
-        el("span", { class: "lv " + (stop ? "stop" : "need"), "aria-hidden": "true" }), el("span", { class: "p" }, projectChip(a.project)),
+        el("span", { class: "lv " + (stop ? "stop" : "need"), "aria-hidden": "true" }), el("span", { class: "p" }, projectChip(a.project, a)),
         a.usd != null ? costChip(a.usd, "Cost of the pick") : null, el("span", { class: "a clamp2", title: a.ask }, a.ask));
       row.addEventListener("click", () => { sel = a.id; touched = true; drawAsks(); $("centre").focus(); syncChat(); });
       items.push(el("li", null, row));
@@ -340,7 +371,7 @@ function drawQuestion(a) {
   send.addEventListener("click", () => record(a));
   $("centre").replaceChildren(el("div", { class: "dec", id: "question-card" },
     el("div", { class: "ask o1" },
-      el("div", { class: "meta" }, chip("need", "Question"), projectChip(a.project)),
+      el("div", { class: "meta" }, chip("need", "Question"), projectChip(a.project, a)),
       el("h1", { id: "ask-text" }, a.ask),
       el("p", { id: "why-now" }, el("b", null, "Why: "), a.why_now)),
     el("div", { class: "rec o5" },
@@ -377,7 +408,7 @@ function drawDecision(a) {
       webLink(r.link) ? " · " : null, webLink(r.link) ? el("a", { href: r.link, target: "_blank", rel: "noopener noreferrer", id: "request-link" }, "Open thread") : null)) : null;
   $("centre").replaceChildren(el("div", { class: "dec" },
     el("div", { class: "ask o1" },
-      el("div", { class: "meta" }, levelChip(stop), projectChip(a.project)),
+      el("div", { class: "meta" }, levelChip(stop), projectChip(a.project, a)),
       el("h1", { id: "ask-text" }, a.ask),
       el("p", { id: "why-now" }, el("b", null, "Why now: "), a.why_now)),
     el("div", { class: "col" },
@@ -579,26 +610,115 @@ function spendRow(p, running) {
     el("div", { class: "nm" }, projectChip(p.project), p.over ? chip("warn over", "over budget") : null),
     bar, figs, el("div", { class: "ag" }, running ? agentsChip(running) : "no agent"));
 }
+// <filter-sort> The filter and the sort of the findings and answers views: one pure function, no DOM, no state.
+// rows: [{project, sure, at}], in the server's order (newest first). sel: {projects: [], sure: [], sort}.
+// An empty list in sel means all; a chosen value that no row has is ignored. AND across the two filters, OR inside one.
+// sort: "newest" (default), "oldest", "sure" (the order of sureValues, strongest first; ties newest first),
+// "project" (title order, then id, then newest). titleOf(row) gives a row's project title.
+function filterSort(rows, sel, sureValues, titleOf) {
+  sel = sel || {};
+  const has = (key, list) => new Set((list || []).filter(v => rows.some(r => r[key] === v)));
+  const ps = has("project", sel.projects), ss = has("sure", sel.sure);
+  const time = r => Date.parse(r.at) || 0;
+  const rank = s => { const i = sureValues.indexOf(s); return i < 0 ? sureValues.length : i; };
+  const newest = (a, b) => time(b.r) - time(a.r) || a.i - b.i;
+  const orders = {
+    newest,
+    oldest: (a, b) => time(a.r) - time(b.r) || b.i - a.i,
+    sure: (a, b) => rank(a.r.sure) - rank(b.r.sure) || newest(a, b),
+    project: (a, b) => titleOf(a.r).localeCompare(titleOf(b.r)) || String(a.r.project).localeCompare(String(b.r.project)) || newest(a, b),
+  };
+  return rows.map((r, i) => ({ r, i }))
+    .filter(({ r }) => (!ps.size || ps.has(r.project)) && (!ss.size || ss.has(r.sure)))
+    .sort(orders[sel.sort] || newest).map(x => x.r);
+}
+// </filter-sort>
+const SORTS = [["newest", "Newest first"], ["oldest", "Oldest first"], ["sure", "Most sure first"], ["project", "By project"]];
+// The choices of each view survive the poll (they live here, not in the drawn DOM) and a reload (localStorage).
+function loadSel(key, blank) {
+  try { const v = JSON.parse(localStorage.getItem(key) || "null"); if (v && typeof v === "object") return Object.assign(blank, v); } catch (e) {}
+  return blank;
+}
+const fsel = loadSel("queue-findings", { projects: [], sure: [], sort: "newest" });
+const asel = loadSel("queue-answers", { projects: [] });
+function saveSel() {
+  try { localStorage.setItem("queue-findings", JSON.stringify(fsel)); localStorage.setItem("queue-answers", JSON.stringify(asel)); } catch (e) {}
+}
+// One group of check boxes. Nothing ticked: all rows show.
+function checkGroup(id, legend, values, chosen, label, redraw) {
+  const opts = values.map(v => {
+    const box = el("input", { type: "checkbox", id: id + "-" + v, value: v, checked: chosen.includes(v) });
+    box.addEventListener("change", () => {
+      const at = chosen.indexOf(v);
+      if (box.checked && at < 0) chosen.push(v); else if (!box.checked && at >= 0) chosen.splice(at, 1);
+      saveSel(); redraw(id + "-" + v);
+    });
+    return el("label", { class: "opt", for: id + "-" + v }, box, label(v));
+  });
+  return el("fieldset", { id }, el("legend", null, legend, " ", el("span", { class: "optional" }, "(none ticked: all)")), el("div", { class: "opts" }, ...opts));
+}
+const firstSeen = (rows, key) => [...new Set(rows.map(r => r[key]))];
+function filterBar(prefix, rows, sel, redraw, withSure) {
+  const kids = [checkGroup(prefix + "-proj", "Project", firstSeen(rows, "project"), sel.projects, v => projectChip(v, rows.find(r => r.project === v)), redraw)];
+  if (withSure) {
+    const present = firstSeen(rows, "sure"), known = sureValues();
+    const vals = known.filter(v => present.includes(v)).concat(present.filter(v => !known.includes(v)));
+    kids.push(checkGroup(prefix + "-sure", "How sure", vals, sel.sure, v => sureChip(v), redraw));
+    const sort = el("select", { id: prefix + "-sort" }, ...SORTS.map(([v, t]) => el("option", { value: v, selected: (sel.sort || "newest") === v }, t)));
+    sort.value = SORTS.some(([v]) => v === sel.sort) ? sel.sort : "newest";
+    sort.addEventListener("change", () => { sel.sort = sort.value; saveSel(); redraw(sort.id); });
+    kids.push(el("div", { class: "field" }, el("label", { for: sort.id }, "Sort"), sort));
+  }
+  return el("div", { class: "filters", id: prefix + "-filters", role: "group", "aria-label": "Filter and sort" }, ...kids);
+}
+function countLine(prefix, shown, total, noun, sel, redraw) {
+  const any = sel.projects.length || (sel.sure && sel.sure.length);
+  const clear = any ? el("button", { type: "button", class: "btn quiet", id: prefix + "-clear" }, "Clear filters") : null;
+  if (clear) clear.addEventListener("click", () => { sel.projects.length = 0; if (sel.sure) sel.sure.length = 0; saveSel(); redraw(prefix + "view"); });
+  return el("p", { class: "count", id: prefix + "-count", role: "status" }, el("span", null, `${shown} of ${total} ${noun}`), clear);
+}
+// Draw a view again and give the focus back to the control that had it.
+function keepFocus(draw, focusId) {
+  const had = focusId || (document.activeElement && document.activeElement.id);
+  draw();
+  const back = had && $(had);
+  if (back && back !== document.activeElement) back.focus();
+}
+const rowTitle = r => titleOf(r.project, r);
 function drawAnswers() {
-  const list = state.answers || [];
-  $("answersview").replaceChildren(el("div", { class: "sv-head" }, el("h1", null, "Answers"), closeBtn()),
-    list.length ? el("ol", { class: "sv-rows", id: "answer-rows" }, ...list.map(r => el("li", { "data-ask": r.ask_id },
-      el("div", { class: "nm" }, projectChip(r.project), isStop(r) ? levelChip(true) : null),
+  // An answer before acceptance counts under the project its item became; else under its item.
+  const keyOf = r => r.project !== "intake" ? r.project
+    : ((state.projects || []).find(p => p.item_id && p.item_id === r.item_id) || {}).id || r.item_id || "intake";
+  const all = (state.answers || []).map(r => { const k = keyOf(r); return { project: k, at: r.at, title: titleOf(k, null) || r.title, item_id: r.item_id, r }; });
+  const list = filterSort(all, asel, sureValues(), rowTitle).map(x => x.r);
+  const redraw = id => keepFocus(drawAnswers, id);
+  const head = el("div", { class: "sv-head" }, el("h1", null, "Answers"), closeBtn());
+  if (!all.length) { $("answersview").replaceChildren(head, el("p", { class: "sv-none" }, "No answers yet.")); return; }
+  $("answersview").replaceChildren(head, filterBar("answers", all, asel, redraw, false), countLine("answers", list.length, all.length, "answers", asel, redraw),
+    !list.length ? el("p", { class: "sv-none", id: "answers-none" }, "No answers match.") :
+    el("ol", { class: "sv-rows", id: "answer-rows" }, ...list.map(r => el("li", { "data-ask": r.ask_id },
+      el("div", { class: "nm" }, projectChip(r.project, r), isStop(r) ? levelChip(true) : null),
       el("div", { class: "tx" }, el("p", null, r.ask), el("p", { class: "sub" }, el("b", null, r.end === "answer" ? (r.key || "reply") : "withdrawn"), r.text ? ": " + r.text : "", r.reason ? ": " + r.reason : "")),
       el("div", { class: "sub" }, whoChip(whoKind(r.by) || r.by, r.author || ""), " via " + (r.via || "none"),
         r.budget_usd != null ? " · " : null, r.budget_usd != null ? costChip(r.budget_usd, "Budget") : null, r.repo ? " · " + r.repo : null),
-      el("div", { class: "ag" }, when(r.at)))))
-      : el("p", { class: "sv-none" }, "No answers yet."));
+      el("div", { class: "ag" }, when(r.at))))));
 }
 function drawFindings() {
-  const list = state.findings || [];
-  $("findingsview").replaceChildren(el("div", { class: "sv-head" }, el("h1", null, "Findings"), closeBtn()),
-    list.length ? el("ol", { class: "sv-rows", id: "finding-rows" }, ...list.map(f => el("li", null,
-      el("div", { class: "nm" }, projectChip(f.project), sureChip(f.sure)),
+  const all = state.findings || [], list = filterSort(all, fsel, sureValues(), rowTitle);
+  const redraw = id => keepFocus(drawFindings, id);
+  const head = el("div", { class: "sv-head" }, el("h1", null, "Findings"), closeBtn());
+  if (!all.length) { $("findingsview").replaceChildren(head, el("p", { class: "sv-none" }, "No findings yet.")); return; }
+  const none = () => {
+    const clear = el("button", { type: "button", class: "btn quiet", id: "findings-none-clear" }, "Clear filters");
+    clear.addEventListener("click", () => { fsel.projects.length = 0; fsel.sure.length = 0; saveSel(); redraw("findingsview"); });
+    return el("div", { class: "sv-none", id: "findings-none" }, el("p", null, "No findings match."), clear);
+  };
+  $("findingsview").replaceChildren(head, filterBar("findings", all, fsel, redraw, true), countLine("findings", list.length, all.length, "findings", fsel, redraw),
+    !list.length ? none() : el("ol", { class: "sv-rows", id: "finding-rows" }, ...list.map(f => el("li", { "data-project": f.project, "data-sure": f.sure },
+      el("div", { class: "nm" }, projectChip(f.project, f), sureChip(f.sure)),
       el("p", { class: "tx" }, f.text),
       el("div", { class: "sub mono" }, f.source),
-      el("div", { class: "ag" }, whoChip(whoKind(f.by) || f.by), " " + when(f.at)))))
-      : el("p", { class: "sv-none" }, "No findings yet."));
+      el("div", { class: "ag" }, whoChip(whoKind(f.by) || f.by), " " + when(f.at))))));
 }
 function drawViews() {
   for (const [name, box, btn] of [["spend", "spendview", "spend-line"], ["answers", "answersview", "answers-btn"], ["findings", "findingsview", "findings-btn"]]) {
@@ -672,8 +792,8 @@ async function load() {
   if (chatJson !== lastChat) { lastChat = chatJson; drawChatList(); }
   const sideJson = JSON.stringify([s.spend, s.agents]);
   if (sideJson !== lastSide) { lastSide = sideJson; drawSide(); }
-  const viewsJson = JSON.stringify([s.answers, s.findings]);
-  if (viewsJson !== lastViews) { lastViews = viewsJson; drawAnswers(); drawFindings(); }
+  const viewsJson = JSON.stringify([s.answers, s.findings, s.projects, s.sure_values]);
+  if (viewsJson !== lastViews) { lastViews = viewsJson; keepFocus(drawAnswers); keepFocus(drawFindings); }
   drawBar(); drawViews();
   syncChat();
 }

@@ -6,6 +6,7 @@ page for each scene and reads the page after its script ran. It never touches th
 Exit 0 when every check passes; 1 when one fails or no browser is found.
 """
 import html
+import json
 import os
 import re
 import shutil
@@ -45,6 +46,23 @@ PLANNED = {
     "by": "pi",
 }
 failures: list[str] = []
+dumps: list[tuple[str, str]] = []
+# The filter and sort cases (design section 13). The rows come newest first, as the server sends them.
+FIXTURE = [
+    {"id": "e", "project": "p1", "sure": "weak", "at": "2026-12-03T14:00:00+00:00"},
+    {"id": "d", "project": "p2", "sure": "strong", "at": "2026-12-03T13:00:00+00:00"},
+    {"id": "c", "project": "p1", "sure": "moderate", "at": "2026-12-03T12:00:00+00:00"},
+    {"id": "b", "project": "p2", "sure": "weak", "at": "2026-12-03T11:00:00+00:00"},
+    {"id": "a", "project": "p1", "sure": "strong", "at": "2026-12-03T10:00:00+00:00"},
+]
+FIXTURE_TITLES = {"p1": "Tide tables", "p2": "Bridge loads"}
+CASES = [
+    ({}, "edcba"), ({"projects": ["p1"]}, "eca"), ({"sure": ["strong"]}, "da"),
+    ({"projects": ["p1", "p2"], "sure": ["strong", "weak"]}, "edba"), ({"projects": ["p1"], "sure": ["weak"]}, "e"),
+    ({"projects": ["p3"]}, "edcba"), ({"projects": ["p2"], "sure": ["moderate"]}, ""),
+    ({"sort": "newest"}, "edcba"), ({"sort": "oldest"}, "abcde"), ({"sort": "sure"}, "daceb"),
+    ({"sort": "project"}, "dbeca"), ({"projects": ["p1"], "sort": "sure"}, "ace"), ({"sort": "nonsense"}, "edcba"),
+]
 
 
 def expect(ok: bool, what: str) -> None:
@@ -67,15 +85,26 @@ def find_browser() -> str | None:
     return None
 
 
-def dump(browser: str, port: int, hash_part: str = "") -> str:
-    """The page's DOM after its script ran."""
+def dump(browser: str, port: int, hash_part: str = "", page: str = "", budget: int = 4000, raw: bool = False) -> str:
+    """The page's DOM after its script ran (`page`: another served file; `budget`: virtual milliseconds)."""
+    url = page if "://" in page else f"http://127.0.0.1:{port}/{page}" + (f"#{hash_part}" if hash_part else "")
     with tempfile.TemporaryDirectory() as profile:
         out = subprocess.run(
             [browser, "--headless=new", "--disable-gpu", "--no-first-run", "--no-default-browser-check",
-             f"--user-data-dir={profile}", "--virtual-time-budget=4000", "--window-size=1600,1000", "--dump-dom",
-             f"http://127.0.0.1:{port}/" + (f"#{hash_part}" if hash_part else "")],
-            capture_output=True, text=True, timeout=90)
-    return html.unescape(out.stdout)
+             f"--user-data-dir={profile}", f"--virtual-time-budget={budget}", "--window-size=1600,1000", "--dump-dom",
+             url], capture_output=True, text=True, timeout=90)
+    dumps.append((url, out.stdout))
+    return out.stdout if raw else html.unescape(out.stdout)
+
+
+def bare_ids(dom: str) -> list[str]:
+    """The project id chips not shown after a non-empty project title (design section 13). On the raw DOM."""
+    bare = []
+    for found in re.finditer(r'<span class="chip project"[^>]*><span class="t">([^<]*)<', dom):
+        before = dom[max(0, found.start() - 600):found.start()]
+        if not re.search(r'<span class="plabel"[^>]*><span class="ptitle" title="[^"]+">[^<]+</span>$', before):
+            bare.append(found.group(1))
+    return bare
 
 
 def words(dom: str) -> str:
@@ -264,10 +293,115 @@ def check_scene(browser: str) -> None:
         expect("Cannot tell what needs you: asks.jsonl line 8" in dom, "the bad-line state names the file and the line")
         expect("Nothing in the asks" not in body(dom) and is_hidden(dom, "app"), "the bad-line state shows no empty state")
 
+    check_filters(browser)
+
     print("No ask:")
     with Scene() as scene:
         dom = dump(browser, scene.port)
         expect('<h1 id="empty">Nothing in the asks.</h1>' in dom and is_hidden(dom, "app"), "the empty state")
+
+
+def _seeded(browser: str, port: int, web: Path, chosen: dict, budget: int = 4000) -> str:
+    """The raw DOM of the findings view opened after a seed page on the same origin stored `chosen` in
+    localStorage: as a reload with that selection would open it."""
+    (web / "seed.html").write_text("<!doctype html><script>localStorage.setItem('queue-findings', '"
+                                   + json.dumps(chosen) + "'); location.replace('/#findings');</script>")
+    old = server.WEB
+    server.WEB = web
+    server.SERVED["seed.html"] = "text/html; charset=utf-8"
+    try:
+        return dump(browser, port, page="seed.html", budget=budget, raw=True)
+    finally:
+        server.WEB = old
+        server.SERVED.pop("seed.html", None)
+
+
+def check_filters(browser: str) -> None:
+    """Two projects with findings of three sureness values; a stored selection; a re-render by the poll."""
+    print("Findings of two projects, a stored filter, a poll that brings new findings:")
+    with Scene() as scene, tempfile.TemporaryDirectory() as folder:
+        web = Path(folder)
+        for name in server.SERVED:
+            shutil.copy(server.WEB / name, web / name)
+        one = scene.project()
+        status, ask = items.add_item_with_intake({**ITEM, "ref": "1700.20", "text": "Are the bridge loads within "
+                                                  "the limit? Check the east span."})
+        assert status == 200, ask
+        status, answer = rows.end_ask(ask["id"], "answer", "accept", "", by="owner", via="page")
+        assert status == 200, answer
+        status, two = items.accept(ask, answer, scene.cfg)
+        assert status == 200, two
+        items.set_project(one["id"], title="<b>Tide</b> tables of the north pier")
+        for project, sure, text in ((one, "strong", "T1 the tide is late."), (two, "strong", "B1 the loads hold."),
+                                    (one, "weak", "T2 the gauge drifts."), (two, "moderate", "B2 the east span sags.")):
+            status, row = items.add_finding(project["id"], text, sure, "notes/tides.md:2", "pi")
+            assert status == 200, row
+        # The first poll after the load (the second state read) brings three new findings; one of them matches.
+        real, calls = server.current_state, []
+
+        def state(project: str = "") -> dict:
+            calls.append(project)
+            if len(calls) == 2:
+                for row, sure, text in ((one, "strong", "T3 the late tide repeats."), (one, "moderate", "T4 the pier is old."),
+                                        (two, "strong", "B3 the west span holds.")):
+                    items.add_finding(row["id"], text, sure, "notes/tides.md:3", "pi")
+            return real(project)
+
+        server.current_state = state
+        try:
+            dom = _seeded(browser, scene.port, web, {"projects": [one["id"]], "sure": ["strong", "weak"], "sort": "oldest"},
+                          budget=12000)
+        finally:
+            server.current_state = real
+        page = html.unescape(dom)
+        expect(len(calls) >= 2, f"the page polled the state again ({len(calls)} reads)")
+        expect(not is_hidden(page, "findingsview"), "the findings view opens after the reload")
+        texts = re.findall(r'<p class="tx">([^<]*)</p>', page.split('id="finding-rows"')[-1])
+        expect(texts == ["T1 the tide is late.", "T2 the gauge drifts.", "T3 the late tide repeats."],
+               f"after the re-render: only project 1, strong or weak, oldest first (got {texts})")
+        expect("3 of 7 findings" in words(body(page)), "the count line says 3 of 7 findings")
+        expect(bool(re.search(rf'<input type="checkbox" id="findings-proj-{one["id"]}"[^>]*checked', page))
+               and not re.search(rf'<input type="checkbox" id="findings-proj-{two["id"]}"[^>]*checked', page),
+               "the project choice is still ticked after the re-render")
+        expect(bool(re.search(r'id="findings-sure-strong"[^>]*checked', page))
+               and bool(re.search(r'id="findings-sure-weak"[^>]*checked', page))
+               and not re.search(r'id="findings-sure-moderate"[^>]*checked', page),
+               "the sureness choice is still ticked after the re-render")
+        expect(bool(re.search(r'<option value="oldest" selected', page)), "the sort is still oldest first")
+        expect("<legend>Project " in page and "<legend>How sure " in page
+               and '<label for="findings-sort">Sort</label>' in page, "every control has a label")
+        expect("&lt;b&gt;Tide&lt;/b&gt; tables of the north pier" in body(dom) and "<b>Tide</b>" not in body(dom),
+               "a title that looks like HTML is shown as text")
+        expect(bool(re.search(r'<span class="ptitle" title="Are the bridge loads within the limit\?">Are the bridge loads '
+                              r'within the limit\?</span><span class="chip project"[^>]*><span class="t">'
+                              + two["id"] + "<", dom)), "a project with no title gets one from its request, beside its id")
+
+        page = html.unescape(_seeded(browser, scene.port, web, {"projects": [two["id"]], "sure": ["weak"]}))
+        expect("No findings match." in words(body(page)) and 'id="findings-none-clear"' in page,
+               "an empty result says No findings match. and offers to clear the filters")
+        expect("0 of 7 findings" in words(body(page)), "the count line says 0 of 7 findings")
+
+
+def check_filter_function(browser: str) -> None:
+    """Run the page's own filterSort (cut from queue.html between its markers) on FIXTURE in the browser."""
+    page = (Path(server.__file__).resolve().parent / "web" / "queue.html").read_text()
+    cut = re.search(r"// <filter-sort>[\s\S]*?// </filter-sort>", page)
+    expect(bool(cut), "the page holds one filterSort between its markers")
+    if not cut:
+        return
+    script = (cut.group(0) + "\nconst rows = " + json.dumps(FIXTURE) + ", titles = " + json.dumps(FIXTURE_TITLES)
+              + ", cases = " + json.dumps([c for c, _ in CASES]) + ";\n"
+              + "document.getElementById('out').textContent = JSON.stringify(cases.map(c => filterSort(rows, c, "
+              + json.dumps(list(asks.SURE)) + ", r => titles[r.project]).map(r => r.id).join('')));")
+    with tempfile.TemporaryDirectory() as folder:
+        test = Path(folder) / "filter.html"
+        test.write_text(f"<!doctype html><pre id=\"out\"></pre><script>{script}</script>")
+        dom = dump(browser, 0, page=test.as_uri())
+    found = re.search(r'<pre id="out">([^<]*)</pre>', dom)
+    got = json.loads(found.group(1)) if found and found.group(1) else []
+    expect(len(got) == len(CASES), "filterSort ran on every case")
+    for (case, want), have in zip(CASES, got):
+        expect(have == want, f"filterSort {json.dumps(case)}: {want or 'nothing'} (got {have or 'nothing'})")
 
 
 def main() -> int:
@@ -275,7 +409,12 @@ def main() -> int:
     if browser is None:
         print("No browser found: page checks skipped.")
         return 1
+    print("The filter and sort function of the page:")
+    check_filter_function(browser)
     check_scene(browser)
+    bad = [(url, ids) for url, dom in dumps if "127.0.0.1" in url and (ids := bare_ids(dom))]
+    expect(not bad, "no view shows a bare project id without its title"
+           + (": " + "; ".join(f"{u} shows {', '.join(i)}" for u, i in bad) if bad else ""))
     print(f"\n{len(failures)} failed" if failures else "\nEvery page check passed.")
     return 1 if failures else 0
 

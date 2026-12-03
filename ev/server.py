@@ -2,7 +2,8 @@
 
 It serves two files (queue.html and tokens.css; no folder listing) and three calls:
   GET  /api/state[?project=<id>]  the live asks, picks, projects, findings, chat and the events of other
-                                  surfaces, runner, config, spend, answers
+                                  surfaces, runner, config, spend, answers, the `sure` values. Every project,
+                                  every intake ask and every answer carries a `title` (ev/titles.py).
   POST /api/answer  {ask_id, key, reason, budget_usd?, repo?}: the owner's answer to one live ask. Final.
                     {ask_id, text}: the owner's reply to a follow-up question (an ask of kind `question`).
   POST /api/chat    {project, text}: one owner chat message to a project's PI (queued).
@@ -20,7 +21,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path, PurePath
 from urllib.parse import parse_qs, urlsplit
 
-from ev import asks, config, items, paths, rows, spend
+from ev import asks, config, items, paths, rows, spend, titles
 
 MAX_BODY = 16 * 1024
 WEB = Path(__file__).resolve().parent / "web"
@@ -105,8 +106,9 @@ def runner_state(cfg: dict) -> dict:
             "off": age is None or age > 3 * tick}
 
 
-def _answers(found: list[dict], decisions: list[dict]) -> list[dict]:
-    """Ended asks joined with their first end row, newest first, at most MAX_ANSWERS."""
+def _answers(found: list[dict], decisions: list[dict], named: dict[str, str]) -> list[dict]:
+    """Ended asks joined with their first end row, newest first, at most MAX_ANSWERS. `named` maps a project id
+    or an item id to its title; an answer carries the title of its project, or of its item before acceptance."""
     by_id = {a["id"]: a for a in found}
     out, seen = [], set()
     for row in decisions:
@@ -117,9 +119,12 @@ def _answers(found: list[dict], decisions: list[dict]) -> list[dict]:
         one = {"ask_id": row["ask_id"], "project": ask.get("project", ""), "kind": ask.get("kind", ""),
                "level": ask.get("level", ""), "ask": ask.get("ask", ""), "end": row.get("end", ""),
                "key": row.get("key", ""), "by": row.get("by", ""), "via": row.get("via", ""),
-               "reason": row.get("reason", ""), "at": row.get("at", "")}
+               "reason": row.get("reason", ""), "at": row.get("at", ""),
+               "title": named.get(ask.get("project", "")) or named.get(ask.get("item_id", ""), "")}
         if row.get("by") == "person":
             one["author"] = row.get("author", "")
+        if ask.get("item_id"):
+            one["item_id"] = ask["item_id"]
         if "text" in row:
             one["text"] = row["text"]
         if "budget_usd" in row:
@@ -163,7 +168,13 @@ def current_state(project: str = "") -> dict:
     live.sort(key=lambda a: (a["level"] != "interrupt", -cost_rank(a), a["at"]))
     pick_rows, _ = rows.read_rows(paths.picks(), ("ask_id",))
     picks = rows.latest(pick_rows, "ask_id")
-    refreshed = {i["id"]: i["question"] for i in items.items() if i.get("question")}
+    item_rows = items.items()
+    refreshed = {i["id"]: i["question"] for i in item_rows if i.get("question")}
+    by_item = {i["id"]: i for i in item_rows}
+    project_rows = items.projects()
+    # One title per project and per item (design section 13): the project's own, else built from the request.
+    named = {i["id"]: titles.title_of({}, i, cfg) for i in item_rows}
+    named.update({p["id"]: titles.title_of(p, by_item.get(p.get("item_id")), cfg) for p in project_rows.values()})
     for one in live:
         if one.get("kind") == asks.INTAKE and one.get("item_id") in refreshed:
             one["question"] = refreshed[one["item_id"]]
@@ -171,12 +182,14 @@ def current_state(project: str = "") -> dict:
         for item in one.get("rests_on") or []:
             if isinstance(item, dict) and item.get("type") == "claim":
                 item["changed"] = True if repo is None else asks.source_changed(repo, item)
+        if one.get("project") == asks.INTAKE and one.get("item_id") in named:
+            one["title"] = named[one["item_id"]]
         pick = picks.get(one["id"])
         if pick is not None:
             one["proxy_pick"] = {name: pick.get(name, "") for name in PICK_FIELDS}
     sessions = session_ids()
-    project_rows = items.projects()
-    projects = [{"id": p["id"], "question": p.get("question", ""), "state": p.get("state", ""),
+    projects = [{"id": p["id"], "title": named[p["id"]], "item_id": p.get("item_id", ""),
+                 "question": p.get("question", ""), "state": p.get("state", ""),
                  "has_session": p.get("session_id") in sessions, "repo_name": repo_name(p.get("repo"))}
                 for p in project_rows.values()]
     chat: list = []
@@ -198,6 +211,7 @@ def current_state(project: str = "") -> dict:
         "other_bad_lines": other_bad_lines(),
         "projects": projects,
         "findings": list(reversed(items.findings())),
+        "sure_values": list(asks.SURE),
         "chat": chat,
         "events": events,
         "chat_project": project,
@@ -206,7 +220,7 @@ def current_state(project: str = "") -> dict:
                    "budget_default_usd": cfg.get("budget_default_usd"), "problems": config_problems},
         "spend": {"bad_lines": bad_spend + bad} if bad_spend or bad else spend.totals(spend_rows, live),
         "agents": spend.agents(),
-        "answers": [] if bad else _answers(found, decisions),
+        "answers": [] if bad else _answers(found, decisions, named),
         "read_at": rows.now(),
     }
 
