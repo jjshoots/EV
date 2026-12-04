@@ -110,8 +110,8 @@ class Talk(TalkCase):
         self.assertIn(REQUEST, call["prompt"])
         self.assertIn('"budget_max_usd": 20', call["prompt"])
         texts = self.texts(channel)
-        self.assertEqual(texts[0], f"{runner.FIRST_SEEN}\nNow: waits for acceptance.\nPosted by EV {ev.version()}")
-        self.assertEqual(texts[1], f"Agent reply:\n{FIRST}\nNow: waits for acceptance.\nPosted by EV {ev.version()}")
+        self.assertEqual(texts[0], f"{runner.FIRST_SEEN}\n_Now: waits for acceptance._ · Posted by EV {ev.version()}")
+        self.assertEqual(texts[1], f"**Agent:**\n{FIRST}\n_Now: waits for acceptance._ · Posted by EV {ev.version()}")
         self.assertEqual(rows.read_all()[1], [])
 
     def test_start_it_reaches_the_agent_and_its_begin_starts_the_project_with_the_code_built_line(self) -> None:
@@ -139,7 +139,7 @@ class Talk(TalkCase):
         grants = [r for r in rows.read_rows(paths.spend(), spend.SPEND_NEED)[0] if r["type"] == "grant"]
         self.assertEqual([(r["usd"], r["by"], r["source"]) for r in grants], [(1, "owner", f"intake {end['ask_id']}")])
         line = "Started in repo with a $1 budget. Project p1: Bridge loads."
-        self.assertIn(f"{line}\nNow: running.\nPosted by EV {ev.version()}", self.texts(channel))
+        self.assertIn(f"{line}\n_Now: running._ · Posted by EV {ev.version()}", self.texts(channel))
 
     def test_an_owner_accept_alone_starts_nothing_by_itself(self) -> None:
         channel, fake = self.talking([Turn(ok=True, text="Which repo, and what budget?")])
@@ -157,7 +157,7 @@ class Talk(TalkCase):
             self.tick(fake, [channel])
         self.assertEqual(fake.calls, [])
         self.assertEqual(items.projects(), {})
-        self.assertEqual(self.texts(channel), [f"{runner.FIRST_SEEN_OTHER}\nNow: waits for acceptance.\n"
+        self.assertEqual(self.texts(channel), [f"{runner.FIRST_SEEN_OTHER}\n_Now: waits for acceptance._ · "
                                                f"Posted by EV {ev.version()}"])
 
     def test_the_owners_reply_on_a_non_owner_item_starts_the_talk(self) -> None:

@@ -276,6 +276,12 @@ class Post(ApiCase):
         self.assertEqual((sent["params"]["channel"], sent["params"]["thread_ts"], sent["params"]["text"]),
                          (CHANNEL, "1700.000001", "a &lt;b&gt; &amp; c"))
 
+    def test_a_post_is_sent_as_mrkdwn_then_escaped(self) -> None:
+        channel, http = self.channel({"chat.postMessage": {"ok": True, "ts": "1700.000099"}})
+        channel._post("1700.000001", "**Decision needed:** a <b>")
+        sent = next(r for r in http.requests if r["method"] == "chat.postMessage")
+        self.assertEqual(sent["params"]["text"], "*Decision needed:* a &lt;b&gt;")
+
     def test_a_refused_post_is_not_sent(self) -> None:
         channel, _http = self.channel({"chat.postMessage": {"ok": False, "error": "channel_not_found"}})
         with self.assertLogs("ev.slack_api", logging.ERROR):
@@ -354,3 +360,34 @@ class OwnPostInTheRunner(RunnerCase):
         self.assertEqual(items.projects(), {})
         self.assertEqual(rows.read_rows(paths.feedback())[0], [])
         self.assertEqual(handle_reply.__name__, "handle_reply")
+
+
+class Mrkdwn(EvCase):
+    """Markdown as agents write it, to Slack mrkdwn, before chat.postMessage."""
+
+    def test_bold_heading_italic_and_code(self) -> None:
+        cases = {"**Decision needed:** x": "*Decision needed:* x", "# Title": "*Title*", "a *it* b": "a _it_ b",
+                 "- **close** (agent's pick): x $0": "- *close* (agent's pick): x $0",
+                 "a `**code**` b": "a `**code**` b", "```\n**x**\n```": "```\n**x**\n```", "2*3*4": "2*3*4", "**a** and *b*": "*a* and _b_", "## H ##": "*H*", "**x**\n- *y*": "*x*\n- _y_",
+                 "an **open bold": "an **open bold", "ev/__init__.py and __main__": "ev/__init__.py and __main__",
+                 "* item": "* item", "_Now: running._ · Posted by EV 0.4.2": "_Now: running._ · Posted by EV 0.4.2"}
+        for given, want in cases.items():
+            self.assertEqual(slack_api.mrkdwn(given), want, given)
+
+
+class ChoiceSays(EvCase):
+    def test_the_key_with_its_text_or_the_bare_key(self) -> None:
+        ask = {"choices": [{"key": "a", "text": "Go."}, {"key": "b", "text": ""}, "bad"]}
+        self.assertEqual(items._choice_says(ask, "a"), "a (Go)")
+        self.assertEqual(items._choice_says(ask, "b"), "b")
+        self.assertEqual(items._choice_says(ask, "zz"), "zz")
+
+    def test_the_pick_is_marked_on_its_choice_only(self) -> None:
+        ask = {"id": "p1-close-1", "ask": "Close?", "pick": "a",
+               "choices": [{"key": "a", "text": "Close.", "usd": 0}, {"key": "b", "text": "More.", "usd": 2}]}
+        agent = runner.ask_post(ask, None, 8765).split("\n")
+        self.assertEqual(agent[1:3], ["- **a** (agent's pick): Close. $0", "- **b**: More. $2"])
+        proxy = runner.ask_post(ask, {"pick": "b"}, 8765).split("\n")
+        self.assertEqual(proxy[1:3], ["- **a**: Close. $0", "- **b** (proxy's pick): More. $2"])
+        none = runner.ask_post(dict(ask, pick="zz"), None, 8765)
+        self.assertNotIn("pick)", none)

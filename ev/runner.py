@@ -859,7 +859,7 @@ def _plan(row: dict, cfg: dict, driver, snap: _Snapshot):
     last = snap.last.get(project)
     status = care.read_status(project)
     if status is not None and status.get("step_boundary") is True:
-        items.add_event("", project, "step", "A loop step closed.", items.AGENT, f"step:{status['_mtime']}")
+        items.add_event("", project, "step", "A step of the work is done.", items.AGENT, f"step:{status['_mtime']}")
     if stopped_live or _budget_gate(project, snap):
         return None
     if last is None:
@@ -928,29 +928,33 @@ def _projects(cfg: dict, driver, pool) -> None:
             busy.add(project)
 
 
-def _choice_line(choice: dict) -> str:
+def _choice_line(choice: dict, pick: str = "", picker: str = "") -> str:
     usd = choice.get("usd")
     cost = f"${usd:g}" if isinstance(usd, (int, float)) and not isinstance(usd, bool) else "cost not known"
-    return f"- {choice.get('key', '')}: {choice.get('text', '')} ({cost})"
+    mark = f" ({picker}'s pick)" if pick and choice.get("key") == pick else ""
+    return f"- **{choice.get('key', '')}**{mark}: {choice.get('text', '')} {cost}"
 
 
 def ask_post(ask: dict, pick_row: dict | None, port: int) -> str:
-    """The post of a raised ask: its sentence, its choices with cost, the pick, the page. Never source lines.
-    The owner answers in free words in the thread (the agent records it) or on the page."""
-    lines = [f"Ask {ask['id']}: {ask.get('ask', '')}"]
-    lines += [_choice_line(c) for c in ask.get("choices", []) if isinstance(c, dict)]
+    """The post of a raised ask, what the reader must do first: its sentence, its choices with cost and the pick
+    marked on its choice, one line on how to answer, then the ask id. Never source lines. The owner answers in
+    free words in the thread (the agent records it) or on the page."""
+    pick, picker = "", ""
     if pick_row and pick_row.get("pick"):
-        lines.append(f"Proxy pick: {pick_row['pick']}")
+        pick, picker = str(pick_row["pick"]), "proxy"
     elif ask.get("pick"):
-        lines.append(f"Agent pick: {ask['pick']}")
-    lines.append(f"Answer on the page: http://127.0.0.1:{port}/")
+        pick, picker = str(ask["pick"]), "agent"
+    lines = [f"**Decision needed:** {ask.get('ask', '')}"]
+    lines += [_choice_line(c, pick, picker) for c in ask.get("choices", []) if isinstance(c, dict)]
+    lines.append(f"Reply here in your own words, or answer on the page (http://127.0.0.1:{port}/). Ask {ask['id']}.")
     return "\n".join(lines)
 
 
 def question_post(ask: dict) -> str:
-    """The post of a follow-up question: the question, one line why, and where to reply."""
+    """The post of a follow-up question: the question, one line why, and where to reply, then its id."""
     why = " ".join(str(ask.get("why_now", "")).split())
-    return "\n".join([f"Question {ask['id']}: {ask.get('ask', '')}", f"Why: {why}", "Reply in this thread."])
+    return "\n".join([f"**Question for you:** {ask.get('ask', '')}", f"_Why:_ {why}",
+                      f"Reply here. Question {ask['id']}."])
 
 
 def findings_of_close(event: dict) -> list[dict]:
@@ -974,11 +978,10 @@ def findings_of_close(event: dict) -> list[dict]:
 def close_post(event: dict, port: int, room: int) -> str:
     """The post of a close event: its sentence, then each finding of the step whole (claim and how sure, never
     its source), as many as fit in `room`; the rest are counted in a last line that points to the page."""
-    lines = [event["text"]]
-    found = [f"- {' '.join(str(f['text']).split())} (sure: {f['sure']})" for f in findings_of_close(event)]
+    found = [f"- {' '.join(str(f['text']).split())} _(sure: {f['sure']})_" for f in findings_of_close(event)]
     if not found:
-        return lines[0]
-    lines.append("Findings:")
+        return event["text"]
+    lines = [f"**{event['text']} What was found:**"]
 
     def more(n: int) -> str:
         return f"{n} more on the page: http://127.0.0.1:{port}/"
@@ -1003,8 +1006,9 @@ def _mirror_due(channel, thread: str) -> bool:
 def _event_post(cfg: dict, channel, item: dict, event: dict, live: dict) -> str | None:
     """The body of the post that tells a thread about one event, or None when the event is not for it.
     An ask and a question are built from their ask row while it is live (never source lines); the agent's
-    answer to a reply of this thread is posted whole; page chat is posted as one line with no content. A
-    finding is one short line with no text; a close (a step, done, stopped) carries the text of the findings
+    answer to a reply of this thread is posted whole; page chat is posted as one line with no content.
+    A finding is not posted: its one line told a reader nothing; its text is posted when its step closes.
+    A close (a step, done, stopped) carries the text of the findings
     of that step (owner ruling 2026-12-03: no finding text unless a project or a milestone closed)."""
     kind, ref = event["kind"], str(event.get("ref") or "")
     if kind == "ask":
@@ -1020,9 +1024,11 @@ def _event_post(cfg: dict, channel, item: dict, event: dict, live: dict) -> str 
             if event.get("project") else None
         if message is None or message.get("from") != "pi" or message.get("via") != channel.name:
             return None
-        return f"Agent reply:\n{message.get('text', '')}"
+        return f"**Agent:**\n{message.get('text', '')}"
     if kind == "chat":
         return event["text"] if event["text"] == items.CHAT_MIRROR and _mirror_due(channel, str(item["ref"])) else None
+    if kind == "finding":
+        return None
     if kind in CLOSE_KINDS and event.get("project"):
         return close_post(event, cfg.get("port", 8765), channels_module.base.MAX_POST - NOW_ROOM)
     return event["text"]
@@ -1046,7 +1052,7 @@ def _desk_session(project: str) -> dict:
 
 def _desk_post(channel, item: dict, project: str, ref: str, body: str) -> None:
     now = items.now_state(str(item.get("id", "")), project)
-    channel.post(item, "answer", ref, body[:channels_module.base.MAX_POST - NOW_ROOM] + f"\nNow: {now}.")
+    channel.post(item, "answer", ref, body[:channels_module.base.MAX_POST - NOW_ROOM] + "\n" + channels_module.base.now_line(now))
 
 
 def _desk_fallback(channel, item: dict, row: dict, message: dict, why: str) -> None:
@@ -1066,7 +1072,7 @@ def _desk_fallback(channel, item: dict, row: dict, message: dict, why: str) -> N
 def _desk_job(cfg: dict, driver, channel, item: dict, project: str, message: dict):
     """One front-desk turn for one thread message (owner ruling 2026-12-03: "One front desk per PI"). The desk
     answers (posted "Front desk: ...") or forwards the owner's steer to the PI (`ev desk forward`; EV posts
-    "Sent to the PI."). Its session is resumed for each later message of the project."""
+    desk.SENT: "Front desk: passed your message to the project's agent."). Its session is resumed for each later message of the project."""
     def job() -> None:
         thread = str(item.get("ref", ""))
         if _desk_used(channel.name, thread) >= int(cfg.get("front_desk_per_thread_per_hour", 20)):
@@ -1156,7 +1162,7 @@ def _fan_out(cfg: dict, channel) -> None:
                 key = str(event.get("ref") or "") or (
                     f"{MIRROR_KEY}{event['id']}" if event["kind"] == "chat" else f"event:{event['id']}")
                 channel.post(item, event["kind"], key,
-                             body[:channels_module.base.MAX_POST - NOW_ROOM] + f"\nNow: {now}.")
+                             body[:channels_module.base.MAX_POST - NOW_ROOM] + "\n" + channels_module.base.now_line(now))
             except Exception:
                 log.exception("fan-out %s: event %s failed", channel.name, event["id"])
     _set_cursor(name, str(fresh[-1]["id"]))

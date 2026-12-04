@@ -61,7 +61,10 @@ body { display: grid; grid-template-rows: 52px minmax(0, 1fr); overflow: hidden;
 .ask p { color: var(--ink-2); max-width: 68ch; }
 .ask p b, .sofar b, .foot b { color: var(--ink); font-weight: 600; }
 .block { display: grid; gap: var(--s-3); }
-.q { font: 400 22px/30px var(--font-serif); max-width: 34em; text-wrap: pretty; }
+.q { font-size: var(--t-meta); line-height: var(--lh-meta); color: var(--ink-3); max-width: 68ch; }
+.q b { color: var(--ink-2); font-weight: 600; }
+.sofar p.a, .pick p, .sv-rows p.tx { white-space: pre-wrap; }
+strong { font-weight: 600; color: var(--ink); }
 .sofar { display: grid; gap: 6px; justify-items: start; padding-left: var(--s-4); border-left: 2px solid var(--line); max-width: 68ch; }
 .sofar p.a { font: 400 var(--t-lead)/var(--lh-lead) var(--font-serif); color: var(--ink); }
 .sofar p.a b { font-family: var(--font-sans); font-size: var(--t-meta); }
@@ -249,15 +252,39 @@ function el(tag, attrs, ...kids) {
   for (const k of kids) if (k != null && k !== "") e.append(k);
   return e;
 }
+// A safe subset of markdown, built with the DOM (never markup from a string): **bold**, `code`, a "# heading" line
+// in bold, and "- " or "* " list lines shown with a bullet. Line breaks stay (the containers keep white space).
+function md(text) {
+  const frag = document.createDocumentFragment();
+  String(text == null ? "" : text).split("\n").forEach((line, i) => {
+    if (i) frag.append("\n");
+    const head = /^#{1,6}\s+(.*)$/.exec(line), item = /^(\s*)[-*]\s+(.*)$/.exec(line);
+    if (head) { frag.append(el("strong", null, ...inlineMd(head[1].replace(/\*\*/g, "")))); return; }
+    if (item) { frag.append(item[1] + "• ", ...inlineMd(item[2])); return; }
+    frag.append(...inlineMd(line));
+  });
+  return frag;
+}
+function inlineMd(s) {
+  return s.split(/(\*\*[^*\n]+?\*\*|`[^`\n]+`)/).filter(p => p !== "").map(inlinePart);
+}
+// One piece of the split above: the captured pieces are the marked ones.
+function inlinePart(p) {
+  if (p.length > 4 && p.startsWith("**") && p.endsWith("**")) return el("strong", null, p.slice(2, -2));
+  if (p.length > 2 && p.startsWith("`") && p.endsWith("`")) return el("code", null, p.slice(1, -1));
+  return p;
+}
 // ---------- Chips: one per kind of thing, the same on every pane (tokens.css 3.12) ----------
 // The values of "how sure" come from the server (state.sure_values), strongest first.
 const sureValues = () => (state && state.sure_values) || [];
 const chip = (kind, text, title) => el("span", { class: "chip " + kind, title }, el("span", { class: "t" }, text));
-function sureChip(sure) {
+function sureChip(sure, what) {
   const vals = sureValues(), at = vals.indexOf(sure), level = at < 0 ? 0 : vals.length - at;
   const cells = el("span", { class: "cells", "aria-hidden": "true" });
   for (let i = 1; i <= vals.length; i++) cells.append(el("i", { class: i <= level ? "on" : null }));
-  return el("span", { class: "chip sure " + (at < 0 ? "weak" : sure), title: "How sure" }, cells, "Sure: " + sure);
+  const title = "How sure the agent is: " + (vals.join(", ") || "strong, moderate, weak") + " (its own rating)";
+  const label = (what || "Sure") + ": " + sure;
+  return el("span", { class: "chip sure " + (at < 0 ? "weak" : sure), title }, cells, label);
 }
 const levelChip = (stop, n) => chip(stop ? "stop" : "need", (n == null ? "" : n + " ") + (stop ? (n == null ? "Stopped" : "stopped") : (n == null ? "Waiting" : "waiting")));
 const usd = n => "$" + (Number.isInteger(n) ? String(n) : n.toFixed(2));
@@ -376,7 +403,7 @@ function drawQuestion(a) {
       el("p", { id: "why-now" }, el("b", null, "Why: "), a.why_now)),
     el("div", { class: "rec o5" },
       el("div", { class: "field" }, el("label", { for: "reply" }, "Your reply"), ta),
-      el("div", { class: "side" }, send, el("span", { class: "hint" }, el("kbd", null, "Enter"), " Answers are final.")),
+      el("div", { class: "side" }, send, el("span", { class: "hint" }, el("kbd", null, "Enter"), " records")),
       msg),
     el("div", { class: "foot o6", id: "written" },
       el("span", null, el("b", null, "Written by "), a.by + ", " + when(a.at) + "."), el("span", null, a.id))));
@@ -414,24 +441,24 @@ function drawDecision(a) {
     el("div", { class: "col" },
       el("div", { class: "block o2" },
         request,
-        el("p", { class: "q", id: "question" }, a.question),
-        el("div", { class: "sofar" }, el("p", { class: "a", id: "answer-so-far" }, el("b", null, "So far: "), a.answer_so_far), sureChip(a.sure))),
-      pk ? el("div", { class: "pick o4", id: "pick" },
-        el("div", { class: "lab" }, el("h3", null, pk.key), chip("who " + pk.kind, pk.label), pk.sure ? sureChip(pk.sure) : null, pk.defer ? chip("warn", "Proxy defers") : null),
-        el("p", null, el("b", null, "Why: "), pk.why || ""),
+        el("div", { class: "sofar" }, el("p", { class: "a", id: "answer-so-far" }, el("b", null, "So far: "), md(a.answer_so_far)), sureChip(a.sure, "Answer sure")),
+        el("p", { class: "q", id: "question" }, el("b", null, "Research question: "), a.question)),
+      pk ? el("div", { class: "pick o3", id: "pick" },
+        el("div", { class: "lab" }, el("h3", null, pk.key), chip("who " + pk.kind, pk.label), pk.sure ? sureChip(pk.sure, "Pick sure") : null, pk.defer ? chip("warn", "Proxy defers") : null),
+        el("p", null, el("b", null, "Why: "), md(pk.why || "")),
         el("p", { class: "flip" }, el("b", null, "Would change it: "), pk.would_change || "")) : null),
     el("div", { class: "col" },
-      el("ol", { class: "choices o3", id: "choices", role: "radiogroup", "aria-label": "Choices" }, ...cards),
+      el("ol", { class: "choices o4", id: "choices", role: "radiogroup", "aria-label": "Choices" }, ...cards),
       el("div", { class: "rec o5" },
         intake ? intakeInputs(a, d) : null,
         el("div", { class: "field" },
           el("label", { for: "reason" }, "Your reason: ", el("span", { class: stop ? "req" : "optional" }, stop ? "needed" : "optional")), ta),
-        el("div", { class: "side" }, send, el("span", { class: "hint" }, el("kbd", null, "Enter"), " Answers are final.")),
+        el("div", { class: "side" }, send, el("span", { class: "hint" }, el("kbd", null, "Enter"), " records")),
         msg),
       webLink(a.demo) ? el("p", { class: "o5" }, el("a", { class: "go", href: a.demo, target: "_blank", rel: "noopener", id: "demo" }, "Try the demo")) : null),
     el("div", { class: "foot o6", id: "written" },
       el("span", null, el("b", null, "Written by "), a.by + ", " + when(a.at) + "."),
-      el("span", null, `Can be undone: ${a.reversible} · Touches: ${a.touches} · ${a.id}`))));
+      el("span", null, `What it starts can be reversed later: ${a.reversible} · Touches: ${a.touches} · ${a.id}`))));
 }
 
 function chatBlock(a) {
@@ -462,7 +489,7 @@ function drawChatList() {
     ? el("li", { class: "cm-ev", "data-event": String(e.id) }, chip("src", e.from, "Came from"), el("span", { class: "cm-ev-tx" }, e.text), el("span", null, when(e.at)))
     : el("li", { class: "cm " + (m.from === "pi" ? "from-pi" : "from-owner"), "data-id": m.id },
       el("div", { class: "cm-top" }, whoChip(m.from === "pi" ? "pi" : "owner"), chip("state " + m.state, m.state), el("span", null, when(m.at))),
-      el("p", { class: "cm-tx" }, m.text))) : [el("li", { class: "cm-none" }, "No messages.")]));
+      el("p", { class: "cm-tx" }, md(m.text)))) : [el("li", { class: "cm-none" }, "No messages.")]));
 }
 function toggleChat(on) {
   chatOpen = on == null ? !chatOpen : on;
@@ -720,7 +747,7 @@ function drawFindings() {
   $("findingsview").replaceChildren(head, filterBar("findings", all, fsel, redraw, true), countLine("findings", list.length, all.length, "findings", fsel, redraw),
     !list.length ? none() : el("ol", { class: "sv-rows", id: "finding-rows" }, ...list.map(f => el("li", { "data-project": f.project, "data-sure": f.sure },
       el("div", { class: "nm" }, projectChip(f.project, f), sureChip(f.sure)),
-      el("p", { class: "tx" }, f.text),
+      el("p", { class: "tx" }, md(f.text)),
       el("div", { class: "sub mono" }, f.source),
       el("div", { class: "ag" }, whoChip(whoKind(f.by) || f.by), " " + when(f.at))))));
 }

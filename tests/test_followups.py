@@ -24,6 +24,13 @@ WHY = "The two piers have different gauges."
 THREAD = "1700.01"
 NAME = "slack:tides"
 SESSION = "0a1b2c3d-0000-4000-8000-00000000abcd"
+CLOSE_TEXT = "Close the round"
+STEP = "A step of the work is done."
+
+
+def tail(now: str) -> str:
+    """The end of every post: the state in italics and the signature, on one line."""
+    return f"\n_Now: {now}._ · Posted by EV {ev.version()}"
 
 
 class FollowCase(RunnerCase):
@@ -485,7 +492,7 @@ class ClaudeSession(FollowCase):
         second = self.ok("ev_status", item_id=made["item_id"], since=first["cursor"])
         self.assertEqual([(u["kind"], u["from"]) for u in second["updates"]],
                          [("question", "Agent"), ("ask", "Agent"), ("answered", "Page")])
-        self.assertEqual(second["updates"][-1]["text"], f"Ask {choice['id']} was answered on the page: Close.")
+        self.assertEqual(second["updates"][-1]["text"], f"Answered on the page: Close (Close the round). Ask {choice['id']}.")
         self.assertGreater(second["cursor"], first["cursor"])
         third = self.ok("ev_status", project="p1", since=second["cursor"])
         self.assertEqual((third["updates"], third["cursor"]), ([], second["cursor"]))
@@ -651,29 +658,29 @@ class FanOut(FollowCase):
         # Every turn writes a fresh status: a turn that crosses a second must not look stale (a timing flake).
         channel, fake = self.channel_project(script=[self.status_turn("waiting")] * 10)
         self.assertEqual(len(channel.sent), 2)
-        self.assertTrue(channel.sent[0][1].startswith(runner.FIRST_SEEN_OTHER + "\nNow: waits for acceptance.\n"))
-        self.assertEqual(channel.sent[1], (THREAD, f"Started in repo with a $5 budget. Project p1.\nNow: running.\n"
-                                                   f"Posted by EV {ev.version()}"))
+        self.assertTrue(channel.sent[0][1].startswith(runner.FIRST_SEEN_OTHER + "\n_Now: waits for acceptance._ · "))
+        self.assertEqual(channel.sent[1], (THREAD, "Started in repo with a $5 budget. Project p1." + tail("running")))
         ask = self.question()
         self.tick(fake, [channel])
         self.assertEqual(self.texts(channel)[2],
-                         f"Question {ask['id']}: {QUESTION}\nWhy: {WHY}\nReply in this thread.\n"
-                         f"Now: waits for a reply.\nPosted by EV {ev.version()}")
+                         f"**Question for you:** {QUESTION}\n_Why:_ {WHY}\nReply here. Question {ask['id']}."
+                         + tail("waits for a reply"))
         choice = self.pi_ask()
         self.tick(fake, [channel])
-        self.assertIn(f"Ask {choice['id']}", self.texts(channel)[3])
-        self.assertTrue(self.texts(channel)[3].endswith(f"Now: waits for a decision.\nPosted by EV {ev.version()}"))
+        self.assertIn(f"Ask {choice['id']}.", self.texts(channel)[3])
+        self.assertTrue(self.texts(channel)[3].endswith(tail("waits for a decision")))
         self.assertEqual(server.answer({"ask_id": ask["id"], "text": "The north pier."})[0], 200)
         self.assertEqual(items.add_finding("p1", "The tide is late.", "strong", "notes/findings.md:1", "pi")[0], 200)
         for _ in range(3):
             self.tick(fake, [channel])
         texts = self.texts(channel)
-        self.assertEqual(len(texts), 6, texts)
-        self.assertTrue(texts[4].startswith(f"Question {ask['id']} was answered on the page.\nNow: "))
-        self.assertTrue(texts[5].startswith("A finding was recorded (sure: strong).\nNow: "))
+        # A finding is not posted (only the close of a step or the project carries findings).
+        self.assertEqual(len(texts), 5, texts)
+        self.assertTrue(texts[4].startswith(f"Question {ask['id']} was answered on the page.\n_Now: "))
+        self.assertEqual([t for t in texts if "A finding was recorded" in t], [])
         for text in texts:
-            self.assertRegex(text, r"\nNow: (waits for acceptance|running|waits for a decision|waits for a reply|"
-                                   r"done|stopped)\.\nPosted by EV " + re.escape(ev.version()) + r"$")
+            self.assertRegex(text, r"\n_Now: (waits for acceptance|running|waits for a decision|waits for a reply|"
+                                   r"done|stopped)\._ · Posted by EV " + re.escape(ev.version()) + r"$")
             self.assertNotIn("The north pier.", text)
             self.assertNotIn("The tide is late.", text)
 
@@ -694,8 +701,8 @@ class FanOut(FollowCase):
         self.assertEqual([e["surface"] for e in items.events() if e["kind"] == "answered"], [items.AGENT, NAME])
         news = self.texts(channel)[sent:]
         self.assertEqual([t for t in news if "Reply in Slack" in t or own["text"] in t], [])
-        line = f"The agent recorded the owner's reply as the answer to ask {choice['id']}: Close."
-        self.assertEqual([t.splitlines()[0] for t in news if "recorded" in t], [line])
+        line = f"Recorded the owner's answer: Close ({CLOSE_TEXT}). Ask {choice['id']}."
+        self.assertEqual([t.splitlines()[0] for t in news if "Recorded" in t], [line])
         state = server.current_state("p1")
         self.assertIn(line, [e["text"] for e in state["events"]])
 
@@ -731,6 +738,9 @@ class FanOut(FollowCase):
         self.assertEqual(on.sent, [])
         self.assertEqual(items.add_finding("p1", "The tide is late.", "strong", "notes/findings.md:1", "pi")[0], 200)
         self.tick(fake, [on])
+        self.assertEqual(on.sent, [])
+        items.add_event("", "p1", "step", STEP, items.AGENT, "step:new")
+        self.tick(fake, [on])
         self.assertEqual(len(on.sent), 1)
 
     def test_a_new_item_gets_its_intake_ask_in_its_thread_once(self) -> None:
@@ -739,8 +749,7 @@ class FanOut(FollowCase):
         for _ in range(3):
             self.tick(fake, [channel])
         item = items.item_by_ref(NAME, THREAD)
-        self.assertEqual(channel.sent, [(THREAD, "\n".join([
-            runner.FIRST_SEEN_OTHER, "Now: waits for acceptance.", f"Posted by EV {ev.version()}"]))])
+        self.assertEqual(channel.sent, [(THREAD, runner.FIRST_SEEN_OTHER + tail("waits for acceptance"))])
         self.assertEqual(items.projects(), {})
         self.assertEqual(fake.calls, [])
         self.assertEqual([(e["kind"], e["surface"], e["ref"]) for e in items.events(item_id=item["id"])],
@@ -755,9 +764,8 @@ class FanOut(FollowCase):
         for _ in range(2):
             self.tick(fake, [channel])
         self.assertEqual(len(channel.sent), 2)
-        self.assertEqual(channel.sent[1], (THREAD, f"Question {ask['id']}: {QUESTION}\nWhy: {WHY}\n"
-                                                  f"Reply in this thread.\nNow: waits for acceptance.\n"
-                                                  f"Posted by EV {ev.version()}"))
+        self.assertEqual(channel.sent[1], (THREAD, f"**Question for you:** {QUESTION}\n_Why:_ {WHY}\n"
+                                                  f"Reply here. Question {ask['id']}." + tail("waits for acceptance")))
         self.assertEqual(self.kinds(item_id=item["id"]), ["ask", "question"])
 
     def test_posting_off_at_intake_and_turning_it_on_later_sends_no_old_ask(self) -> None:
@@ -782,7 +790,7 @@ class FanOut(FollowCase):
         self.assertEqual(server.answer({"ask_id": item["ask_id"], "key": "drop"})[0], 200)
         for _ in range(3):
             self.tick(fake, [channel])
-        self.assertEqual(self.texts(channel)[1:], [f"Dropped on the page.\nNow: stopped.\nPosted by EV {ev.version()}"])
+        self.assertEqual(self.texts(channel)[1:], ["Dropped on the page." + tail("stopped")])
         self.assertFalse(channel.post(item, "ask", "later", "More news."))
 
     def test_events_of_another_gates_item_are_not_posted_here(self) -> None:
@@ -808,7 +816,7 @@ class FanOut(FollowCase):
         self.assertEqual(len([c for c in fake.calls if c["purpose"].startswith("chat:")]), 2)
         self.assertEqual(len([e for e in items.events() if e["text"] == items.CHAT_MIRROR]), 4)
         news = self.texts(channel)[sent:]
-        self.assertEqual(news, [f"{items.CHAT_MIRROR}\nNow: waits for a decision.\nPosted by EV {ev.version()}"])
+        self.assertEqual(news, [items.CHAT_MIRROR + tail("waits for a decision")])
         with mock.patch.object(runner, "CHAT_MIRROR_SECONDS", 0):
             self.assertEqual(server.chat({"project": "p1", "text": "SECRET-PLAN three"})[0], 200)
             self.tick(fake, [channel])
@@ -825,13 +833,13 @@ class FanOut(FollowCase):
         channel.replies += [self.reply("How is span 1?")]
         for _ in range(2):
             self.tick(fake, [channel])
-        replies = [t for t in self.texts(channel) if t.startswith("Agent reply:")]
+        replies = [t for t in self.texts(channel) if t.startswith("**Agent:**")]
         self.assertEqual(len(replies), 1)
         self.assertIn("Span 1 is fine.", replies[0])
         self.assertEqual(server.chat({"project": "p1", "text": "A page question."})[0], 200)
         for _ in range(2):
             self.tick(fake, [channel])
-        self.assertEqual(len([t for t in self.texts(channel) if t.startswith("Agent reply:")]), 1)
+        self.assertEqual(len([t for t in self.texts(channel) if t.startswith("**Agent:**")]), 1)
         self.assertNotIn("PAGE-ONLY", "\n".join(self.texts(channel)))
 
 
@@ -855,15 +863,16 @@ class FindingsAtClose(FollowCase):
         self.tick(fake, [channel])
 
     def closes(self, channel: FakeChannel, start: str) -> list[str]:
-        return [t for t in self.texts(channel) if t.startswith(start)]
+        return [t for t in self.texts(channel) if t.startswith("**" + start)]
 
-    def test_a_finding_while_the_project_runs_posts_only_the_short_line(self) -> None:
+    def test_a_finding_while_the_project_runs_posts_nothing(self) -> None:
         channel, fake = self.channel_project()
+        before = len(channel.sent)
         self.find("The tide is late at the north pier.")
         self.tick(fake, [channel])
-        found = [t for t in self.texts(channel) if t.startswith("A finding was recorded")]
-        self.assertEqual(found, [f"A finding was recorded (sure: strong).\nNow: waits for a decision.\n"
-                                 f"Posted by EV {ev.version()}"])
+        self.assertEqual([t for t in self.texts(channel) if "finding" in t.lower()], [])
+        self.assertEqual([t for t in self.texts(channel)[before:] if "Decision needed" not in t], [])
+        self.assertNotIn("north pier", "\n".join(self.texts(channel)))
 
     def test_a_step_close_posts_the_claims_since_the_last_close_once(self) -> None:
         channel, fake = self.channel_project()
@@ -873,17 +882,16 @@ class FindingsAtClose(FollowCase):
         self.step(fake, channel, now + 10)
         for _ in range(2):
             self.tick(fake, [channel])
-        steps = self.closes(channel, "A loop step closed.")
+        steps = self.closes(channel, STEP)
         self.assertEqual(len(steps), 1)
         self.assertEqual(steps[0], "\n".join([
-            "A loop step closed.", "Findings:", "- The tide is late at the north pier. (sure: strong)",
-            "- The gauge reads 3 cm high. (sure: moderate)", "Now: waits for a decision.",
-            f"Posted by EV {ev.version()}"]))
+            f"**{STEP} What was found:**", "- The tide is late at the north pier. _(sure: strong)_",
+            "- The gauge reads 3 cm high. _(sure: moderate)_"]) + tail("waits for a decision"))
         self.find("Span 1 is within the limit.")
         self.step(fake, channel, now + 20)
-        steps = self.closes(channel, "A loop step closed.")
+        steps = self.closes(channel, STEP)
         self.assertEqual(len(steps), 2)
-        self.assertIn("- Span 1 is within the limit. (sure: strong)", steps[1])
+        self.assertIn("- Span 1 is within the limit. _(sure: strong)_", steps[1])
         self.assertNotIn("north pier", steps[1])
         for text in self.texts(channel):
             self.assertNotIn(self.SOURCE, text)
@@ -898,8 +906,8 @@ class FindingsAtClose(FollowCase):
         self.tick(fake, [channel])
         done = self.closes(channel, "The project is done.")
         self.assertEqual(len(done), 1)
-        self.assertTrue(done[0].startswith("The project is done.\nFindings:\n- Span 1 is within the limit. "
-                                           "(sure: strong)\nNow: "))
+        self.assertTrue(done[0].startswith("**The project is done. What was found:**\n- Span 1 is within the limit. "
+                                           "_(sure: strong)_\n_Now: "))
         self.assertNotIn("north pier", done[0])
 
     def test_a_stopped_project_posts_its_findings_like_done(self) -> None:
@@ -913,7 +921,7 @@ class FindingsAtClose(FollowCase):
             self.tick(fake, [channel])
         posts = self.closes(channel, "The project stopped.")
         self.assertEqual(len(posts), 1)
-        self.assertIn("\nFindings:\n- The tide is late at the north pier. (sure: strong)\nNow: stopped.", posts[0])
+        self.assertIn("What was found:**\n- The tide is late at the north pier. _(sure: strong)_\n_Now: stopped._", posts[0])
 
     def test_findings_that_do_not_fit_are_counted_and_none_is_cut(self) -> None:
         channel, fake = self.channel_project()
@@ -921,15 +929,15 @@ class FindingsAtClose(FollowCase):
         for claim in claims:
             self.find(claim)
         self.step(fake, channel, int(time.time()) + 10)
-        post = self.closes(channel, "A loop step closed.")[0]
+        post = self.closes(channel, STEP)[0]
         lines = post.splitlines()
         whole = [line for line in lines if line.startswith("- Claim")]
         self.assertGreater(len(whole), 0)
         self.assertLess(len(whole), 8)
-        self.assertEqual(whole, [f"- {c} (sure: strong)" for c in claims[:len(whole)]])
-        self.assertEqual(lines[-3], f"{8 - len(whole)} more on the page: http://127.0.0.1:{self.cfg['port']}/")
-        self.assertLessEqual(len(post), base.MAX_POST + len(f"\nPosted by EV {ev.version()}"))
-        self.assertTrue(lines[-2].startswith("Now: "))
+        self.assertEqual(whole, [f"- {c} _(sure: strong)_" for c in claims[:len(whole)]])
+        self.assertEqual(lines[-2], f"{8 - len(whole)} more on the page: http://127.0.0.1:{self.cfg['port']}/")
+        self.assertLessEqual(len(post), base.MAX_POST + len(f" · Posted by EV {ev.version()}") + len("\n_Now: waits for a decision._"))
+        self.assertTrue(lines[-1].startswith("_Now: "))
 
     def test_a_finding_from_before_the_upgrade_is_never_posted(self) -> None:
         channel, fake = self.channel_project()
@@ -938,6 +946,6 @@ class FindingsAtClose(FollowCase):
         items.add_event("", "p1", "finding", "A finding was recorded (sure: weak).", items.AGENT)
         self.find("A new claim.")
         self.step(fake, channel, int(time.time()) + 10)
-        post = self.closes(channel, "A loop step closed.")[0]
+        post = self.closes(channel, STEP)[0]
         self.assertNotIn("An old claim.", post)
-        self.assertIn("- A new claim. (sure: strong)", post)
+        self.assertIn("- A new claim. _(sure: strong)_", post)
