@@ -4,10 +4,12 @@ A refusal prints `Refused, nothing was written: <why>` to stderr. No command pri
 Every write goes through the row writers; this module builds no state path of its own.
 
 Owner commands: init, run, serve, start, stop, status, doctor, item add, ask add|withdraw|check,
-spend add|check, finding add, mcp (the MCP server over stdio; see ev/mcp.py). PI commands:
+spend add|check, finding add, ledger (the answered asks: pick vs answer, the owner's reason, the checkpoint
+review; read only), mcp (the MCP server over stdio; see ev/mcp.py). PI commands:
 pi ask|question|finding|note|spend|compact|title, and pi begin|answer (record the owner's thread reply as the
 agent read it; the only two a talk-mode agent may run), all checked against EV_PROJECT and EV_TOKEN; and pi guard
-(the PreToolUse hook; it needs no token).
+(the PreToolUse hook of a PI, a front desk (--desk), a checkpoint review (--checkpoint) or a Slack session;
+it needs no token).
 """
 import argparse
 import hmac
@@ -504,6 +506,17 @@ def cmd_mcp(args) -> int:
     return mcp.serve()
 
 
+def cmd_ledger(args) -> int:
+    """The rulings: one line per answered ask (or the rows as JSON), then the totals. Read only. A bad line of a
+    file it read goes to stderr and the exit code is 1."""
+    from ev import ledger
+    found, bad = ledger.build(args.project or "")
+    print(json.dumps(found, ensure_ascii=False, indent=2) if args.json else ledger.table(found))
+    for line in bad:
+        print(f"bad line: {line['file']} line {line['line']}: {line['why']}", file=sys.stderr)
+    return 1 if bad else 0
+
+
 # owner row commands
 
 def cmd_item_add(args) -> int:
@@ -941,6 +954,26 @@ def cmd_pi_guard(args) -> int:
         if message:
             print(message, file=sys.stderr)
         return guard_code
+    if getattr(args, "checkpoint", None) is not None:
+        try:
+            cfg = config.load()
+        except (ValueError, OSError):
+            cfg = config.DEFAULTS
+        from ev import checkpoint
+        try:
+            roots = checkpoint.guard_roots(args.checkpoint, cfg)
+        except Exception:
+            roots = None
+        blocked = cfg.get("blocked_parts") if isinstance(cfg.get("blocked_parts"), list) else []
+        blocked = blocked or config.DEFAULTS["blocked_parts"]
+        if roots is None:
+            refusal = lambda _data: "EV: no checkpoint review is running for this ask; refused."  # noqa: E731
+        else:
+            refusal = lambda data: guard.checkpoint_refusal(data, roots, blocked)  # noqa: E731
+        guard_code, message = guard.read_hook(sys.stdin.read(), refusal)
+        if message:
+            print(message, file=sys.stderr)
+        return guard_code
     if getattr(args, "slack_channel", None) is not None:
         guard_code, message = guard.slack_hook(sys.stdin.read(), list(args.slack_tool or []), args.slack_channel)
         if message:
@@ -992,6 +1025,10 @@ def _parser() -> argparse.ArgumentParser:
     sub.add_parser("doctor", help="check the setup").set_defaults(func=cmd_doctor)
 
     sub.add_parser("mcp", help="serve EV's tools to a Claude session over stdio (MCP)").set_defaults(func=cmd_mcp)
+    p = sub.add_parser("ledger", help="the answered asks: the owner's key against the picks, reasons, reviews")
+    p.add_argument("--project", default="", help="only this project")
+    p.add_argument("--json", action="store_true", help="print the rows as JSON")
+    p.set_defaults(func=cmd_ledger)
 
     item = sub.add_parser("item", help="items").add_subparsers(dest="action", required=True)
     p = item.add_parser("add", help="add a research item by hand")
@@ -1093,6 +1130,8 @@ def _parser() -> argparse.ArgumentParser:
                    help="a Slack one-shot session: only the --slack-tool tools, only on this channel")
     p.add_argument("--slack-tool", action="append", metavar="NAME", help="a tool the Slack session may call")
     p.add_argument("--desk", metavar="PROJECT", help="the front desk of a project: read only, in its folders")
+    p.add_argument("--checkpoint", metavar="ASK_ID",
+                   help="the checkpoint review of an ask: read only, in its snapshot and the experiment folder")
     p.set_defaults(func=cmd_pi_guard)
     dk = sub.add_parser("desk", help="the commands a front desk may run").add_subparsers(dest="action", required=True)
     p = dk.add_parser("forward", help="forward the owner's thread message to the PI")

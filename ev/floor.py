@@ -10,21 +10,17 @@ import copy
 import json
 from pathlib import Path
 
-from ev import asks, driver as driver_module, paths, rows, spend
+from ev import asks, driver as driver_module, items, paths, rows, spend
 
-PICK_NEED = ("ask_id", "at")
+PICK_NEED = items.PICK_NEED
 PICK_FIELDS = ("pick", "why", "would_change", "sure", "ask_instead")
 MAX_TEXT = 600
 PROMPT = Path(__file__).resolve().parent / "prompts" / "proxy.md"
 
 
 def picks() -> dict:
-    """{ask_id: the first pick row of that ask}."""
-    found, _bad = rows.read_rows(paths.picks(), PICK_NEED)
-    out: dict = {}
-    for row in found:
-        out.setdefault(row["ask_id"], row)
-    return out
+    """{ask_id: the first pick row of that ask} (items.picks, the one reader of picks.jsonl)."""
+    return items.picks()
 
 
 def _cost(choice: dict) -> float | None:

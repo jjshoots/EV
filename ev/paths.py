@@ -84,6 +84,16 @@ def picks() -> Path:
     return home() / "picks.jsonl"
 
 
+def checkpoints() -> Path:
+    """The checkpoint reviews: one row per ask (writer: checkpoint.run)."""
+    return home() / "checkpoints.jsonl"
+
+
+def checkpoint_dir(ask_id: str) -> Path:
+    """The snapshot folder of one ask's checkpoint review (writer: checkpoint.run; removed after its row)."""
+    return home() / "checkpoint" / safe_name(ask_id, "ask")
+
+
 def feedback() -> Path:
     return home() / "feedback.jsonl"
 

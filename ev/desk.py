@@ -15,7 +15,9 @@ records         EV's records of the project, built in code: question, title, sta
 thread          the recent thread history from EV's local records, bounded: the messages EV read (desk messages,
                 the owner's and collaborators' chat, feedback) and EV's own posts ("Agent reply", "Front desk").
 snapshot        writes the records, and copies of the PI's status.json, handoff.md and its other notes (*.md) in
-                the hand-off folder, into `desk/<project>/records/` (files 0600); the desk reads them there.
+                the hand-off folder, into `desk/<project>/records/` (files 0600); the desk reads them there. With
+                `folder` and `extra` (the checkpoint review), into that folder, plus each extra {name: data} as a
+                JSON file.
 prompt          the prompt of one message: the message in a fenced data block with its ref and whether the owner
                 or a collaborator wrote it, where to read, and EV's compact note when due.
 hint            the compact suggestion for the desk, as for the PI (section 15): the desk's last turn ended above
@@ -174,23 +176,29 @@ def records(project: str) -> dict:
     }
 
 
-def snapshot(project: str) -> Path:
-    """Write the records and copies of the PI's status and hand-off into the desk folder. Returns the folder."""
-    folder = paths.desk_dir(project) / "records"
-    folder.mkdir(parents=True, exist_ok=True)
-    for name in (paths.desk_dir(project), folder):
-        name.chmod(0o700)
-    target = folder / "records.json"
+def _private_json(target: Path, data) -> None:
+    """Write data as a JSON file, mode 0600 (a fresh file)."""
     target.unlink(missing_ok=True)
     paths.private(target)
-    target.write_text(json.dumps(records(project), ensure_ascii=False, indent=2), encoding="utf-8")
+    target.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+def snapshot(project: str, folder: Path | None = None, extra: dict | None = None) -> Path:
+    """Write the records and copies of the PI's status and hand-off, and each `extra` {file name: data} as JSON,
+    into a folder (0700, files 0600). Default: the desk folder's `records/`, and the desk folder comes back; with
+    `folder` (the checkpoint review's snapshot folder), the files go there and `folder` comes back."""
+    target_dir = Path(folder) if folder is not None else paths.desk_dir(project) / "records"
+    target_dir.mkdir(parents=True, exist_ok=True)
+    for name in ((paths.desk_dir(project), target_dir) if folder is None else (target_dir.parent, target_dir)):
+        name.chmod(0o700)
+    _private_json(target_dir / "records.json", records(project))
     for source in (paths.status(project), paths.handoff(project)):
-        copy = folder / source.name
+        copy = target_dir / source.name
         copy.unlink(missing_ok=True)
-        if source.is_file():
+        if source.is_file() and not source.is_symlink():  # never follow a link out of the hand-off folder
             paths.private(copy)
             shutil.copyfile(source, copy)
-    notes = folder / "notes"
+    notes = target_dir / "notes"
     shutil.rmtree(notes, ignore_errors=True)
     found = sorted(p for p in paths.handoff_dir(project).glob("*.md")
                    if p.name != paths.handoff(project).name and p.is_file() and not p.is_symlink()
@@ -200,7 +208,9 @@ def snapshot(project: str) -> Path:
         for source in found:
             paths.private(notes / source.name)
             shutil.copyfile(source, notes / source.name)
-    return paths.desk_dir(project)
+    for name, data in (extra or {}).items():
+        _private_json(target_dir / paths.safe_name(name, "extra"), data)
+    return paths.desk_dir(project) if folder is None else target_dir
 
 
 def _fence(text) -> str:

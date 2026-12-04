@@ -516,6 +516,8 @@ def slack_post_opts(cfg: dict, channel: str) -> SessionOpts:
 
 
 DESK_TOOLS = "Read,Glob,Grep,Bash"
+# The tools a locked read-only session (the front desk, the checkpoint review) never has.
+READ_ONLY_DISALLOWED = ("Edit", "Write", "NotebookEdit", "Agent", "WebFetch", "WebSearch", "Skill")
 DESK_COMMANDS = ("forward", "compact", "collaborator", "skip")
 
 
@@ -544,10 +546,27 @@ def desk_opts(cfg: dict, project_row: dict, folder: str = "") -> SessionOpts:
     env = {"EV_PROJECT": project, "EV_DESK_TOKEN": str(project_row.get("desk_token", "")), "EV_HOME": str(paths.home()),
            "PATH": str(bin_dir) + os.pathsep + os.environ.get("PATH", "")}
     return SessionOpts(model=cfg.get("front_desk_model", "sonnet"), permission_mode="dontAsk", allowed_tools=allowed,
-                       disallowed_tools=("Edit", "Write", "NotebookEdit", "Agent", "WebFetch", "WebSearch", "Skill"),
+                       disallowed_tools=READ_ONLY_DISALLOWED,
                        system_prompt_file=str(ev.root() / "ev" / "prompts" / "desk.md"),
                        add_dirs=(folder,) if folder else (), settings_json=json.dumps(settings), mcp="none", env=env,
                        tools=DESK_TOOLS)
+
+
+CHECKPOINT_TOOLS = "Read,Glob,Grep"
+
+
+def checkpoint_opts(cfg: dict, roots, ask_id: str) -> SessionOpts:
+    """The fixed checkpoint review set (design section 5.3, 10.1): Read, Glob and Grep only, on its roots (the
+    project's experiment folder and the ask's snapshot folder); a guard hook on every tool (`ev pi guard
+    --checkpoint <ask_id>`) allows paths only in those roots and refuses blocked parts; no Bash, Edit, Write, Agent,
+    web, MCP or skill. Model `checkpoint_model`. The frozen prompt is the turn's prompt, so no system prompt file."""
+    bin_dir = ev.root() / "bin"
+    command = shlex.quote(str(bin_dir / "ev")) + " pi guard --checkpoint " + shlex.quote(str(ask_id))
+    settings = {"hooks": {"PreToolUse": [{"matcher": "*", "hooks": _hook(command)}]}}
+    return SessionOpts(model=cfg.get("checkpoint_model", "opus"), permission_mode="dontAsk",
+                       allowed_tools=("Read", "Glob", "Grep"), disallowed_tools=READ_ONLY_DISALLOWED + ("Bash",),
+                       add_dirs=tuple(str(r) for r in roots if r), settings_json=json.dumps(settings), mcp="none",
+                       env={"EV_HOME": str(paths.home())}, tools=CHECKPOINT_TOOLS)
 
 
 def probe_opts(cfg: dict) -> SessionOpts:

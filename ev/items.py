@@ -58,7 +58,7 @@ MAX_FINDING = 600
 MAX_CHAT = 8000
 EVENT_NEED = ("id", "kind", "text", "surface", "at")
 EVENT_KINDS = ("accepted", "dropped", "question", "answered", "ask", "finding", "step", "chat", "stopped", "done",
-               "collaborator", "paused", "resumed")
+               "collaborator", "paused", "resumed", "checkpoint")
 MAX_EVENT_TEXT = 200
 MAX_NAME = 60
 PAGE = "page"
@@ -434,6 +434,28 @@ def add_finding(project: str, text: str, sure: str, source: str, by: str) -> tup
         add_event("", project, "finding", f"A finding was recorded (sure: {sure}).",
                   AGENT if row["by"] == "pi" else "cli", f"{FINDING_REF}{count + 1}")
         return 200, row
+
+
+PICK_NEED = ("ask_id", "at")
+CHECKPOINT_NEED = ("ask_id", "at")
+
+
+def _first_per_ask(path) -> dict:
+    """{ask_id: the first row of that ask} of a once-per-ask file."""
+    out: dict = {}
+    for row in rows.read_rows(path, PICK_NEED)[0]:
+        out.setdefault(row["ask_id"], row)
+    return out
+
+
+def picks() -> dict:
+    """{ask_id: the proxy's pick row}: the first row per ask (the floor writes one row per ask)."""
+    return _first_per_ask(paths.picks())
+
+
+def checkpoints() -> dict:
+    """{ask_id: the checkpoint review row}: the first row per ask (checkpoint.run writes one row per ask)."""
+    return _first_per_ask(paths.checkpoints())
 
 
 def findings() -> list:

@@ -4192,5 +4192,215 @@
     "file": "ev/live.py",
     "find": "if session is None or session.closing or pause.current() is not None:",
     "replace": "if session is None or session.closing:"
+  },
+  {
+    "test": "tests.test_p7_leaf.CheckpointConfig.test_refusals_name_the_field",
+    "file": "ev/config.py",
+    "find": "if not _strings(kinds) or any(k not in CHECKPOINT_KINDS for k in kinds):",
+    "replace": "if not _strings(kinds):"
+  },
+  {
+    "test": "tests.test_p7_leaf.CheckpointConfig.test_refusals_name_the_field",
+    "file": "ev/config.py",
+    "find": "str) or not cfg[\"checkpoint_model\"].strip():",
+    "replace": "str):"
+  },
+  {
+    "test": "tests.test_p7_leaf.CheckpointConfig.test_refusals_name_the_field",
+    "file": "ev/config.py",
+    "find": " <= cfg[\"checkpoint_max\"] <= MAX_CHECKPOINTS:",
+    "replace": " <= cfg[\"checkpoint_max\"]:"
+  },
+  {
+    "test": "tests.test_p7_leaf.CheckpointConfig.test_refusals_name_the_field",
+    "file": "ev/config.py",
+    "find": "if not _is_int(cfg.get(\"checkpoint_max\")) or not 1 <=",
+    "replace": "if not 1 <="
+  },
+  {
+    "test": "tests.test_checkpoint.Guard.test_outside_state_dir_and_blocked_are_refused",
+    "file": "ev/guard.py",
+    "find": "if _inside(target, [home]) and not _inside(target, [r for r in roots if _inside(r, [home])]):",
+    "replace": "if False:"
+  },
+  {
+    "test": "tests.test_checkpoint.Guard.test_outside_state_dir_and_blocked_are_refused",
+    "file": "ev/guard.py",
+    "find": "if _inside(target, [config_dir]):",
+    "replace": "if False:"
+  },
+  {
+    "test": "tests.test_checkpoint.Guard.test_outside_state_dir_and_blocked_are_refused",
+    "file": "ev/guard.py",
+    "find": "if any(target in inner.parents for inner in (home, config_dir)):",
+    "replace": "if False:"
+  },
+  {
+    "test": "tests.test_checkpoint.Guard.test_other_tools_are_refused",
+    "file": "ev/guard.py",
+    "find": "if name not in CHECKPOINT_TOOLS:",
+    "replace": "if False:"
+  },
+  {
+    "test": "tests.test_checkpoint.Due.test_not_due",
+    "file": "ev/checkpoint.py",
+    "find": "if ask.get(\"kind\") not in (cfg.get(\"checkpoint_kinds\") or []):",
+    "replace": "if False:"
+  },
+  {
+    "test": "tests.test_checkpoint.Due.test_not_due",
+    "file": "ev/checkpoint.py",
+    "find": "if ask.get(\"by\") == items.RUNNER or ask.get(\"id\") in done:",
+    "replace": "if ask.get(\"id\") in done:"
+  },
+  {
+    "test": "tests.test_checkpoint.Due.test_not_due",
+    "file": "ev/checkpoint.py",
+    "find": "if ask.get(\"by\") == items.RUNNER or ask.get(\"id\") in done:",
+    "replace": "if ask.get(\"by\") == items.RUNNER:"
+  },
+  {
+    "test": "tests.test_checkpoint.Due.test_not_due",
+    "file": "ev/checkpoint.py",
+    "find": "return at is not None and at >= since",
+    "replace": "return at is not None"
+  },
+  {
+    "test": "tests.test_checkpoint.Parse.test_errors_name_the_field",
+    "file": "ev/checkpoint.py",
+    "find": "if found.get(\"lens\") not in LENSES:",
+    "replace": "if False:"
+  },
+  {
+    "test": "tests.test_checkpoint.Parse.test_errors_name_the_field",
+    "file": "ev/checkpoint.py",
+    "find": "    if missing:\n",
+    "replace": "    if False:\n"
+  },
+  {
+    "test": "tests.test_checkpoint.Parse.test_text_that_is_only_a_link_is_refused",
+    "file": "ev/checkpoint.py",
+    "find": "    if not found:\n        return \"\", f\"{field}: empty",
+    "replace": "    if False:\n        return \"\", f\"{field}: empty"
+  },
+  {
+    "test": "tests.test_checkpoint.Parse.test_links_are_removed",
+    "file": "ev/checkpoint.py",
+    "find": "re.compile(r\"(?i)\\b[a-z][a-z0-9+.-]*://\\S+\"), ",
+    "replace": ""
+  },
+  {
+    "test": "tests.test_checkpoint.Parse.test_caps",
+    "file": "ev/checkpoint.py",
+    "find": "found[\"points\"][:MAX_POINTS]",
+    "replace": "found[\"points\"]"
+  },
+  {
+    "test": "tests.test_checkpoint.Parse.test_caps",
+    "file": "ev/checkpoint.py",
+    "find": "found[\"open\"][:MAX_OPEN]",
+    "replace": "found[\"open\"]"
+  },
+  {
+    "test": "tests.test_checkpoint.Parse.test_caps",
+    "file": "ev/checkpoint.py",
+    "find": "[:MAX_CITES]",
+    "replace": "[:99]"
+  },
+  {
+    "test": "tests.test_checkpoint.Parse.test_caps",
+    "file": "ev/checkpoint.py",
+    "find": "\" \".join(text.split())[:cap].strip()",
+    "replace": "\" \".join(text.split()).strip()"
+  },
+  {
+    "test": "tests.test_checkpoint.Run.test_once_per_ask_also_on_failure",
+    "file": "ev/checkpoint.py",
+    "find": "    if found is not None:\n        return found\n    if not _live(ask_id):",
+    "replace": "    if not _live(ask_id):"
+  },
+  {
+    "test": "tests.test_checkpoint.Post.test_a_review_without_points_has_no_event_and_no_post",
+    "file": "ev/checkpoint.py",
+    "find": "    if row[\"points\"]:\n        try:",
+    "replace": "    if True:\n        try:"
+  },
+  {
+    "test": "tests.test_checkpoint.Run.test_in_flight_cap",
+    "file": "ev/runner.py",
+    "find": "if busy >= room:",
+    "replace": "if False:"
+  },
+  {
+    "test": "tests.test_checkpoint.Post.test_a_review_without_points_has_no_event_and_no_post",
+    "file": "ev/runner.py",
+    "find": "None if ask is None or row is None or not row.get(\"points\") else",
+    "replace": "None if ask is None or row is None else"
+  },
+  {
+    "test": "tests.test_ledger.Build.test_a_thread_answer_takes_the_owners_words_not_the_agents_note",
+    "file": "ev/ledger.py",
+    "find": "reason = str((reply or {}).get(\"text\", \"\")).strip()",
+    "replace": "reason = str(end.get(\"reason\", \"\")).strip()"
+  },
+  {
+    "test": "tests.test_ledger.Build.test_a_review_with_points_and_an_error_or_with_no_points_is_not_shown",
+    "file": "ev/ledger.py",
+    "find": "out[\"shown\"] = bool(row.get(\"points\")) and not row.get(\"error\") and at",
+    "replace": "out[\"shown\"] = not row.get(\"error\") and at"
+  },
+  {
+    "test": "tests.test_ledger.Build.test_a_review_with_points_and_an_error_or_with_no_points_is_not_shown",
+    "file": "ev/ledger.py",
+    "find": "not row.get(\"error\") and at is not None",
+    "replace": "at is not None"
+  },
+  {
+    "test": "tests.test_ledger.Build.test_a_review_after_the_answer_or_with_an_error_is_not_shown",
+    "file": "ev/ledger.py",
+    "find": "and at < answered",
+    "replace": "and True"
+  },
+  {
+    "test": "tests.test_ledger.Build.test_agree_override_and_no_pick",
+    "file": "ev/ledger.py",
+    "find": "return None if not pick else key == pick",
+    "replace": "return key == pick"
+  },
+  {
+    "test": "tests.test_checkpoint.GuardCommand.test_unknown_ask_refuses_every_call",
+    "file": "ev/cli.py",
+    "find": "refusal = lambda _data: \"EV: no checkpoint review is running for this ask; refused.\"",
+    "replace": "refusal = lambda _data: \"\""
+  },
+  {
+    "test": "tests.test_checkpoint.ReviewFixes.test_no_link_or_mention_survives_cleaning",
+    "file": "ev/checkpoint.py",
+    "find": "    text = text.replace(\"<\", \"\").replace(\">\", \"\")",
+    "replace": "    pass"
+  },
+  {
+    "test": "tests.test_checkpoint.ReviewFixes.test_a_session_that_raises_still_writes_one_row",
+    "file": "ev/checkpoint.py",
+    "find": "            except Exception as failure:  # one row per ask also when the call raises, so it is never re-run\n                error = f\"turn: {type(failure).__name__}: {failure}\"",
+    "replace": "            except Exception:\n                raise"
+  },
+  {
+    "test": "tests.test_checkpoint.ReviewFixes.test_an_ask_that_ended_before_the_job_ran_gets_no_session",
+    "file": "ev/checkpoint.py",
+    "find": "    if not _live(ask_id):\n        return None",
+    "replace": "    if False:\n        return None"
+  },
+  {
+    "test": "tests.test_checkpoint.ReviewFixes.test_a_linked_handoff_is_not_copied",
+    "file": "ev/desk.py",
+    "find": "if source.is_file() and not source.is_symlink():",
+    "replace": "if source.is_file():"
+  },
+  {
+    "test": "tests.test_checkpoint.ReviewFixes.test_recover_removes_left_snapshot_folders",
+    "file": "ev/runner.py",
+    "find": "    checkpoint.clear_snapshots()",
+    "replace": "    pass"
   }
 ]

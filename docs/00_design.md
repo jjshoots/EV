@@ -566,3 +566,29 @@ Owner ruling (2026-12-03, "Fix 1"): handle the Claude usage limit. Evidence: at 
 **The pause.** `pause.json` in the state dir (`since`, `kind`, `error`, `until` or null, `next_probe`, `told`), so a restart keeps it. While it exists: both drivers refuse every turn but the probe (`paused: ...`, a refusal: no turn row, no ask; the live driver's steer writes nothing); the tick skips the decide, project and desk steps; ingest, replies, accept and the fan-out still run, so messages and page answers given during the pause are stored and delivered after. A turn that failed on the limit is not counted: `_Snapshot` drops such turns (no failure count, never a project's last turn, so no "writes no fresh status"); care drops them from its counts and does not stop on them; a desk turn on the limit leaves its message queued.
 
 **Lines and resume.** Each project that talks or runs gets one event `paused` per pause ("The Claude limit is reached. EV continues at <time>.", or "... EV continues when it resets; it checks every 10 minutes."), posted in its thread; `ev status` prints it and `/api/state` carries it in `runner.pause` (the page shows a chip). At `until` the pause ends by itself; with no `until`, one probe one-shot ("Reply with the word ok.", purpose `probe`, the proxy set) runs every `pause.PROBE_SECONDS` (600, an engine limit), and an ok probe ends it. On the end, each project told and still active gets one `resumed` event ("EV continues."). No ask is raised at any point. A resumed turn that fails on the limit again starts a new pause.
+
+## 23. Ledger, reason on override, advisory checkpoint review (2026-12-03, project p7)
+
+From project p3's proposal (changes C2, C3, C1; owner ruling p3-close-1 `close_redesign`). The full design, its
+review and the build brief are in the experiment folder `expts/e261203_rulings_review/docs/` (00, 01, 02).
+
+- **Ledger (C2)** `ev/ledger.py`, `ev ledger`: a read-only view, no state file. One row per answered decision ask
+  (not intake, not question, not withdrawn): agent pick, proxy pick, the pick the card showed, owner key, agree
+  flags (null with no pick), the owner's reason in the owner's own words (for `by: agent`, the text of the chat row
+  named by `reply_ref`; the agent's `--reason` is `agent_note`), and the checkpoint review with `shown` (points, no
+  error, written before the answer time; for `by: agent` the answer time is the reply's `sent_at`).
+  `server._answers` shares its join (`ledger.ended`).
+- **Reason on override (C3):** the page's reason label names the pick the card shows when the owner picks another
+  key. Optional for a planned ask, needed for an interrupt (unchanged rule).
+- **Checkpoint review (C1, advisory):** `ev/checkpoint.py`, state file `checkpoints.jsonl` (writer:
+  `checkpoint.run` only; one row per ask, also on failure; read by `items.checkpoints()`), event kind
+  `checkpoint` (writer: `checkpoint.run`). Due: kind in `checkpoint_kinds`, not raised by the runner, no row,
+  raised after the runner started. Session: `driver.checkpoint_opts`, Read/Glob/Grep on the experiment folder and
+  the snapshot folder `checkpoint/<ask_id>/` (writer `checkpoint.run`; removed after the row), guard
+  `ev pi guard --checkpoint <ask_id>` (`guard.checkpoint_refusal` on `guard.read_refusal`, which also refuses EV's
+  state dir and the CLI config dir). Page chat never enters the snapshot. Output parsed in code (lens on a closed
+  list, caps, links removed); no stance and no vote on the PI's choices. Posted once while the ask is live. Never
+  holds, ends or changes an ask. The prompt is frozen; `prompt_sha` on each row; scoring (later) uses only rows of
+  the frozen sha.
+- **Readers:** `items.picks()` is the one reader of `picks.jsonl` (first row per ask); the server's latest-row read
+  of picks is gone.
