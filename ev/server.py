@@ -24,7 +24,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path, PurePath
 from urllib.parse import parse_qs, urlsplit
 
-from ev import asks, config, items, paths, rows, spend, titles
+from ev import asks, config, items, pause, paths, rows, spend, titles
 
 MAX_BODY = 16 * 1024
 WEB = Path(__file__).resolve().parent / "web"
@@ -93,7 +93,8 @@ def session_ids() -> set[str]:
 
 
 def runner_state(cfg: dict) -> dict:
-    """The heartbeat's time and age; `off` when there is none or it is older than 3 ticks."""
+    """The heartbeat's time and age; `off` when there is none or it is older than 3 ticks; `pause`, the line of
+    the Claude limit pause (section 22), "" when EV is not paused."""
     tick = cfg.get("tick_seconds") or config.DEFAULTS["tick_seconds"]
     try:
         beat = rows.read_json(paths.heartbeat(), None)
@@ -102,8 +103,9 @@ def runner_state(cfg: dict) -> dict:
     at = beat.get("at") if isinstance(beat, dict) else None
     seconds = _seconds(at) if at is not None else None
     age = None if seconds is None else round(max(0.0, time.time() - seconds), 1)
+    held = pause.current()
     return {"at": at if seconds is not None else None, "age_seconds": age, "tick_seconds": tick,
-            "off": age is None or age > 3 * tick}
+            "off": age is None or age > 3 * tick, "pause": pause.line(held) if held else ""}
 
 
 def _answers(found: list[dict], decisions: list[dict], named: dict[str, str]) -> list[dict]:
@@ -190,7 +192,8 @@ def current_state(project: str = "") -> dict:
     sessions = session_ids()
     projects = [{"id": p["id"], "title": named[p["id"]], "item_id": p.get("item_id", ""),
                  "question": p.get("question", ""), "state": p.get("state", ""),
-                 "has_session": p.get("session_id") in sessions, "repo_name": repo_name(p.get("repo"))}
+                 "has_session": p.get("session_id") in sessions, "repo_name": repo_name(p.get("repo")),
+                 "collaborators": [{"id": c, "name": items.known_name(c)} for c in items.collaborators(p)]}
                 for p in project_rows.values()]
     chat: list = []
     events: list = []

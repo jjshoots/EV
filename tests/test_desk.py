@@ -287,7 +287,8 @@ class Options(DeskCase):
         opts = driver_module.desk_opts({**self.cfg, "front_desk_model": "sonnet"}, row, str(self.repo / "x"))
         self.assertEqual((opts.model, opts.tools, opts.mcp), ("sonnet", "Read,Glob,Grep,Bash", "none"))
         self.assertEqual(opts.allowed_tools, ("Read", "Glob", "Grep", "Bash(ev desk forward*)",
-                                              "Bash(ev desk compact*)"))
+                                              "Bash(ev desk compact*)", "Bash(ev desk collaborator*)",
+                                              "Bash(ev desk skip*)"))
         self.assertIn("Write", opts.disallowed_tools)
         self.assertIn("Agent", opts.disallowed_tools)
         self.assertEqual(opts.env["EV_DESK_TOKEN"], "dt")

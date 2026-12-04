@@ -698,25 +698,26 @@ def refusal(command: str, cwd: Path, deploy_commands: list[str] = ()) -> str:
         return f"EV: the guard failed ({type(error).__name__}), so the command is refused."
 
 
-TALK_COMMANDS = ("begin", "answer")
+TALK_COMMANDS = ("begin", "answer", "collaborator", "skip")
 TALK_TOOLS = ("Bash", "Read", "Glob", "Grep", "Skill")
 _TALK_UNSAFE = set(";&|()<>\n\r`$\\{}*?![]~#")
 
 
 def talk_refusal(command: str) -> str:
-    """Talk mode (before a project starts): the one allowed shape is `ev pi begin|answer <words>`, with no
+    """Talk mode (before a project starts): the one allowed shape is `ev pi begin|answer|collaborator|skip <words>`,
+    with no
     shell operator, expansion, redirect or glob anywhere in the text. "" when allowed, else the message."""
     text = str(command or "").strip()
     bad = sorted({c for c in text if c in _TALK_UNSAFE})
     if bad:
-        return ("EV: talk mode allows only `ev pi begin ...` or `ev pi answer ...`, with no shell characters "
+        return ("EV: talk mode allows only `ev pi begin|answer|collaborator|skip ...`, with no shell characters "
                 f"({' '.join(repr(c) for c in bad)}). The command is refused.")
     try:
         words = shlex.split(text)
     except ValueError:
         return "EV: talk mode could not read the command, so it is refused."
     if len(words) < 3 or words[0] != "ev" or words[1] != "pi" or words[2] not in TALK_COMMANDS:
-        return ("EV: talk mode allows only `ev pi begin ...` or `ev pi answer ...`: you can read the repos and "
+        return ("EV: talk mode allows only `ev pi begin|answer|collaborator|skip ...`: you can read the repos and "
                 "talk, not change anything. The command is refused.")
     return ""
 
@@ -748,7 +749,7 @@ def slack_hook(stdin_text: str, tools: list[str], channel: str) -> tuple[int, st
 
 def hook(stdin_text: str, deploy_commands: list[str] = (), talk: bool = False) -> tuple[int, str]:
     """(0, "") to allow the tool call, (2, message) to refuse it. Reads the PreToolUse JSON input. With `talk`,
-    any tool but Read, Glob, Grep and Skill is refused, and Bash only runs `ev pi begin|answer`."""
+    any tool but Read, Glob, Grep and Skill is refused, and Bash only runs `ev pi begin|answer|collaborator|skip`."""
     try:
         data = json.loads(stdin_text)
     except (ValueError, TypeError):
@@ -775,7 +776,7 @@ def hook(stdin_text: str, deploy_commands: list[str] = (), talk: bool = False) -
 
 
 DESK_TOOLS = ("Read", "Glob", "Grep", "Bash")
-DESK_COMMANDS = ("forward", "compact")
+DESK_COMMANDS = ("forward", "compact", "collaborator", "skip")
 MAX_WALK = 20000
 
 
@@ -821,7 +822,8 @@ def desk_refusal(data: dict, roots: list[Path], blocked: list[str]) -> str:
         except ValueError:
             words = []
         if bad or len(words) < 3 or words[:2] != ["ev", "desk"] or words[2] not in DESK_COMMANDS:
-            return "EV: the front desk may run only `ev desk forward --reply <ref>` or `ev desk compact`."
+            return ("EV: the front desk may run only `ev desk forward|skip --reply <ref>`, "
+                    "`ev desk collaborator add|remove <user id> --reply <ref>` or `ev desk compact`.")
         return ""
     roots = [Path(r).resolve() for r in roots if r]
     blocked_set = {str(b) for b in blocked or () if b}
@@ -865,11 +867,11 @@ def desk_hook(stdin_text: str, roots: list[Path], blocked: list[str]) -> tuple[i
     try:
         data = json.loads(stdin_text)
     except (ValueError, TypeError):
-        return 2, "EV: the hook input is not JSON, so the call is refused."
+        return 2, "EV: the hook input is not JSON; the front desk call is refused."
     try:
         if not isinstance(data, dict):
             return 2, "EV: the hook input is not a JSON object, so the call is refused."
         message = desk_refusal(data, roots, blocked)
-        return (2, message) if message else (0, "")
+        return (0, "") if not message else (2, message)
     except Exception as error:
         return 2, f"EV: the guard failed ({type(error).__name__}), so the call is refused."

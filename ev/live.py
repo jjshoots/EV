@@ -37,7 +37,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Callable
 
-from ev import config, paths, rows
+from ev import config, pause, paths, rows
 from ev.driver import ClaudeCliDriver, SessionOpts, Turn, _refused, _Stream, end_turn, kill_group, option_args, \
     stream_turn
 
@@ -370,7 +370,9 @@ class LiveDriver(ClaudeCliDriver):
               resume: bool) -> Turn:
         """Write one turn line to the project's live session and wait for the result of the turn that took it in.
         Refused (no row): a cwd outside the configured repos, a session lock held elsewhere, a turn line that
-        still waits."""
+        still waits, and every turn while EV is paused on the Claude limit (section 22)."""
+        if pause.current() is not None:
+            return _refused(session_id, pause.REFUSED)
         if config.repo_of(self.cfg, cwd) is None:
             return _refused(session_id, f"cwd: {cwd} is not inside a configured repo")
         try:
@@ -398,9 +400,9 @@ class LiveDriver(ClaudeCliDriver):
         """Write a line to the project's live session without waiting: it reaches the agent at its next tool
         round, or starts a turn when it is idle. `on_finish(turn, opened)` runs when the turn that took it in ends
         (`opened`: the line started that turn). False when there is no live session, it is closing, or a line with
-        one of these keys was already written to this process."""
+        one of these keys was already written to this process, or EV is paused on the Claude limit."""
         session = self.session(project)
-        if session is None or session.closing:
+        if session is None or session.closing or pause.current() is not None:
             return False
         with session.lock:
             if any(key in session.keys for key in keys):

@@ -26,7 +26,7 @@ from pathlib import Path
 
 import ev
 
-from ev import asks, care, config, desk, driver, guard, items, paths, rows, server, spend, titles
+from ev import asks, care, config, desk, driver, guard, items, pause, paths, rows, server, spend, titles
 from ev.channels import slack as slack_channel
 from ev.channels import slack_api
 
@@ -350,6 +350,9 @@ def cmd_status(args) -> int:
         print("runner: off")
     else:
         print(f"runner: on, heartbeat {beat['age_seconds']:g}s ago")
+    held = pause.current()
+    if held:
+        print(f"paused: {pause.line(held)}")
     serve_pid = recorded_pid("serve")
     print(f"server: on (pid {serve_pid})" if serve_pid and is_ours(serve_pid) else "server: off")
     found, decisions, bad = rows.read_all()
@@ -362,6 +365,10 @@ def cmd_status(args) -> int:
         print(f"asks: {len(live)} live ({levels.get('planned', 0)} planned, {levels.get('interrupt', 0)} interrupt)")
     states = Counter(p.get("state", "") for p in items.projects().values())
     print("projects: " + (", ".join(f"{n} {s}" for s, n in sorted(states.items())) or "none"))
+    for row in items.projects().values():
+        if items.collaborators(row) and row.get("state") not in items.CLOSED:
+            print(f"collaborators of {row['id']}: " + ", ".join(
+                f"{items.known_name(c) or c} ({c})" for c in items.collaborators(row)))
     print(f"live turns: {len(driver.live_turns())}")
     spend_rows, bad_spend = rows.read_rows(paths.spend(), spend.SPEND_NEED)
     if bad_spend:
@@ -581,7 +588,8 @@ def _pi_row(talk: bool = False) -> dict:
         raise Refused("EV_PROJECT, EV_TOKEN: missing or not the token of this project; only a PI that EV runs "
                       "may use ev pi")
     if pi_row.get("state") == items.TALK and not talk:
-        raise Refused("talk mode: nothing has started; only ev pi begin and ev pi answer work before the start")
+        raise Refused("talk mode: nothing has started; only ev pi begin, answer, collaborator and skip work before "
+                      "the start")
     return pi_row
 
 
@@ -665,17 +673,32 @@ def _title(text) -> str:
     return title
 
 
-def _owner_reply(row: dict, ref: str, ask: dict) -> dict:
+# The asks a collaborator's reply may answer (design section 21): the PI's direction asks and its follow-up
+# questions. Every other kind (intake, budget, stopped, close, approve, demo, care) stays the owner's.
+COLLABORATOR_KINDS = ("direction", asks.QUESTION)
+
+
+def _owner_reply(row: dict, ref: str, ask: dict, collaborator_ok: bool = False) -> dict:
     """The owner's thread reply `ref` of this project, as EV stored it. Else Refused. The reply must be one EV
     read in this request's thread from the gate's owner (only those become owner chat rows with a ref), and,
     for an ask other than the intake ask, written after the ask was raised (`sent_at`, the channel's time of
-    the reply, else the time EV stored it)."""
+    the reply, else the time EV stored it). With `collaborator_ok`, a reply of a current collaborator of the
+    project counts too (section 21); otherwise a collaborator's reply is refused with who can do it."""
     ref = str(ref or "").strip()
-    found = [m for m in items.chat(row["id"]) if ref and m.get("from") == "owner" and m.get("ref") == ref
+    found = [m for m in items.chat(row["id"]) if ref and m.get("from") in items.STEER_FROM and m.get("ref") == ref
              and m.get("via") == row.get("gate")]
     if not ref or not found or not row.get("gate"):
         raise Refused(f"--reply: {ref!r} is not a reply of the owner in this request's thread that EV has read")
     reply = found[-1]
+    if reply.get("from") == "collaborator":
+        if reply.get("author_id") not in items.collaborators(row):
+            raise Refused(f"--reply: {ref} is from {items.person_name(reply.get('author'))}, who is no longer a "
+                          "collaborator of this project")
+        if not collaborator_ok:
+            what = ask.get("kind") if ask.get("kind") != asks.INTAKE else "start or drop"
+            raise Refused(f"--reply: {ref} is from the collaborator {items.person_name(reply.get('author'))}; only "
+                          f"the owner can answer a {what} ask (the start, budget, continue, close and stop are the "
+                          "owner's). Tell them so in your reply.")
     if ask.get("kind") != asks.INTAKE:
         when = reply.get("sent_at") if isinstance(reply.get("sent_at"), (int, float)) else rows.epoch(reply.get("at"))
         if when < rows.epoch(ask.get("at")):
@@ -749,7 +772,7 @@ def cmd_pi_answer(args) -> int:
         raise Refused(f"--ask: {ask['id']} is not an ask of this project")
     if args.budget is not None and ask.get("kind") != "budget":
         raise Refused("--budget: only the answer to a budget ask grants budget")
-    reply = _owner_reply(row, args.reply, ask)
+    reply = _owner_reply(row, args.reply, ask, collaborator_ok=ask.get("kind") in COLLABORATOR_KINDS)
     question = ask.get("kind") == asks.QUESTION
     if question and args.key:
         raise Refused("--key: a question takes no key; its answer is the reply's own text")
@@ -782,12 +805,65 @@ def cmd_pi_reply(args) -> int:
     if not text:
         raise Refused("--text: an answer needs a text")
     message = next((m for m in items.chat(row["id"]) if m["id"] == str(args.chat or "").strip()), None)
-    if message is None or message.get("from") != "owner":
-        raise Refused(f"--chat: {args.chat!r} is not a message of the owner to this project")
+    if message is None or message.get("from") not in items.STEER_FROM:
+        raise Refused(f"--chat: {args.chat!r} is not a message of the owner or a collaborator to this project")
     if message.get("state") == "answered":
         raise Refused(f"--chat: {message['id']} is already answered")
     items.answer_chat(row["id"], [message["id"]], text[:items.MAX_CHAT])
     print(f"Answer recorded for {message['id']}; EV posts it where the message came from. Go on with the work.")
+    return 0
+
+
+def _collaborator(row: dict, args) -> int:
+    """Add or remove a collaborator as the effect of the thread message `--reply` (items.change_collaborator holds
+    every check: only the owner's message, or for an add a collaborator's, that mentions the person)."""
+    status, body = items.change_collaborator(row["id"], args.change, args.user, args.reply)
+    if status != 200:
+        raise Refused(_why(body))
+    if body["changed"]:
+        print(f"Recorded. EV posts in the thread: {body['line']}")
+    else:
+        print(f"Nothing changed: {args.user} {'is already' if args.change == 'add' else 'is not'} a collaborator.")
+    return 0
+
+
+def cmd_pi_collaborator(args) -> int:
+    """The talk agent or the PI records that the owner (or, for an add, a collaborator) named a collaborator."""
+    return _collaborator(_pi_row(talk=True), args)
+
+
+def cmd_desk_collaborator(args) -> int:
+    """The front desk records that the owner (or, for an add, a collaborator) named a collaborator."""
+    return _collaborator(_desk_row(), args)
+
+
+def cmd_pi_skip(args) -> int:
+    """The agent reads a thread message as meant for another person: it is marked answered with no reply, so EV
+    posts nothing for it (section 21)."""
+    row = _pi_row(talk=True)
+    ref = str(args.reply or "").strip()
+    message = next((m for m in items.chat(row["id"]) if ref and m.get("ref") == ref
+                    and m.get("from") in items.STEER_FROM), None)
+    if message is None:
+        raise Refused(f"--reply: {ref!r} is not a thread message to this project that EV has read")
+    if message.get("state") == "answered":
+        raise Refused(f"--reply: {ref} is already answered")
+    items.set_chat(row["id"], message["id"], "answered")
+    print("Skipped: EV posts nothing for that message.")
+    return 0
+
+
+def cmd_desk_skip(args) -> int:
+    """The front desk reads a thread message as meant for another person: it is `skipped`, EV posts nothing."""
+    row = _desk_row()
+    ref = str(args.reply or "").strip()
+    message = next((m for m in items.desk(row["id"]) if ref and m.get("ref") == ref), None)
+    if message is None:
+        raise Refused(f"--reply: {ref!r} is not a message in this project's thread that EV has read")
+    if message.get("state") != "queued":
+        raise Refused(f"--reply: {ref} is already {message.get('state')}")
+    items.set_desk(row["id"], message["id"], "skipped")
+    print("Skipped: EV posts nothing for that message. End with one short line.")
     return 0
 
 
@@ -1000,6 +1076,14 @@ def _parser() -> argparse.ArgumentParser:
     p.set_defaults(func=cmd_pi_reply)
     pi.add_parser("compact", help="ask EV to compact this session after the turn (hand-off written first)"
                   ).set_defaults(func=cmd_pi_compact)
+    p = pi.add_parser("collaborator", help="add or remove a collaborator, as the owner's thread message says")
+    p.add_argument("change", choices=("add", "remove"))
+    p.add_argument("user", metavar="USER_ID", help="the Slack user id from the mention <@U...>")
+    p.add_argument("--reply", required=True, metavar="REF", help="the thread message that says so")
+    p.set_defaults(func=cmd_pi_collaborator)
+    p = pi.add_parser("skip", help="post nothing for a thread message that is for another person")
+    p.add_argument("--reply", required=True, metavar="REF")
+    p.set_defaults(func=cmd_pi_skip)
     p = pi.add_parser("title", help="set the project's short title")
     p.add_argument("--text", required=True)
     p.set_defaults(func=cmd_pi_title)
@@ -1016,6 +1100,14 @@ def _parser() -> argparse.ArgumentParser:
     p.set_defaults(func=cmd_desk_forward)
     dk.add_parser("compact", help="ask EV to compact the desk's session after this message"
                   ).set_defaults(func=cmd_desk_compact)
+    p = dk.add_parser("collaborator", help="add or remove a collaborator, as the owner's thread message says")
+    p.add_argument("change", choices=("add", "remove"))
+    p.add_argument("user", metavar="USER_ID")
+    p.add_argument("--reply", required=True, metavar="REF")
+    p.set_defaults(func=cmd_desk_collaborator)
+    p = dk.add_parser("skip", help="post nothing for a thread message that is for another person")
+    p.add_argument("--reply", required=True, metavar="REF")
+    p.set_defaults(func=cmd_desk_skip)
     return parser
 
 

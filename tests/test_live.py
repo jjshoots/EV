@@ -243,7 +243,7 @@ class Runner(LiveCase):
         purposes = [t["purpose"] for t in driver_module.turns().values()]
         self.assertIn(f"chat:{message['id']}", purposes)
         self.assertEqual([m["text"] for m in items.chat("p1") if m["from"] == "pi"],
-                         ["reply to: The owner wrote to you. The messages are"])
+                         ["reply to: The owner or a collaborator wrote to you"])
 
     def test_a_0_4_0_project_resumes_its_session_in_a_live_process(self) -> None:
         self.accept_item()

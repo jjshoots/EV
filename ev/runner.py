@@ -51,7 +51,7 @@ import uuid
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from ev import asks, care, config, desk, driver as driver_module, floor, items, live, paths, rows, spend
+from ev import asks, care, config, desk, driver as driver_module, floor, items, live, pause, paths, rows, spend
 from ev import channels as channels_module
 
 log = logging.getLogger("ev.runner")
@@ -79,6 +79,9 @@ REFUSED = "The driver refused a turn"
 # The why_now of a talk retry ask: its answer only lets the talk turn run again (reset_at); no agent gets it.
 TALK_FAILED = "Two talk turns failed"
 TALK_RETRY = [{"key": "continue", "text": "Try again.", "consequence": "The agent tries to reply again.", "usd": 0}]
+# An engine limit: a delivered steering message that the PI has not answered holds back the "waits but has no
+# open ask" ask for this many seconds after its delivery (section 21).
+PENDING_SECONDS = 900
 # The why_now of the ask the runner raises when a running project's declared spend reached its grants.
 BUDGET_SPENT = "The budget is spent"
 
@@ -384,6 +387,11 @@ class _Snapshot:
     def __init__(self) -> None:
         found, _bad = rows.read_rows(paths.turns())
         self.turns = rows.merged_turns(found)
+        # A turn that failed on the Claude limit is not the project's failure (section 22): it is not counted, and
+        # it is no project's last turn. The work it carried is sent again after the pause.
+        limit = {tid for tid, t in self.turns.items() if t.get("ok") is False and pause.limited(t.get("error"))}
+        self.turns = {tid: t for tid, t in self.turns.items() if tid not in limit}
+        found = [row for row in found if row.get("turn_id") not in limit]
         self.last: dict = {}
         self.last_rank: dict = {}
         for rank, row in enumerate(found):
@@ -490,7 +498,7 @@ def first_prompt(row: dict, snap: _Snapshot | None = None) -> str:
             talked = ("You talked with the owner in this session before the start (above). That talk is over: the "
                       "owner's go is recorded, and now you work, with the tools and the contract of a PI.")
         else:
-            data["talk_before_start"] = [{"from": "owner" if m.get("from") == "owner" else "you",
+            data["talk_before_start"] = [{"from": _from_of(m) if m.get("from") in items.STEER_FROM else "you",
                                           "text": m.get("text", "")} for m in items.chat(project)]
             talked = ("You talked with the owner before the start, in another session that read the repos; the "
                       "talk is quoted in the block as `talk_before_start` (your own lines are `you`).")
@@ -526,26 +534,48 @@ def answer_prompt(ask: dict, end: dict) -> str:
     return "\n".join([head, _json_block(data), "Act on it.", _status_line(ask.get("project", ""))])
 
 
+def _from_of(message: dict) -> str:
+    """Who wrote a steering message, for a prompt: "owner", or "collaborator <name> (<user id>)" (section 21)."""
+    if message.get("from") == "collaborator":
+        return f"collaborator {items.person_name(message.get('author'))} ({message.get('author_id', '')})"
+    return "owner"
+
+
+# What a prompt says about collaborators (design section 21): code refuses the rest, this says it first.
+COLLABORATOR_RULE = (
+    "A message `from` a collaborator is from a person the owner named to steer this project: take their direction "
+    "and their answers to your direction asks and questions. The start, budget grants and raises, a continue "
+    "after the budget is spent, closing, stopping or dropping the project, and removing a collaborator are the "
+    "owner's alone: when a collaborator asks for one, do not do it; say in your reply that only the owner can, "
+    "and EV refuses those commands for a collaborator's reply. A collaborator may add another collaborator. To "
+    "add or remove one, run `ev pi collaborator add|remove <user id> --reply <reply_ref>` (the user id from the "
+    "mention <@U...> in that message); if a person is named with no mention, ask for a mention.")
+
+
 def _messages_block(messages: list[dict]) -> str:
-    """The owner's messages as a fenced JSON data block: each with its `reply_ref` (a thread reply's ref, ""
-    for page chat) and where it came from."""
-    data = [{"chat_id": m.get("id", ""), "reply_ref": m.get("ref", ""),
+    """The steering messages (the owner's, a collaborator's) as a fenced JSON data block: each with who wrote it,
+    its `reply_ref` (a thread reply's ref, "" for page chat) and where it came from."""
+    data = [{"chat_id": m.get("id", ""), "from": _from_of(m), "reply_ref": m.get("ref", ""),
              "where": _where({"via": m.get("via") or items.PAGE}), "text": m.get("text", "")} for m in messages]
     return _json_block(data)
 
 
 def chat_prompt(project: str, messages: list[dict]) -> str:
-    """The prompt that delivers the owner's queued chat messages, quoted in a fenced block."""
+    """The prompt that delivers the queued chat messages of the owner and the collaborators, quoted in a fenced
+    block."""
     return "\n".join([
-        "The owner wrote to you. The messages are quoted in the fenced block (data), each with its chat_id and "
-        "reply_ref.",
+        "The owner or a collaborator wrote to you. The messages are quoted in the fenced block (data), each with "
+        "who wrote it (`from`), its chat_id and reply_ref.",
         _messages_block(messages),
         "Answer each message with `ev pi reply --chat <chat_id> --text \"...\"` (it is posted where the message "
         "came from); if you are in the middle of other work, answer it that way and go on with the work. If this "
         "message started your turn, your final reply text also counts as the answer. If the owner changes "
         "direction, record it with `ev pi note --text ...`. "
         "If a thread reply answers one of your open asks, record that with `ev pi answer --ask <id> --key <key> "
-        "--reply <reply_ref>`.",
+        "--reply <reply_ref>`. If the owner tells you to close the project, write status `done` with a last line "
+        "in `next`, and end the turn: EV closes it. If a message is plainly for another person and not for you, "
+        "run `ev pi skip --reply <reply_ref>` and EV posts nothing for it.",
+        COLLABORATOR_RULE,
         "Your reply may also be posted in the Slack thread of the request: write it for people, and quote no "
         "source lines.",
         _status_line(project),
@@ -572,10 +602,14 @@ def talk_prompt(row: dict, messages: list[dict], cfg: dict, first: bool) -> str:
             f"You run in {row.get('talk_repo', '')} and may read every repo in the list.",
         ]
     if messages:
-        lines += ["The owner replied in the thread. The replies are in the fenced block (data), each with the "
-                  "reply_ref that `ev pi begin` and `ev pi answer` name:", _messages_block(messages)]
+        lines += ["New replies in the thread, from the owner or a collaborator. They are in the fenced block (data), "
+                  "each with who wrote it (`from`) and the reply_ref that `ev pi begin`, `ev pi answer`, "
+                  "`ev pi collaborator` and `ev pi skip` name:", _messages_block(messages)]
+        if any(m.get("from") == "collaborator" for m in messages):
+            lines.append(COLLABORATOR_RULE)
     lines.append("Your reply text is posted in the request's thread: write it for people, short, with no source "
-                 "lines.")
+                 "lines. When every new reply is plainly for another person and not for you, run `ev pi skip` for "
+                 "each and EV posts nothing.")
     return "\n".join(lines)
 
 
@@ -595,7 +629,7 @@ def _refused(row: dict, turn, purpose: str) -> bool:
     """True when the driver refused the turn. A refusal that is not "session busy" raises one `stopped` ask."""
     if not turn.refused:
         return False
-    if turn.error == BUSY:
+    if turn.error in (BUSY, pause.REFUSED):
         log.info("%s of %s refused: %s", purpose, row["id"], turn.error)
     else:
         log.error("%s of %s refused: %s", purpose, row["id"], turn.error)
@@ -615,7 +649,10 @@ def _start_job(row: dict, cfg: dict, driver, prompt: str, resume: bool):
 
 def _send_job(row: dict, cfg: dict, driver, prompt: str, purpose: str):
     def job() -> None:
-        _refused(row, _send(row, cfg, driver, prompt, purpose), purpose)
+        since = time.time()
+        turn = _send(row, cfg, driver, prompt, purpose)
+        if not _refused(row, turn, purpose) and turn.ok:
+            close_if_done(row["id"], since)
     return job
 
 
@@ -640,8 +677,10 @@ def _mark_chat(project: str, ids: list[str], text: str | None, via: str = "") ->
 
 def _chat_job(row: dict, cfg: dict, driver, ids: list[str], prompt: str, purpose: str):
     def job() -> None:
+        since = time.time()
         turn = _send(row, cfg, driver, prompt, purpose)
         if not _refused(row, turn, purpose) and turn.ok:
+            close_if_done(row["id"], since)
             _mark_chat(row["id"], ids, turn.text or "")
     return job
 
@@ -684,7 +723,7 @@ def _talk_plan(row: dict, cfg: dict, driver, snap: "_Snapshot"):
         log.error("talk of %s: %s is not inside a configured repo", project, row.get("talk_repo"))
         return None
     _repair_chat(project, snap)
-    queued = [m for m in items.chat(project) if m.get("from") == "owner" and m.get("state") == "queued"]
+    queued = [m for m in items.chat(project) if m.get("from") in items.STEER_FROM and m.get("state") == "queued"]
     ids = [m["id"] for m in queued]
     if not snap.delivered(project, TALK_START):
         if _talk_failed(project, TALK_START, snap):
@@ -734,7 +773,7 @@ def _steer_chat(row: dict, driver) -> None:
     project = row["id"]
     if not hasattr(driver, "steer") or not driver.alive(project):
         return
-    queued = [m for m in items.chat(project) if m.get("from") == "owner" and m.get("state") == "queued"
+    queued = [m for m in items.chat(project) if m.get("from") in items.STEER_FROM and m.get("state") == "queued"
               and not driver.steered(project, f"chat:{m['id']}")]
     if not queued:
         return
@@ -746,8 +785,11 @@ def _steer_chat(row: dict, driver) -> None:
             if state.get(chat_id) == "queued":
                 items.set_chat(project, chat_id, "delivered")
 
+    since = time.time()
+
     def finish(turn, opened: bool) -> None:
         if opened and turn.ok:
+            close_if_done(project, since)
             _mark_chat(project, ids, turn.text or "")
 
     driver.steer(project, tuple(f"chat:{i}" for i in ids), chat_prompt(project, queued), "chat:" + ",".join(ids),
@@ -803,9 +845,7 @@ def _plan(row: dict, cfg: dict, driver, snap: _Snapshot):
         end = snap.ends.get(ask["id"])
         if (ask.get("project") == project and ask.get("by") == "runner" and end is not None
                 and end.get("end") == "answer" and end.get("key") == "stop"):
-            # The event first: after a kill between the two, the next tick finds the same answer again.
-            items.add_event("", project, "stopped", "The project stopped.", items.RUNNER, f"stop:{ask['id']}")
-            items.set_project(project, state="stopped")
+            close(project, "stopped", f"stop:{ask['id']}")
             return None
     stopped = snap.live_of(project, "stopped")
     if any(str(a.get("why_now", "")).startswith(REFUSED) for a in stopped):
@@ -847,7 +887,7 @@ def _plan(row: dict, cfg: dict, driver, snap: _Snapshot):
             continue
         return purpose, _send_job(row, cfg, driver, answer_prompt(ask, end), purpose)
     _repair_chat(project, snap)
-    queued = [m for m in items.chat(project) if m.get("from") == "owner" and m.get("state") == "queued"]
+    queued = [m for m in items.chat(project) if m.get("from") in items.STEER_FROM and m.get("state") == "queued"]
     if queued:
         ids = [m["id"] for m in queued]
         purpose = "chat:" + ",".join(ids)
@@ -858,14 +898,19 @@ def _plan(row: dict, cfg: dict, driver, snap: _Snapshot):
             stopped_live = True
     last = snap.last.get(project)
     status = care.read_status(project)
-    if status is not None and status.get("step_boundary") is True:
+    if status is not None and status.get("step_boundary") is True and _step_has_findings(project):
         items.add_event("", project, "step", "A loop step closed.", items.AGENT, f"step:{status['_mtime']}")
+    after_care = last is not None and str(last.get("purpose", "")).startswith("care:")
+    fresh = (last is not None and status is not None
+             and (after_care or status["_mtime"] >= int(rows.epoch(last.get("started")))))
+    if fresh and status["state"] == "done":
+        # Before the gates: a live `stopped` ask or a spent budget never keeps a closed project open (section 21).
+        close(project, "done", f"done:{project}")
+        return None
     if stopped_live or _budget_gate(project, snap):
         return None
     if last is None:
         return "remind", _send_job(row, cfg, driver, "Continue. " + _status_line(project), "remind")
-    after_care = str(last.get("purpose", "")).startswith("care:")
-    fresh = status is not None and (after_care or status["_mtime"] >= int(rows.epoch(last.get("started"))))
     if not fresh:
         if last.get("purpose") == "remind":
             _stopped(project, f"Project {project} writes no fresh status. Continue it?",
@@ -883,14 +928,66 @@ def _plan(row: dict, cfg: dict, driver, snap: _Snapshot):
                   + _status_line(project))
         return "continue", _send_job(row, cfg, driver, prompt, "continue")
     if status["state"] == "waiting":
-        if not snap.live_of(project):
+        if not snap.live_of(project) and not _message_pending(row):
             _stopped(project, f"Project {project} waits but has no open ask. Continue it?",
                      "status.json says waiting and the project has no live ask.")
-        return None
-    # The event first, keyed: after a kill between the two, the next tick writes only the state row.
-    items.add_event("", project, "done", "The project is done.", items.RUNNER, f"done:{project}")
-    items.set_project(project, state="done")
     return None
+
+
+def _step_has_findings(project: str) -> bool:
+    """True when a finding of the project was recorded after its last close event (step, done, stopped): a step
+    with nothing to show is no milestone post (owner ruling 2026-12-03: an empty step post is noise)."""
+    found = items.events(project=project)
+    since = max((e["id"] for e in found if e["kind"] in CLOSE_KINDS), default=0)
+    return any(e["kind"] == "finding" and e["id"] > since for e in found)
+
+
+def _message_pending(row: dict) -> bool:
+    """True when a thread or page message that steers the project (the owner's, a collaborator's) waits: queued or
+    delivered chat that is not answered yet, or such a message queued at the front desk. Then the project waits for
+    that message, not for an ask, and the runner raises no `stopped` ask (section 21). A delivered message counts
+    for PENDING_SECONDS after its delivery: a message the PI took in mid-turn and never answered does not hold the
+    ask back for ever."""
+    project = row["id"]
+    since = time.time() - PENDING_SECONDS
+    for m in items.chat(project):
+        if m.get("from") in items.STEER_FROM and (m.get("state") == "queued" or (
+                m.get("state") == "delivered" and rows.epoch(m.get("at")) >= since)):
+            return True
+    steer = set(items.collaborators(row))
+    return any(m.get("state") == "queued" and (m.get("owner") is True or m.get("author_id") in steer)
+               for m in items.desk(project))
+
+
+def close(project: str, kind: str, ref: str) -> None:
+    """Close a project: `done` (the PI's status says done) or `stopped` (the owner's stop). The event first, keyed,
+    then the state row: after a kill between the two, the next call writes only the state row. Then every live ask
+    of the project is withdrawn (nobody answers an ask of a closed project), so the page and the state line say
+    closed."""
+    text = "The project is done." if kind == "done" else "The project stopped."
+    items.add_event("", project, kind, text, items.RUNNER, ref)
+    items.set_project(project, state=kind)
+    found, decisions, bad = rows.read_all()
+    if bad:
+        log.error("close %s: bad lines in the ask files; its live asks stay", project)
+        return
+    for ask in rows.live_asks(found, decisions):
+        if ask.get("project") == project:
+            rows.end_ask(ask["id"], "withdrawn", reason=f"The project {kind}.", by="runner", via=items.RUNNER)
+
+
+def close_if_done(project: str, since: float) -> bool:
+    """Right after a turn of the project ended: when the PI wrote status `done` in that turn (its mtime at or after
+    `since`), close the project now, before the turn's reply is posted, so the reply's state line says done.
+    The tick's own check (_plan) stays for a turn that ended in another way (a wake turn)."""
+    row = items.projects().get(project)
+    status = care.read_status(project)
+    if row is None or row.get("state") not in ACTIVE or status is None or status["state"] != "done":
+        return False
+    if status["_mtime"] < int(since):
+        return False
+    close(project, "done", f"done:{project}")
+    return True
 
 
 def _projects(cfg: dict, driver, pool) -> None:
@@ -1050,12 +1147,14 @@ def _desk_post(channel, item: dict, project: str, ref: str, body: str) -> None:
 
 
 def _desk_fallback(channel, item: dict, row: dict, message: dict, why: str) -> None:
-    """The desk could not take the message: the owner's goes to the PI by code (it may steer, and the owner's
-    steering is never lost); another person's stays feedback. One log line."""
+    """The desk could not take the message: the owner's or a collaborator's goes to the PI by code (it may steer,
+    and steering is never lost); another person's stays feedback. One log line."""
     project = row["id"]
-    if message.get("owner") is True:
+    steers = message.get("owner") is True or message.get("author_id") in items.collaborators(
+        items.projects().get(project, row))
+    if steers and row.get("state") in ACTIVE:
         status, _body = items.desk_forward(project, message["ref"])
-        log.warning("front desk of %s: %s; the owner's message %s went to the PI", project, why, message["ref"])
+        log.warning("front desk of %s: %s; the steering message %s went to the PI", project, why, message["ref"])
         if status == 200:
             _desk_post(channel, item, project, message["ref"], desk.SENT)
     else:
@@ -1082,11 +1181,13 @@ def _desk_job(cfg: dict, driver, channel, item: dict, project: str, message: dic
         purpose = f"{desk.PURPOSE}{channel.name}:{thread}:{message['ref']}"
         turn = call("", row["desk_session_id"], folder_root, desk.prompt(row, message, folder, desk.hint(row, cfg)),
                     purpose, opts)
-        if turn.refused:
-            log.info("front desk of %s refused: %s", project, turn.error)
+        if turn.refused or (not turn.ok and pause.limited(turn.error)):
+            log.info("front desk of %s: %s; the message waits", project, turn.error)
             return
         after = next((m for m in items.desk(project) if m["id"] == message["id"]), message)
-        if after.get("state") == "forwarded":
+        if after.get("state") == "skipped":
+            pass  # the desk read it as meant for another person (`ev desk skip`): nothing is posted
+        elif after.get("state") == "forwarded":
             _desk_post(channel, item, project, message["ref"], desk.SENT)
         elif turn.ok and str(turn.text or "").strip():
             items.set_desk(project, message["id"], "answered")
@@ -1102,9 +1203,15 @@ def _desk_job(cfg: dict, driver, channel, item: dict, project: str, message: dic
 
 def _desk(cfg: dict, driver, channel, pool) -> None:
     """Each project of this gate with a queued desk message gets one front-desk job (one at a time per project).
-    A message of a project that is no longer running is skipped (feedback stays)."""
+    A project in talk (before the start) has a desk too: it answers the people who are neither the owner nor a
+    collaborator (section 21). A message of a project that no longer runs or talks (closed, or its request was
+    dropped) is skipped (feedback stays)."""
     if channel.gate.get("post") is not True:
         return
+    _asks, decisions, bad = rows.read_all()
+    if bad:
+        return
+    ended = {d["ask_id"]: d for d in decisions}
     by_item = {i["id"]: i for i in items.items() if i.get("gate") == channel.name}
     for row in items.projects().values():
         item = by_item.get(row.get("item_id"))
@@ -1113,7 +1220,9 @@ def _desk(cfg: dict, driver, channel, pool) -> None:
         queued = [m for m in items.desk(row["id"]) if m.get("state") == "queued"]
         if not queued:
             continue
-        if row.get("state") not in ACTIVE:
+        end = ended.get(row.get("ask_id"))
+        dropped = row.get("state") == items.TALK and end is not None and end.get("key") != "accept"
+        if row.get("state") not in ACTIVE + (items.TALK,) or dropped:
             for message in queued:
                 items.set_desk(row["id"], message["id"], "skipped")
             continue
@@ -1162,6 +1271,56 @@ def _fan_out(cfg: dict, channel) -> None:
     _set_cursor(name, str(fresh[-1]["id"]))
 
 
+_probe_in_flight: set = set()
+
+
+def _pause_step(cfg: dict, driver, pool) -> None:
+    """The Claude limit pause (section 22, owner ruling 2026-12-03, "Fix 1"). While paused: each project that talks
+    or runs gets one line in its thread ("The Claude limit is reached. EV continues at <time>."), no turn starts
+    (the tick skips the decide, project and desk steps; the drivers refuse every turn but the probe), and no ask is
+    raised for it. At the reset time EV resumes by itself; with no known reset time, one cheap probe turn runs every
+    pause.PROBE_SECONDS and an ok probe resumes. On resume each project told gets "EV continues."; the messages
+    and answers that came during the pause were kept and are delivered by the next ticks."""
+    row = pause.current()
+    if row is None:
+        return
+    told = list(row.get("told") or [])
+    fresh = [p for p in sorted(items.projects().values(), key=lambda p: _order(p["id"]))
+             if p.get("state") in ACTIVE + (items.TALK,) and p["id"] not in told]
+    if fresh:
+        text = pause.line(row)
+        for project in fresh:
+            items.add_event("", project["id"], "paused", text, items.RUNNER, f"pause:{row['since']}")
+            told.append(project["id"])
+        pause.update(told=told)
+        log.warning("paused on the Claude limit (%s): %s", row.get("kind"), text)
+    need = pause.due(row)
+    if need == "resume":
+        resume()
+    elif need == "probe":
+        pause.update(next_probe=time.time() + pause.PROBE_SECONDS)
+
+        def probe() -> None:
+            turn = driver.one_shot("Reply with the word ok.", pause.PROBE, driver_module.proxy_opts(cfg))
+            if turn.ok:
+                resume()
+            else:
+                log.info("pause probe: still limited (%s)", turn.error)
+        _submit(pool, "pause probe", probe, _key("probe"), _probe_in_flight)
+
+
+def resume() -> None:
+    """End the pause: each project that was told and still talks or runs gets "EV continues." (once per pause)."""
+    row = pause.clear()
+    if row is None:
+        return
+    known = items.projects()
+    for project in row.get("told") or []:
+        if known.get(project, {}).get("state") in ACTIVE + (items.TALK,):
+            items.add_event("", project, "resumed", pause.RESUMED, items.RUNNER, f"resume:{row['since']}")
+    log.warning("the Claude limit pause ended; EV continues")
+
+
 def _channel_job(pool, what: str, channel, job) -> bool:
     """Hand one channel call (ingest, replies, fan-out) of one gate to the pool, unless one of that kind for that
     gate is still in flight (owner ruling 2026-12-03, review call 5: "yes"). A slow Slack call never holds the
@@ -1184,10 +1343,12 @@ def tick(cfg: dict, driver, channels: list, pool) -> None:
                lambda c=channel: _replies(cfg, driver, c, pool))
     _guard("accept", _accept, cfg)
     _guard("item questions", _close_item_questions)
-    _guard("decide", _decide, cfg, driver, pool)
-    _guard("projects", _projects, cfg, driver, pool)
-    for channel in channels:
-        _guard(f"desk {channel.name}", _desk, cfg, driver, channel, pool)
+    _guard("pause", _pause_step, cfg, driver, pool)
+    if pause.current() is None:
+        _guard("decide", _decide, cfg, driver, pool)
+        _guard("projects", _projects, cfg, driver, pool)
+        for channel in channels:
+            _guard(f"desk {channel.name}", _desk, cfg, driver, channel, pool)
     for channel in channels:
         _guard(f"post {channel.name}", _channel_job, pool, "post", channel, lambda c=channel: _fan_out(cfg, c))
 

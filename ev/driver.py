@@ -27,7 +27,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 import ev
-from ev import config, paths, rows
+from ev import config, pause, paths, rows
 
 TESTED_CLI = "2.1.335"
 KILL_WAIT_SECONDS = 3
@@ -104,6 +104,8 @@ class Driver:
 
     def _turn(self, kind: str, project: str, session_id: str, cwd: Path, prompt: str, purpose: str,
               opts: SessionOpts, resume: bool) -> Turn:
+        if purpose != pause.PROBE and pause.current() is not None:
+            return _refused(session_id, pause.REFUSED)
         if kind != "one_shot" and config.repo_of(self.cfg, cwd) is None and not in_desk(cwd):
             return _refused(session_id, f"cwd: {cwd} is not inside a configured repo")
         try:
@@ -368,9 +370,12 @@ def last_turn(project: str) -> dict | None:
 
 def end_turn(turn_id: str, ok: bool, tokens: int = 0, compacted: bool = False, error: str = "", **extra) -> None:
     """Append the end row of a turn. `extra` (a live turn's `cost_usd`, or a `purpose` that names what the turn
-    turned out to carry) is merged in."""
+    turned out to carry) is merged in. A turn that failed on the Claude usage limit enters EV's pause (section 22):
+    every kind of turn ends here, so none is missed."""
     rows.append(paths.turns(), {"turn_id": turn_id, "ended": rows.now(), "ok": bool(ok), "tokens": int(tokens),
                                 "compacted": bool(compacted), "error": str(error or ""), **extra})
+    if not ok:
+        pause.note(error)
 
 
 def kill_group(pid: int) -> None:
@@ -436,12 +441,12 @@ def pi_opts(cfg: dict, project_row: dict) -> SessionOpts:
 
 
 TALK_TOOLS = "Read,Glob,Grep,Skill,Bash"
-TALK_COMMANDS = ("begin", "answer")
+TALK_COMMANDS = ("begin", "answer", "collaborator", "skip")
 
 
 def talk_opts(cfg: dict, project_row: dict) -> SessionOpts:
     """The fixed talk option set, before a project starts: the built-in tools are only Read, Glob, Grep, Skill
-    (a skill still has only these tools) and Bash; Bash is allowed only for `ev pi begin|answer`, and the guard hook in talk mode refuses every other
+    (a skill still has only these tools) and Bash; Bash is allowed only for `ev pi begin|answer|collaborator|skip`, and the guard hook in talk mode refuses every other
     command (a repo's own allow rules cannot widen it). No Edit, no Write, no MCP, no web. The session runs in
     the project's `talk_repo` and may read the other configured repos (`--add-dir`)."""
     bin_dir = ev.root() / "bin"
@@ -511,7 +516,7 @@ def slack_post_opts(cfg: dict, channel: str) -> SessionOpts:
 
 
 DESK_TOOLS = "Read,Glob,Grep,Bash"
-DESK_COMMANDS = ("forward", "compact")
+DESK_COMMANDS = ("forward", "compact", "collaborator", "skip")
 
 
 def in_desk(cwd) -> bool:

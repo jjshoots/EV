@@ -28,7 +28,7 @@ import math
 import time
 from pathlib import Path
 
-from ev import asks, config, driver as driver_module, items, paths, rows
+from ev import asks, config, driver as driver_module, items, pause, paths, rows
 
 STATES = ("working", "waiting", "background", "done")
 NEXT_ACTION = "Next action:"
@@ -151,11 +151,14 @@ def _last_care_end(project: str) -> float:
 
 
 def _care_turns(project: str, purpose: str, since: float) -> list[dict]:
-    """The turns of this project and purpose that started at or after `since` (to the second), in order."""
+    """The turns of this project and purpose that started at or after `since` (to the second), in order. A turn
+    that failed on the Claude limit is left out (section 22): it is no care failure, and the step is sent again
+    after the pause."""
     floor = math.floor(since)
     return [row for row in driver_module.turns().values()
             if row.get("project") == project and row.get("purpose") == purpose
-            and rows.epoch(row.get("started")) >= floor]
+            and rows.epoch(row.get("started")) >= floor
+            and not (row.get("ok") is False and pause.limited(row.get("error")))]
 
 
 def _care_turn(project: str, purpose: str, since: float) -> dict | None:
@@ -263,7 +266,7 @@ def _step_compact(row: dict, driver, cfg: dict, since: float) -> None:
             _after_compact(project, done.get("ok"), done.get("compacted"))
         return
     turn = _send(row, driver, cfg, _compact_prompt(project), "care:compact")
-    if turn is not None:
+    if turn is not None and not (not turn.ok and pause.limited(turn.error)):
         _after_compact(project, turn.ok, turn.compacted)
 
 

@@ -608,20 +608,21 @@ class Events(FollowCase):
     def test_chat_step_stop_and_done_each_write_one_event(self) -> None:
         def boundary(call: dict) -> Turn:
             self.write_status("p1", state="waiting", step_boundary=True, next="read the gauge")
+            items.add_finding("p1", "The tide is late.", "moderate", "notes/tide.md:1", "pi")
             return Turn(ok=True, text="ok", tokens=10)
 
         fake = self.started([boundary, Turn(ok=True, text="A reply to the owner.")])
         self.assertEqual(server.chat({"project": "p1", "text": "Why north first?"})[0], 200)
         for _ in range(3):
             self.tick(fake)
-        self.assertEqual(self.kinds(), ["accepted", "chat", "chat", "step", "ask"])
+        self.assertEqual(self.kinds(), ["accepted", "finding", "chat", "chat", "step", "ask"])
         self.assertEqual({e["text"] for e in items.events() if e["kind"] == "chat"}, {items.CHAT_MIRROR})
         stopped = self.runner_asks()[0]
         self.assertEqual(items.end_ask(stopped["id"], "answer", "stop", "no more is needed", by="owner",
                                        via=items.PAGE)[0], 200)
         for _ in range(2):
             self.tick(fake)
-        self.assertEqual(self.kinds()[5:], ["answered", "stopped"])
+        self.assertEqual(self.kinds()[6:], ["answered", "stopped"])
         self.assertEqual(self.project()["state"], "stopped")
 
     def test_done_writes_one_event(self) -> None:

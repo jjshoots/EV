@@ -118,6 +118,11 @@ def heartbeat() -> Path:
     return home() / "heartbeat.json"
 
 
+def pause() -> Path:
+    """The Claude limit pause (design section 22): present only while EV is paused."""
+    return home() / "pause.json"
+
+
 def config() -> Path:
     return home() / "config.json"
 

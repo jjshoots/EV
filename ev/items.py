@@ -12,6 +12,8 @@ set_project           appends the latest project row merged with new fields (lat
 add_finding           one result of a project, with its source.
 add_chat, set_chat    chat rows of one project (latest row per id wins); one per via + ref.
 add_feedback          a reply by someone who is not the owner; one per gate + ref.
+change_collaborator   add or remove a collaborator of a project (design section 21): only as the effect of a thread
+                      message EV read; an add from the owner or a collaborator, a removal only from the owner.
 add_event             one row of events.jsonl: what happened to an item, on which surface. The one writer.
 raise_ask, end_ask    asks.add and rows.end_ask, each with its event, under one lock.
 now_state             where an item stands, as the words of the state line of a post.
@@ -40,7 +42,9 @@ FEEDBACK_NEED = ("text", "gate", "at")
 STATES = ("talk", "start", "run", "done", "stopped")
 CARE = ("", "compact", "regain")
 FIXED = ("id", "session_id", "token")
-CHAT_FROM = ("owner", "pi")
+CHAT_FROM = ("owner", "collaborator", "pi")
+# Who may steer a project in its thread (design section 21): the owner, and the project's collaborators.
+STEER_FROM = ("owner", "collaborator")
 CHAT_STATES = ("queued", "delivered", "answered")
 MANUAL = "manual"
 CLAUDE = "claude"
@@ -53,7 +57,8 @@ MAX_QUESTION = 200
 MAX_FINDING = 600
 MAX_CHAT = 8000
 EVENT_NEED = ("id", "kind", "text", "surface", "at")
-EVENT_KINDS = ("accepted", "dropped", "question", "answered", "ask", "finding", "step", "chat", "stopped", "done")
+EVENT_KINDS = ("accepted", "dropped", "question", "answered", "ask", "finding", "step", "chat", "stopped", "done",
+               "collaborator", "paused", "resumed")
 MAX_EVENT_TEXT = 200
 MAX_NAME = 60
 PAGE = "page"
@@ -64,6 +69,9 @@ NOW = ("waits for acceptance", "running", "waits for a decision", "waits for a r
 CHAT_MIRROR = "The owner and the agent talked on the page."
 FINDING_REF = "finding:"
 TALK = "talk"
+# A Slack user id, as in a mention `<@U08PE0KQJKX>`.
+USER_ID = re.compile(r"[UW][A-Z0-9]{2,30}")
+CLOSED = ("done", "stopped")
 
 
 def _text(value) -> str:
@@ -434,15 +442,18 @@ def findings() -> list:
 
 
 def add_chat(project: str, frm: str, text: str, reply_to: str = "", via: str = "", ref: str = "",
-             sent_at: float | None = None) -> dict:
-    """Append one chat message. An owner message starts queued; a PI message is answered.
+             sent_at: float | None = None, author_id: str = "", author: str = "") -> dict:
+    """Append one chat message. An owner or collaborator message starts queued; a PI message is answered. A
+    collaborator's message (design section 21) carries its `author_id` and `author`, so the agent sees who wrote it.
     `via` is the surface the message came from (the page, or a gate's name); a PI reply carries the surface
     of the messages it answers when they all came from one. An owner reply from a thread keeps its `ref` (the
     channel's id of the reply: what `ev pi begin|answer --reply` names) and `sent_at` (when it was written,
     epoch seconds, when the channel knows it). A second message with the same non-empty via + ref is not
     written: the first comes back (latest row). A bad argument raises ValueError naming the field."""
     if frm not in CHAT_FROM:
-        raise ValueError(f"frm: {frm!r} is not owner or pi.")
+        raise ValueError(f"frm: {frm!r} is not owner, collaborator or pi.")
+    if frm == "collaborator" and not _text(author_id):
+        raise ValueError("author_id: a collaborator's message names its author.")
     text = _text(text)[:MAX_CHAT].strip()
     if not text:
         raise ValueError("text: a chat message needs a text.")
@@ -458,7 +469,9 @@ def add_chat(project: str, frm: str, text: str, reply_to: str = "", via: str = "
             if first is not None:
                 return first
         row = {"id": secrets.token_hex(6), "from": frm, "text": text,
-               "state": "queued" if frm == "owner" else "answered", "reply_to": reply_to, "at": rows.now()}
+               "state": "queued" if frm in STEER_FROM else "answered", "reply_to": reply_to, "at": rows.now()}
+        if frm == "collaborator":
+            row["author_id"], row["author"] = _text(author_id), person_name(author)
         if via:
             row["via"] = via
         if ref:
@@ -524,7 +537,7 @@ def add_desk(project: str, via: str, ref: str, author_id: str, author: str, owne
         raise ValueError("via, ref: a desk message comes from a thread reply.")
     with rows.locked():
         if project not in projects():
-            raise ValueError(f"project: no project with the id {project!r}.")
+            raise ValueError(f"project: no project {project!r} for a desk message.")
         first = next((m for m in desk(project) if m.get("via") == via and m.get("ref") == str(ref)), None)
         if first is not None:
             return first
@@ -550,9 +563,10 @@ def set_desk(project: str, id: str, state: str) -> dict | None:
 
 
 def desk_forward(project: str, ref: str) -> tuple[int, dict]:
-    """The front desk forwards the owner's thread message `ref` to the PI: it becomes an owner chat row of the
-    project (the PI path), and the desk row is `forwarded`. Under one lock. Refused: a ref that is not a desk
-    message of this project's thread, one that is not the owner's (only the owner steers), one already
+    """The front desk forwards a thread message `ref` that steers to the PI: the owner's becomes an owner chat row
+    of the project (the PI path), a collaborator's a collaborator chat row with its author (design section 21);
+    the desk row is `forwarded`. Under one lock. Refused: a ref that is not a desk message of this project's
+    thread, one that is neither the owner's nor a current collaborator's (only they steer), one already
     forwarded."""
     ref = _text(str(ref or ""))
     with rows.locked():
@@ -563,14 +577,93 @@ def desk_forward(project: str, ref: str) -> tuple[int, dict]:
                      None)
         if found is None:
             return 400, {"error": f"--reply: {ref!r} is not a message in this project's thread that EV has read."}
-        if found.get("owner") is not True:
-            return 403, {"error": f"--reply: {ref} is not the owner's message; only the owner can steer the "
-                                  "research, so it cannot be forwarded."}
+        collaborator = found.get("owner") is not True and found.get("author_id") in collaborators(row)
+        if found.get("owner") is not True and not collaborator:
+            return 403, {"error": f"--reply: {ref} is not the owner's message nor a collaborator's; only the owner "
+                                  "and the project's collaborators can steer the research, so it cannot be "
+                                  "forwarded."}
         if found.get("state") == "forwarded":
             return 409, {"error": f"--reply: {ref} was already forwarded."}
-        add_chat(project, "owner", found["text"], via=found["via"], ref=found["ref"], sent_at=found.get("sent_at"))
+        add_chat(project, "collaborator" if collaborator else "owner", found["text"], via=found["via"],
+                 ref=found["ref"], sent_at=found.get("sent_at"), author_id=found.get("author_id", ""),
+                 author=found.get("author", ""))
         set_desk(project, found["id"], "forwarded")
         return 200, found
+
+
+def collaborators(row: dict | None) -> list[str]:
+    """The Slack user ids of a project's collaborators (design section 21). A row written before 0.4.2 has no such
+    field: no collaborator."""
+    found = (row or {}).get("collaborators")
+    return [c for c in found if isinstance(c, str) and c] if isinstance(found, list) else []
+
+
+def known_name(user_id: str) -> str:
+    """The display name EV last saw for a Slack user id (thread messages, feedback, chat), or ""."""
+    names = [f.get("author") for f in feedback() if f.get("author_id") == user_id and f.get("author")]
+    for project in projects():
+        names += [m.get("author") for m in desk(project) + chat(project)
+                  if m.get("author_id") == user_id and m.get("author")]
+    return person_name(names[-1]) if names else ""
+
+
+def _thread_message(row: dict, ref: str) -> dict | None:
+    """The thread message `ref` of this project that EV read, as {author_id, author, owner}: a desk message, or a
+    chat row of the owner or a collaborator. None when EV has no such message in this project's thread."""
+    gate = row.get("gate")
+    if not ref or not gate:
+        return None
+    for m in desk(row["id"]):
+        if m.get("via") == gate and m.get("ref") == ref:
+            return {"author_id": m.get("author_id", ""), "author": m.get("author", ""), "owner": m.get("owner") is True,
+                    "text": m.get("text", "")}
+    for m in chat(row["id"]):
+        if m.get("via") == gate and m.get("ref") == ref and m.get("from") in STEER_FROM:
+            return {"author_id": m.get("author_id", ""), "author": m.get("author", ""),
+                    "owner": m.get("from") == "owner", "text": m.get("text", "")}
+    return None
+
+
+def change_collaborator(project: str, action: str, user_id: str, ref: str) -> tuple[int, dict]:
+    """Add or remove a collaborator of a project (owner ruling 2026-12-03, "Option 1", and "Collaborators can add
+    more collaborators"). Only as the effect of the thread message `ref` of this project that EV read and whose
+    text mentions the person (`<@user_id>`): an add needs the owner's message or a current collaborator's, a
+    removal the owner's. A project that is closed takes no change. A change writes the project row and one
+    event (from the agent, so the thread gets one line); a change that changes nothing writes nothing. Under one
+    lock. Returns (status, {"collaborators": [...], "changed": bool, "line": text}) or (status, {"error": ...})."""
+    if action not in ("add", "remove"):
+        return 400, {"error": f"action: {action!r} is not add or remove."}
+    user_id, ref = _text(str(user_id or "")), _text(str(ref or ""))
+    if not USER_ID.fullmatch(user_id):
+        return 400, {"error": f"user: {user_id!r} is not a Slack user id (such as U08PE0KQJKX, from a mention "
+                              "<@U...> in the message)."}
+    with rows.locked():
+        row = projects().get(project)
+        if row is None:
+            return 400, {"error": f"project: no project with the id {project!r}."}
+        if row.get("state") in CLOSED:
+            return 409, {"error": f"project: {project} is closed; its collaborators do not change."}
+        message = _thread_message(row, ref)
+        if message is None:
+            return 400, {"error": f"--reply: {ref!r} is not a message in this project's thread that EV has read."}
+        now = collaborators(row)
+        if not message["owner"] and not (action == "add" and message["author_id"] in now):
+            return 403, {"error": f"--reply: {ref} is not the owner's message"
+                                  + (" nor a collaborator's" if action == "add" else "")
+                                  + f"; only the owner {'or a collaborator ' if action == 'add' else ''}can "
+                                  + ("add a collaborator." if action == "add" else "remove a collaborator.")}
+        if not re.search(rf"<@{user_id}(\|[^>]*)?>", message["text"]):
+            return 400, {"error": f"--reply: the message {ref} does not mention <@{user_id}>; ask for a mention of "
+                                  "the person (type @ and their name)."}
+        changed = (user_id not in now) if action == "add" else (user_id in now)
+        new = (now + [user_id]) if action == "add" and changed else [c for c in now if c != user_id]
+        name = known_name(user_id) or f"Slack user {user_id}"
+        line = (f"{name} can now steer project {project}. The owner keeps the budget and the close." if action == "add"
+                else f"{name} can no longer steer project {project}.")
+        if changed:
+            set_project(project, collaborators=new)
+            add_event("", project, "collaborator", line, AGENT, f"collaborator:{action}:{user_id}:{ref}")
+        return 200, {"collaborators": new, "changed": changed, "line": line}
 
 
 def add_feedback(author_id: str, author: str, text: str, gate: str, ask_id: str = "", project: str = "",

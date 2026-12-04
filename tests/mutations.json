@@ -650,8 +650,8 @@
   {
     "test": "tests.test_items.Chat.test_unknown_project_refused",
     "file": "ev/items.py",
-    "find": "        if project not in projects():\n            raise",
-    "replace": "        if False:\n            raise"
+    "find": "        if project not in projects():\n            raise ValueError(f\"project: no project with the id",
+    "replace": "        if False:\n            raise ValueError(f\"project: no project with the id"
   },
   {
     "test": "tests.test_items.Chat.test_bad_from_refused",
@@ -770,8 +770,8 @@
   {
     "test": "tests.test_server.State.test_runner_off_with_no_heartbeat_and_on_with_a_fresh_one",
     "file": "ev/server.py",
-    "find": "\"off\": age is None or age > 3 * tick}",
-    "replace": "\"off\": False}"
+    "find": "\"off\": age is None or age > 3 * tick, \"pause\"",
+    "replace": "\"off\": False, \"pause\""
   },
   {
     "test": "tests.test_server.PageSource.test_page_source_has_no_markup_strings_and_no_external_requests",
@@ -1058,8 +1058,8 @@
   {
     "test": "tests.test_runner.Answers.test_stop_answer_stops_the_project",
     "file": "ev/runner.py",
-    "find": "items.set_project(project, state=\"stopped\")",
-    "replace": "pass"
+    "find": "    items.set_project(project, state=kind)",
+    "replace": "    pass"
   },
   {
     "test": "tests.test_runner.Chat.test_queued_delivered_answered",
@@ -1106,14 +1106,14 @@
   {
     "test": "tests.test_runner.Status.test_waiting_with_a_live_ask_does_nothing",
     "file": "ev/runner.py",
-    "find": "if not snap.live_of(project):",
-    "replace": "if True:"
+    "find": "if not snap.live_of(project) and not _message_pending(row):",
+    "replace": "if not _message_pending(row):"
   },
   {
     "test": "tests.test_runner.Status.test_done_sets_done_and_no_more_turns",
     "file": "ev/runner.py",
-    "find": "    items.add_event(\"\", project, \"done\", \"The project is done.\", items.RUNNER, f\"done:{project}\")\n    items.set_project(project, state=\"done\")\n    return None",
-    "replace": "    return None"
+    "find": "    if fresh and status[\"state\"] == \"done\":",
+    "replace": "    if False:"
   },
   {
     "test": "tests.test_runner.Status.test_live_stopped_ask_pauses_continue",
@@ -1244,7 +1244,7 @@
   {
     "test": "tests.test_channels.Replies.test_non_owner_non_answer_is_feedback_and_never_chat",
     "file": "ev/channels/base.py",
-    "find": "    if channel.is_owner(reply) and str(reply.text or \"\").strip():",
+    "find": "    if (owner or collaborator) and str(reply.text or \"\").strip():",
     "replace": "    if str(reply.text or \"\").strip():"
   },
   {
@@ -1514,8 +1514,8 @@
   {
     "test": "tests.test_cli.OpsTest.test_doctor_names_a_slack_gate_that_is_not_set_up",
     "file": "ev/cli.py",
-    "find": "                check(not missing, what,",
-    "replace": "                check(True, what,"
+    "find": "            check(not missing, what,",
+    "replace": "            check(True, what,"
   },
   {
     "test": "tests.test_cli.OpsTest.test_doctor_returns_1_on_a_config_problem",
@@ -2882,8 +2882,8 @@
   {
     "test": "tests.test_followups.FanOut.test_posting_off_at_intake_and_turning_it_on_later_sends_no_old_ask",
     "file": "ev/runner.py",
-    "find": "    _set_cursor(name, str(fresh[-1][\"id\"]))\n\n\ndef _channel_job",
-    "replace": "    if channel.gate.get(\"post\") is True:\n        _set_cursor(name, str(fresh[-1][\"id\"]))\n\n\ndef _channel_job"
+    "find": "    _set_cursor(name, str(fresh[-1][\"id\"]))\n\n\n_probe_in_flight",
+    "replace": "    if channel.gate.get(\"post\") is True:\n        _set_cursor(name, str(fresh[-1][\"id\"]))\n\n\n_probe_in_flight"
   },
   {
     "test": "tests.test_followups.FindingsAtClose.test_a_step_close_posts_the_claims_since_the_last_close_once",
@@ -3038,7 +3038,7 @@
   {
     "test": "tests.test_talk.Refusals.test_begin_with_the_ref_of_another_persons_reply_is_refused",
     "file": "ev/cli.py",
-    "find": "m.get(\"from\") == \"owner\" and m.get(\"ref\") == ref",
+    "find": "m.get(\"from\") in items.STEER_FROM and m.get(\"ref\") == ref",
     "replace": "m.get(\"ref\") == ref or True"
   },
   {
@@ -3098,8 +3098,8 @@
   {
     "test": "tests.test_talk.Talk.test_a_non_owner_reply_never_appears_in_any_agent_prompt",
     "file": "ev/channels/base.py",
-    "find": "    if channel.is_owner(reply) and str(reply.text or \"\").strip():\n        if project is None",
-    "replace": "    if str(reply.text or \"\").strip():\n        if project is None"
+    "find": "    if (owner or collaborator) and str(reply.text or \"\").strip():",
+    "replace": "    if str(reply.text or \"\").strip():"
   },
   {
     "test": "tests.test_talk.Talk.test_after_a_drop_on_the_page_no_talk_turn_runs_and_later_replies_are_feedback",
@@ -3674,7 +3674,7 @@
   {
     "test": "tests.test_live.PiReply.test_an_unknown_id_or_the_agents_own_row_is_refused",
     "file": "ev/cli.py",
-    "find": "    if message is None or message.get(\"from\") != \"owner\":",
+    "find": "    if message is None or message.get(\"from\") not in items.STEER_FROM:",
     "replace": "    if message is None:"
   },
   {
@@ -3740,13 +3740,13 @@
   {
     "test": "tests.test_desk.Forward.test_another_persons_message_and_an_unknown_ref_are_refused",
     "file": "ev/items.py",
-    "find": "        if found.get(\"owner\") is not True:",
+    "find": "        if found.get(\"owner\") is not True and not collaborator:",
     "replace": "        if False:"
   },
   {
     "test": "tests.test_desk.Flow.test_another_persons_steer_is_never_forwarded",
     "file": "ev/items.py",
-    "find": "        if found.get(\"owner\") is not True:",
+    "find": "        if found.get(\"owner\") is not True and not collaborator:",
     "replace": "        if False:"
   },
   {
@@ -3806,14 +3806,14 @@
   {
     "test": "tests.test_desk.Flow.test_an_owner_question_is_answered_by_the_desk_and_reaches_no_pi",
     "file": "ev/channels/base.py",
-    "find": "    if _desk_on(channel, project, cfg) and str(reply.text or \"\").strip():",
+    "find": "    if (_desk_on(channel, project, cfg) and str(reply.text or \"\").strip()\n            and not (talking and (owner or collaborator))):",
     "replace": "    if False:"
   },
   {
     "test": "tests.test_desk.Flow.test_with_posting_off_the_owners_reply_goes_to_the_pi_as_before",
     "file": "ev/channels/base.py",
-    "find": "    return (project is not None and project.get(\"state\") in (\"start\", \"run\") and channel.gate.get(\"post\") is True",
-    "replace": "    return (project is not None and project.get(\"state\") in (\"start\", \"run\")"
+    "find": "    return (project is not None and project.get(\"state\") in DESK_STATES and channel.gate.get(\"post\") is True",
+    "replace": "    return (project is not None and project.get(\"state\") in DESK_STATES"
   },
   {
     "test": "tests.test_desk.Flow.test_another_persons_steer_is_never_forwarded",
@@ -3836,8 +3836,8 @@
   {
     "test": "tests.test_desk.Flow.test_a_failed_desk_turn_sends_the_owners_message_to_the_pi",
     "file": "ev/runner.py",
-    "find": "    if message.get(\"owner\") is True:\n        status, _body = items.desk_forward",
-    "replace": "    if False:\n        status, _body = items.desk_forward"
+    "find": "    if steers and row.get(\"state\") in ACTIVE:",
+    "replace": "    if False:"
   },
   {
     "test": "tests.test_desk.Flow.test_one_desk_session_per_project_resumed_for_each_message",
@@ -3880,5 +3880,317 @@
     "file": "ev/cli.py",
     "find": "        if folder:\n            roots.append(Path(folder))",
     "replace": "        if False:\n            roots.append(Path(folder))"
+  },
+  {
+    "test": "tests.test_collaborators.Grants.test_only_the_owner_may_remove_a_collaborator",
+    "file": "ev/items.py",
+    "find": "if not message[\"owner\"] and not (action == \"add\" and message[\"author_id\"] in now):",
+    "replace": "if not message[\"owner\"] and not (message[\"author_id\"] in now):"
+  },
+  {
+    "test": "tests.test_collaborators.Grants.test_a_person_who_is_no_collaborator_cannot_add",
+    "file": "ev/items.py",
+    "find": "if not message[\"owner\"] and not (action == \"add\" and message[\"author_id\"] in now):",
+    "replace": "if False:"
+  },
+  {
+    "test": "tests.test_collaborators.CollabTalk.test_a_grant_whose_message_does_not_mention_the_person_is_refused",
+    "file": "ev/items.py",
+    "find": "        if not re.search(rf\"<@{user_id}",
+    "replace": "        if False and not re.search(rf\"<@{user_id}"
+  },
+  {
+    "test": "tests.test_collaborators.CollabTalk.test_a_user_id_that_is_not_a_slack_id_is_refused",
+    "file": "ev/items.py",
+    "find": "    if not USER_ID.fullmatch(user_id):",
+    "replace": "    if False:"
+  },
+  {
+    "test": "tests.test_collaborators.Grants.test_a_closed_project_takes_no_change",
+    "file": "ev/items.py",
+    "find": "        if row.get(\"state\") in CLOSED:\n            return 409, {\"error\": f\"project: {project} is closed; its collaborators",
+    "replace": "        if False:\n            return 409, {\"error\": f\"project: {project} is closed; its collaborators"
+  },
+  {
+    "test": "tests.test_collaborators.Grants.test_an_unknown_ref_is_refused",
+    "file": "ev/items.py",
+    "find": "        if message is None:\n            return 400, {\"error\": f\"--reply: {ref!r} is not a message in this project's thread that EV has read.\"}\n        now",
+    "replace": "        if message is None:\n            message = {\"owner\": True, \"author_id\": \"\", \"text\": f\"<@{user_id}>\"}\n        now"
+  },
+  {
+    "test": "tests.test_collaborators.Grants.test_a_second_add_changes_nothing_and_writes_no_event",
+    "file": "ev/items.py",
+    "find": "        if changed:\n            set_project(project, collaborators=new)",
+    "replace": "        if True:\n            set_project(project, collaborators=new)"
+  },
+  {
+    "test": "tests.test_collaborators.CollabTalk.test_a_collaborator_cannot_start_the_request",
+    "file": "ev/cli.py",
+    "find": "        if not collaborator_ok:\n            what",
+    "replace": "        if False:\n            what"
+  },
+  {
+    "test": "tests.test_collaborators.CollabAnswers.test_a_collaborator_cannot_answer_a_budget_or_stopped_ask",
+    "file": "ev/cli.py",
+    "find": "collaborator_ok=ask.get(\"kind\") in COLLABORATOR_KINDS)",
+    "replace": "collaborator_ok=True)"
+  },
+  {
+    "test": "tests.test_collaborators.CollabAnswers.test_a_collaborator_answers_a_direction_ask",
+    "file": "ev/cli.py",
+    "find": "COLLABORATOR_KINDS = (\"direction\", asks.QUESTION)",
+    "replace": "COLLABORATOR_KINDS = ()"
+  },
+  {
+    "test": "tests.test_collaborators.CollabAnswers.test_a_removed_collaborators_reply_answers_nothing",
+    "file": "ev/cli.py",
+    "find": "        if reply.get(\"author_id\") not in items.collaborators(row):",
+    "replace": "        if False:"
+  },
+  {
+    "test": "tests.test_collaborators.CollabDesk.test_the_desk_records_the_grant_and_then_forwards_the_collaborators_steer",
+    "file": "ev/items.py",
+    "find": "        collaborator = found.get(\"owner\") is not True and found.get(\"author_id\") in collaborators(row)",
+    "replace": "        collaborator = False"
+  },
+  {
+    "test": "tests.test_collaborators.CollabTalk.test_a_collaborators_reply_reaches_the_talk_agent_marked_with_their_name",
+    "file": "ev/channels/base.py",
+    "find": "    collaborator = not owner and project is not None and bool(author_id) and author_id in items.collaborators(project)",
+    "replace": "    collaborator = False"
+  },
+  {
+    "test": "tests.test_collaborators.DeskFlow.test_before_the_start_another_persons_question_gets_the_desk",
+    "file": "ev/channels/base.py",
+    "find": "DESK_STATES = (\"start\", \"run\", items.TALK)",
+    "replace": "DESK_STATES = (\"start\", \"run\")"
+  },
+  {
+    "test": "tests.test_collaborators.DeskFlow.test_before_the_start_another_persons_question_gets_the_desk",
+    "file": "ev/runner.py",
+    "find": "        if row.get(\"state\") not in ACTIVE + (items.TALK,) or dropped:",
+    "replace": "        if row.get(\"state\") not in ACTIVE or dropped:"
+  },
+  {
+    "test": "tests.test_collaborators.DeskFlow.test_a_message_for_another_person_gets_no_post",
+    "file": "ev/runner.py",
+    "find": "        if after.get(\"state\") == \"skipped\":\n            pass",
+    "replace": "        if False:\n            pass"
+  },
+  {
+    "test": "tests.test_collaborators.DeskFlow.test_the_desk_records_hold_the_thread_and_related_projects",
+    "file": "ev/desk.py",
+    "find": "        if post[\"gate\"] == gate and post[\"thread\"] == ref and post.get(\"ok\") is True:",
+    "replace": "        if False:"
+  },
+  {
+    "test": "tests.test_collaborators.DeskFlow.test_the_desk_records_hold_the_thread_and_related_projects",
+    "file": "ev/desk.py",
+    "find": "if pid != project and (pid in named or",
+    "replace": "if pid != project and (False or"
+  },
+  {
+    "test": "tests.test_collaborators.DeskFlow.test_the_snapshot_copies_the_pis_other_notes",
+    "file": "ev/desk.py",
+    "find": "    if found:\n        notes.mkdir(mode=0o700)",
+    "replace": "    if False:\n        notes.mkdir(mode=0o700)"
+  },
+  {
+    "test": "tests.test_collaborators.Skip.test_the_talk_agent_skips_a_message_for_another_person_and_nothing_is_posted",
+    "file": "ev/cli.py",
+    "find": "    items.set_chat(row[\"id\"], message[\"id\"], \"answered\")\n    print(\"Skipped",
+    "replace": "    print(\"Skipped"
+  },
+  {
+    "test": "tests.test_collaborators.Skip.test_skip_of_an_unknown_ref_is_refused",
+    "file": "ev/cli.py",
+    "find": "        raise Refused(f\"--reply: {ref!r} is not a thread message to this project that EV has read\")",
+    "replace": "        return 0"
+  },
+  {
+    "test": "tests.test_collaborators.CollabDesk.test_the_desk_skip_posts_nothing",
+    "file": "ev/cli.py",
+    "find": "    if message.get(\"state\") != \"queued\":\n        raise",
+    "replace": "    if False:\n        raise"
+  },
+  {
+    "test": "tests.test_collaborators.CollabDesk.test_a_collaborator_cannot_remove_through_the_desk",
+    "file": "ev/items.py",
+    "find": "if not message[\"owner\"] and not (action == \"add\" and message[\"author_id\"] in now):",
+    "replace": "if not message[\"owner\"] and not (message[\"author_id\"] in now):"
+  },
+  {
+    "test": "tests.test_collaborators.Guards.test_talk_and_desk_allow_the_collaborator_and_skip_commands_only_in_their_own_shape",
+    "file": "ev/guard.py",
+    "find": "DESK_COMMANDS = (\"forward\", \"compact\", \"collaborator\", \"skip\")",
+    "replace": "DESK_COMMANDS = (\"forward\", \"compact\")"
+  },
+  {
+    "test": "tests.test_collaborators.Guards.test_talk_and_desk_allow_the_collaborator_and_skip_commands_only_in_their_own_shape",
+    "file": "ev/guard.py",
+    "find": "TALK_COMMANDS = (\"begin\", \"answer\", \"collaborator\", \"skip\")",
+    "replace": "TALK_COMMANDS = (\"begin\", \"answer\")"
+  },
+  {
+    "test": "tests.test_collaborators.Close.test_done_closes_the_project_over_a_live_stopped_ask_and_ends_it",
+    "file": "ev/runner.py",
+    "find": "            rows.end_ask(ask[\"id\"], \"withdrawn\", reason=f\"The project {kind}.\", by=\"runner\", via=items.RUNNER)",
+    "replace": "            pass"
+  },
+  {
+    "test": "tests.test_collaborators.Close.test_a_stop_answer_ends_the_projects_other_asks",
+    "file": "ev/runner.py",
+    "find": "        if ask.get(\"project\") == project:\n            rows.end_ask(ask[\"id\"], \"withdrawn\"",
+    "replace": "        if False:\n            rows.end_ask(ask[\"id\"], \"withdrawn\""
+  },
+  {
+    "test": "tests.test_collaborators.Close.test_done_closes_the_project_over_a_live_stopped_ask_and_ends_it",
+    "file": "ev/runner.py",
+    "find": "    if fresh and status[\"state\"] == \"done\":\n        # Before",
+    "replace": "    if False:\n        # Before"
+  },
+  {
+    "test": "tests.test_collaborators.Close.test_a_chat_turn_that_writes_done_closes_before_its_reply_is_posted",
+    "file": "ev/runner.py",
+    "find": "            close_if_done(row[\"id\"], since)\n            _mark_chat(row[\"id\"], ids, turn.text or \"\")",
+    "replace": "            _mark_chat(row[\"id\"], ids, turn.text or \"\")"
+  },
+  {
+    "test": "tests.test_collaborators.Steps.test_a_step_with_no_finding_writes_no_step_event",
+    "file": "ev/runner.py",
+    "find": "status.get(\"step_boundary\") is True and _step_has_findings(project):",
+    "replace": "status.get(\"step_boundary\") is True:"
+  },
+  {
+    "test": "tests.test_collaborators.Steps.test_a_step_with_a_finding_writes_one",
+    "file": "ev/runner.py",
+    "find": "    return any(e[\"kind\"] == \"finding\" and e[\"id\"] > since for e in found)",
+    "replace": "    return False"
+  },
+  {
+    "test": "tests.test_collaborators.Waiting.test_a_queued_desk_message_of_the_owner_holds_the_ask_back",
+    "file": "ev/runner.py",
+    "find": "    return any(m.get(\"state\") == \"queued\" and (m.get(\"owner\") is True or m.get(\"author_id\") in steer)",
+    "replace": "    return False and any(m.get(\"state\") == \"queued\" and (m.get(\"owner\") is True or m.get(\"author_id\") in steer)"
+  },
+  {
+    "test": "tests.test_collaborators.Waiting.test_a_delivered_unanswered_chat_holds_the_ask_back",
+    "file": "ev/runner.py",
+    "find": "                m.get(\"state\") == \"delivered\" and rows.epoch(m.get(\"at\")) >= since)):",
+    "replace": "                False)):"
+  },
+  {
+    "test": "tests.test_collaborators.Waiting.test_an_old_delivered_chat_does_not_hold_it_back_for_ever",
+    "file": "ev/runner.py",
+    "find": "                m.get(\"state\") == \"delivered\" and rows.epoch(m.get(\"at\")) >= since)):",
+    "replace": "                m.get(\"state\") == \"delivered\")):"
+  },
+  {
+    "test": "tests.test_pause.Classify.test_the_two_classes_and_others",
+    "file": "ev/pause.py",
+    "find": "    if _BILLING.search(text):",
+    "replace": "    if False:"
+  },
+  {
+    "test": "tests.test_pause.Classify.test_the_reset_time_is_read_in_its_zone",
+    "file": "ev/pause.py",
+    "find": "    if when.timestamp() < now - RESUME_MARGIN_SECONDS:\n        when += timedelta(days=1)",
+    "replace": "    pass"
+  },
+  {
+    "test": "tests.test_pause.Classify.test_note_writes_the_pause_once_and_keeps_its_since",
+    "file": "ev/pause.py",
+    "find": "        row = {\"since\": old.get(\"since\") or rows.now(),",
+    "replace": "        row = {\"since\": rows.now(),"
+  },
+  {
+    "test": "tests.test_pause.Classify.test_note_writes_the_pause_once_and_keeps_its_since",
+    "file": "ev/pause.py",
+    "find": "    kind = limited(error)\n    if not kind:\n        return None",
+    "replace": "    kind = limited(error) or \"limit\""
+  },
+  {
+    "test": "tests.test_pause.Flow.test_a_limit_failure_pauses_ev_with_one_line_and_no_ask_and_resumes_by_itself",
+    "file": "ev/driver.py",
+    "find": "    if not ok:\n        pause.note(error)",
+    "replace": "    pass"
+  },
+  {
+    "test": "tests.test_pause.Flow.test_the_tick_plans_no_turn_while_paused",
+    "file": "ev/runner.py",
+    "find": "    if pause.current() is None:\n        _guard(\"decide\"",
+    "replace": "    if True:\n        _guard(\"decide\""
+  },
+  {
+    "test": "tests.test_pause.Flow.test_a_limit_failure_pauses_ev_with_one_line_and_no_ask_and_resumes_by_itself",
+    "file": "ev/runner.py",
+    "find": "    if need == \"resume\":\n        resume()",
+    "replace": "    if False:\n        resume()"
+  },
+  {
+    "test": "tests.test_pause.Flow.test_a_limit_failure_pauses_ev_with_one_line_and_no_ask_and_resumes_by_itself",
+    "file": "ev/runner.py",
+    "find": "            items.add_event(\"\", project[\"id\"], \"paused\", text, items.RUNNER, f\"pause:{row['since']}\")\n            told.append(project[\"id\"])",
+    "replace": "            items.add_event(\"\", project[\"id\"], \"paused\", text, items.RUNNER, f\"pause:{time.time()}\")"
+  },
+  {
+    "test": "tests.test_pause.Flow.test_limit_failures_are_not_counted_against_the_project",
+    "file": "ev/runner.py",
+    "find": "        self.turns = {tid: t for tid, t in self.turns.items() if tid not in limit}",
+    "replace": "        pass"
+  },
+  {
+    "test": "tests.test_pause.Flow.test_the_drivers_refuse_every_turn_but_the_probe_while_paused",
+    "file": "ev/driver.py",
+    "find": "        if purpose != pause.PROBE and pause.current() is not None:",
+    "replace": "        if False:"
+  },
+  {
+    "test": "tests.test_pause.Flow.test_the_drivers_refuse_every_turn_but_the_probe_while_paused",
+    "file": "ev/driver.py",
+    "find": "        if purpose != pause.PROBE and pause.current() is not None:",
+    "replace": "        if pause.current() is not None:"
+  },
+  {
+    "test": "tests.test_pause.Flow.test_with_no_reset_time_a_probe_runs_every_ten_minutes_and_an_ok_probe_resumes",
+    "file": "ev/runner.py",
+    "find": "            if turn.ok:\n                resume()",
+    "replace": "            if False:\n                resume()"
+  },
+  {
+    "test": "tests.test_pause.Flow.test_with_no_reset_time_a_probe_runs_every_ten_minutes_and_an_ok_probe_resumes",
+    "file": "ev/pause.py",
+    "find": "    return \"probe\" if now >= probe else \"\"",
+    "replace": "    return \"probe\""
+  },
+  {
+    "test": "tests.test_pause.Flow.test_care_does_not_stop_on_a_limit_failure",
+    "file": "ev/care.py",
+    "find": "    if turn is not None and not (not turn.ok and pause.limited(turn.error)):",
+    "replace": "    if turn is not None:"
+  },
+  {
+    "test": "tests.test_pause.Flow.test_the_status_and_the_page_show_the_pause",
+    "file": "ev/cli.py",
+    "find": "    if held:\n        print(f\"paused: {pause.line(held)}\")",
+    "replace": "    if False:\n        print(f\"paused: {pause.line(held)}\")"
+  },
+  {
+    "test": "tests.test_pause.Flow.test_a_desk_turn_on_the_limit_keeps_the_message_queued",
+    "file": "ev/runner.py",
+    "find": "        if turn.refused or (not turn.ok and pause.limited(turn.error)):",
+    "replace": "        if turn.refused:"
+  },
+  {
+    "test": "tests.test_pause.Live.test_the_live_driver_starts_no_turn_and_writes_no_steer_while_paused",
+    "file": "ev/live.py",
+    "find": "        if pause.current() is not None:\n            return _refused(session_id, pause.REFUSED)",
+    "replace": "        if False:\n            return _refused(session_id, pause.REFUSED)"
+  },
+  {
+    "test": "tests.test_pause.Live.test_the_live_driver_starts_no_turn_and_writes_no_steer_while_paused",
+    "file": "ev/live.py",
+    "find": "if session is None or session.closing or pause.current() is not None:",
+    "replace": "if session is None or session.closing:"
   }
 ]

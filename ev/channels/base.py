@@ -8,12 +8,16 @@ handle_reply  one reply becomes "chat" (an owner chat row), "desk" (a message fo
               "feedback" (a feedback row), "own" (EV's own post: marked, nothing else), "ignored", or "retry" (the
               state could not be read; the reply is not marked and must be offered again).
               On a running project whose gate posts, with `front_desk` on, every reply goes to the front desk first
-              (owner ruling 2026-12-03: "One front desk per PI"); only the owner's can be forwarded to the PI.
+              (owner ruling 2026-12-03: "One front desk per PI"); only the owner's and a collaborator's can be
+              forwarded to the PI. Before the start (talk), the owner's and a collaborator's reply go to the talk
+              agent, and anyone else's to the front desk (read only), so no question goes unanswered.
 
 No reply answers an ask by itself (section 14, owner ruling 2026-12-03: "Main agent handles all of it."). The
 owner's reply (author id = the gate's owner id) goes to the item's agent as chat, with its ref, and the agent
 records an answer with `ev pi begin|answer --reply <ref>`; an item with no project gets its talk project first.
-Anyone else's reply is feedback and never reaches the PI (on a running project its front desk may answer it).
+A collaborator of the project (section 21: the owner named them in the thread) is heard like the owner, as
+collaborator chat with their name; code keeps the start, the budget and the close the owner's.
+Anyone else's reply is feedback and never reaches the PI (its front desk may answer it).
 Every reply is handled at most once: the handled reply refs are kept in cursors.json under the key
 `handled:<channel name>` (the last 2000), written under the same lock as the reply's effect.
 EV's own post is never a reply (EV posts as the owner, so its posts come back as the owner's replies): a
@@ -284,10 +288,13 @@ class _Decision(NamedTuple):
     item: dict | None = None
 
 
+DESK_STATES = ("start", "run", items.TALK)
+
+
 def _desk_on(channel: Channel, project: dict | None, cfg: dict) -> bool:
-    """True when a reply on this project goes to its front desk: the project runs (start or run), the gate posts
+    """True when the project has a front desk: it talks (before the start) or runs (start or run), the gate posts
     (the desk answers in the thread) and `front_desk` is on."""
-    return (project is not None and project.get("state") in ("start", "run") and channel.gate.get("post") is True
+    return (project is not None and project.get("state") in DESK_STATES and channel.gate.get("post") is True
             and cfg.get("front_desk", True) is True)
 
 
@@ -296,7 +303,9 @@ def _decide(channel: Channel, reply: Reply, cfg: dict) -> _Decision:
     2026-12-03: the main agent handles the replies). The owner's reply goes to the item's agent as chat: an item
     that has no project yet and whose intake ask is live gets its talk project first; a talk project keeps
     talking until its intake ask ends in a drop or a withdraw (after the agent's accept it talks until the
-    runner starts it). Anyone else's reply is feedback."""
+    runner starts it). A collaborator's reply is heard like the owner's (collaborator chat). On a project with a
+    front desk, a reply goes to the desk instead: every reply of a running project, and before the start every
+    reply that is neither the owner's nor a collaborator's. Anyone else's reply is feedback (too)."""
     item = items.item_by_ref(channel.name, reply.thread)
     if item is None:
         return _Decision("ignored")
@@ -309,8 +318,12 @@ def _decide(channel: Channel, reply: Reply, cfg: dict) -> _Decision:
     if project is not None and project.get("state") == items.TALK and intake_end is not None and not accepted_end:
         project = None  # its intake ask was dropped or withdrawn while it talked: nobody talks any more
     project_id = project["id"] if project else ""
-    if _desk_on(channel, project, cfg) and str(reply.text or "").strip():
-        owner = channel.is_owner(reply)
+    owner = channel.is_owner(reply)
+    author_id = str(reply.author_id or "").strip()
+    collaborator = not owner and project is not None and bool(author_id) and author_id in items.collaborators(project)
+    talking = project is not None and project.get("state") == items.TALK
+    if (_desk_on(channel, project, cfg) and str(reply.text or "").strip()
+            and not (talking and (owner or collaborator))):
         if not owner:
             _feedback(channel, reply, "", project_id, item["id"])
         try:
@@ -321,16 +334,17 @@ def _decide(channel: Channel, reply: Reply, cfg: dict) -> _Decision:
         if owner:
             _reply_event(channel, reply, item["id"], project_id)
         return _Decision("desk", item)
-    if channel.is_owner(reply) and str(reply.text or "").strip():
-        if project is None and intake_end is None:
+    if (owner or collaborator) and str(reply.text or "").strip():
+        if owner and project is None and intake_end is None:
             status, body = items.open_talk(item["id"], cfg)
             if status == 503:
                 return _Decision("retry")
             project = body if status == 200 else None
         if project is not None:
             try:
-                items.add_chat(project["id"], "owner", reply.text, via=channel.name, ref=str(reply.ref or ""),
-                               sent_at=channel.reply_epoch(reply))
+                items.add_chat(project["id"], "owner" if owner else "collaborator", reply.text, via=channel.name,
+                               ref=str(reply.ref or ""), sent_at=channel.reply_epoch(reply), author_id=author_id,
+                               author=reply.author)
             except ValueError:
                 return _Decision("ignored", item)
             _reply_event(channel, reply, item["id"], project["id"])

@@ -115,6 +115,7 @@ input[type="number"]:focus-visible, select:focus-visible { border-color: var(--i
 .claim .kinds { grid-column: 2; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .gloss { font: 400 var(--t-body)/var(--lh-body) var(--font-serif); color: var(--ink); padding-left: var(--s-3); border-left: 2px solid var(--line-strong); max-width: 72ch; margin-top: 4px; }
 .chat { border: 1px solid var(--line); border-radius: var(--r-card); background: var(--surface); margin-bottom: var(--s-3); }
+.collab { margin: 0; padding: var(--s-1) var(--s-3); font-size: 0.85em; color: var(--ink-3); }
 .chat-head { all: unset; box-sizing: border-box; cursor: pointer; width: 100%; display: flex; justify-content: space-between; align-items: center; padding: var(--s-2) var(--s-3); }
 .chat-head:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .chat-body { display: grid; gap: var(--s-2); padding: 0 var(--s-3) var(--s-3); }
@@ -446,7 +447,9 @@ function chatBlock(a) {
   const send = el("button", { type: "button", class: "btn quiet", id: "chat-send", disabled: !has }, "Send");
   send.addEventListener("click", () => sendChat(a.project));
   const msg = el("p", { class: "msg", id: "chat-msg", role: "status" }, has ? "" : "No agent yet");
+  const collab = (p && p.collaborators) || [];
   return el("section", { class: "chat", id: "chat", "aria-label": "Chat", "data-project": a.project }, head,
+    collab.length ? el("p", { class: "collab", id: "collaborators" }, "Also steers: " + collab.map(c => c.name ? c.name + " (" + c.id + ")" : c.id).join(", ")) : null,
     el("div", { class: "chat-body", id: "chat-body", hidden: !chatOpen },
       el("ol", { class: "chat-list", id: "chat-list" }), ta, el("div", { class: "actions" }, send, msg)));
 }
@@ -461,7 +464,7 @@ function drawChatList() {
   list.replaceChildren(...(lines.length ? lines.map(({ m, e }) => e
     ? el("li", { class: "cm-ev", "data-event": String(e.id) }, chip("src", e.from, "Came from"), el("span", { class: "cm-ev-tx" }, e.text), el("span", null, when(e.at)))
     : el("li", { class: "cm " + (m.from === "pi" ? "from-pi" : "from-owner"), "data-id": m.id },
-      el("div", { class: "cm-top" }, whoChip(m.from === "pi" ? "pi" : "owner"), chip("state " + m.state, m.state), el("span", null, when(m.at))),
+      el("div", { class: "cm-top" }, m.from === "collaborator" ? chip("who owner", m.author || "Collaborator", "A collaborator: steers this project") : whoChip(m.from === "pi" ? "pi" : "owner"), chip("state " + m.state, m.state), el("span", null, when(m.at))),
       el("p", { class: "cm-tx" }, m.text))) : [el("li", { class: "cm-none" }, "No messages.")]));
 }
 function toggleChat(on) {
@@ -742,7 +745,8 @@ $("findings-btn").addEventListener("click", () => toggleView("findings"));
 
 function drawBar() {
   const R = state.runner || {}, other = state.other_bad_lines || [];
-  $("runner").replaceChildren(...(R.off ? [chip("runner-off", "runner off", R.at ? `Last beat ${Math.round(R.age_seconds)}s ago` : "No heartbeat")] : []));
+  $("runner").replaceChildren(...(R.off ? [chip("runner-off", "runner off", R.at ? `Last beat ${Math.round(R.age_seconds)}s ago` : "No heartbeat")] : []),
+    ...(R.pause ? [chip("runner-off", R.pause, "EV is paused: it starts no turn until the limit resets")] : []));
   $("other-bad").replaceChildren(...(other.length ? [chip("warn", other.length + " bad rows", other.map(b => `${b.file} line ${b.line}`).join(", "))] : []));
 }
 
