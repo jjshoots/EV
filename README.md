@@ -4,7 +4,7 @@ EV runs research projects with headless Claude Code agents and shows the owner o
 
 A request for research (an **item**) arrives by hand, from a gate such as a Slack channel, or from a Claude Code session through EV's MCP server. It becomes an **intake ask** on one local page. No work starts until the owner accepts it: on the page, or in the item's thread in free words, read by the item's own agent. An accepted item is a **project**: one repo, one budget, one agent (a **PI**, a headless Claude Code session). The **runner** is plain code: it starts the agent, delivers answers and chat at the agent's next turn boundary, suggests a compact when the agent's context is large and runs it in the same session when the agent asks, and raises an ask when something needs a decision. All state is append-only files in the state dir (`$EV_HOME`, default `.ev` in the home folder). No state is in any repo.
 
-Version 0.4.2. Python 3.11 or newer, standard library only. It drives the installed `claude` CLI with the owner's login; it uses no API key and no Agent SDK.
+Version 0.4.3. Python 3.11 or newer, standard library only. It drives the installed `claude` CLI with the owner's login; it uses no API key and no Agent SDK.
 
 ## Install
 
