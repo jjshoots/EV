@@ -11,7 +11,8 @@ Accepted limit: interpreters and build tools (`python`, `node`, `make`, `npm`, .
 when an argument holds the word push, because research work must run code. A script can still run
 `git push` inside; the deny rules and this guard only see the command line.
 
-Standard library only; the deploy list comes in as an argument.
+Standard library and `ev.paths` only; the deploy list comes in as an argument. The read-only sessions (the
+front desk, the checkpoint review) share `read_refusal` and `read_hook`.
 """
 import json
 import os
@@ -19,6 +20,8 @@ import re
 import shlex
 import subprocess
 from pathlib import Path
+
+from ev import paths
 
 _OPS = ";&|()<>\n"
 _KEYWORDS = {"{", "}", "!", "if", "then", "else", "elif", "do", "while", "until", "fi", "done"}
@@ -803,12 +806,84 @@ def _blocked_below(folder: Path, blocked: set[str]) -> str:
     return ""
 
 
+def read_refusal(data: dict, roots: list[Path], blocked: list[str], who: str) -> str:
+    """The read part of a locked read-only session's PreToolUse rule (the front desk, the checkpoint review): ""
+    when allowed, else the message, which names `who`. Read, Glob and Grep only on paths inside `roots` (symlinks
+    resolved), with no blocked part, and a search only in a folder with no blocked folder under it. A path in EV's
+    state dir is refused unless it is inside a root that is itself in the state dir; the CLI's config folder is
+    always refused, and so is a search in a folder that holds either. The caller checks the tool name first."""
+    name = data.get("tool_name")
+    tool_input = data.get("tool_input") if isinstance(data.get("tool_input"), dict) else {}
+    roots = [Path(r).resolve() for r in roots if r]
+    blocked_set = {str(b) for b in blocked or () if b}
+    cwd = data.get("cwd") if isinstance(data.get("cwd"), str) and data.get("cwd") else ""
+    key = "file_path" if name == "Read" else "path"
+    given = tool_input.get(key)
+    if name == "Read" and not (isinstance(given, str) and given):
+        return "EV: Read needs a file_path."
+    if not isinstance(given, str) or not given:
+        given = cwd
+    if not given:
+        return f"EV: {name} needs a path inside the folders {who} may read."
+    target = Path(given) if Path(given).is_absolute() else Path(cwd or "/nonexistent") / given
+    try:
+        target = target.resolve()
+    except (OSError, RuntimeError):
+        return "EV: the path cannot be read, so it is refused."
+    try:
+        home, config_dir = paths.home().resolve(), paths.claude_dir().resolve()
+    except (OSError, RuntimeError):
+        return "EV: the state dir cannot be read, so the call is refused."
+    if not _inside(target, roots):
+        return f"EV: {target} is outside the folders {who} may read; refused."
+    if _inside(target, [config_dir]):
+        return f"EV: {target} is in the CLI's config folder; refused."
+    if _inside(target, [home]) and not _inside(target, [r for r in roots if _inside(r, [home])]):
+        return f"EV: {target} is in EV's state dir, outside the folders {who} may read; refused."
+    part = _blocked_part(target, roots, blocked_set)
+    if part:
+        return f"EV: {target} is in a blocked folder ({part}); refused."
+    for field in ("pattern", "glob") if name in ("Glob", "Grep") else ():
+        value = tool_input.get(field)
+        if name == "Grep" and field == "pattern":
+            continue
+        if isinstance(value, str) and (value.startswith(("/", "~")) or ".." in value
+                                       or any(b in re.split(r"[/\\]", value) for b in blocked_set)):
+            return f"EV: the {field} {value!r} may leave the folder or name a blocked folder; refused."
+    if name in ("Glob", "Grep") and target.is_dir():
+        if any(target in inner.parents for inner in (home, config_dir)):
+            return f"EV: {target} holds EV's state dir or the CLI's config folder; search a narrower folder."
+        below = _blocked_below(target, blocked_set)
+        if below:
+            return (f"EV: {target} holds a blocked folder ({below}); search a narrower folder."
+                    if below != "?" else f"EV: {target} is too large to check for blocked folders; search a "
+                                         "narrower folder.")
+    return ""
+
+
+def read_hook(stdin_text: str, refusal, who: str = "") -> tuple[int, str]:
+    """(0, "") to allow, (2, message) to refuse one tool call of a locked session: `refusal(data) -> str` decides;
+    input that cannot be read, and a refusal that fails, refuse the call (fail closed). `who` names the session in
+    the message for input that is not JSON."""
+    try:
+        data = json.loads(stdin_text)
+    except (ValueError, TypeError):
+        return 2, (f"EV: the hook input is not JSON; {who} call is refused." if who
+                   else "EV: the hook input is not JSON, so the call is refused.")
+    try:
+        if not isinstance(data, dict):
+            return 2, "EV: the hook input is not a JSON object, so the call is refused."
+        message = refusal(data)
+        return (0, "") if not message else (2, message)
+    except Exception as error:
+        return 2, f"EV: the guard failed ({type(error).__name__}), so the call is refused."
+
+
 def desk_refusal(data: dict, roots: list[Path], blocked: list[str]) -> str:
     """The front desk's PreToolUse rule (owner ruling 2026-12-03: the same read access for everyone: EV records and
     the project's experiment folder, read-only; `blocked_parts` stay closed). "" when allowed, else the message.
-    Read, Glob and Grep only on paths inside `roots` (symlinks resolved), with no blocked part, and a search only in
-    a folder with no blocked folder under it; Bash only `ev desk forward|compact <words>` with no shell character.
-    Every other tool is refused."""
+    Read, Glob and Grep as `read_refusal` (the desk folder and the experiment folder); Bash only
+    `ev desk forward|compact|collaborator|skip <words>` with no shell character. Every other tool is refused."""
     name = data.get("tool_name")
     tool_input = data.get("tool_input") if isinstance(data.get("tool_input"), dict) else {}
     if name not in DESK_TOOLS:
@@ -825,53 +900,22 @@ def desk_refusal(data: dict, roots: list[Path], blocked: list[str]) -> str:
             return ("EV: the front desk may run only `ev desk forward|skip --reply <ref>`, "
                     "`ev desk collaborator add|remove <user id> --reply <ref>` or `ev desk compact`.")
         return ""
-    roots = [Path(r).resolve() for r in roots if r]
-    blocked_set = {str(b) for b in blocked or () if b}
-    cwd = data.get("cwd") if isinstance(data.get("cwd"), str) and data.get("cwd") else ""
-    key = "file_path" if name == "Read" else "path"
-    given = tool_input.get(key)
-    if name == "Read" and not (isinstance(given, str) and given):
-        return "EV: Read needs a file_path."
-    if not isinstance(given, str) or not given:
-        given = cwd
-    if not given:
-        return f"EV: {name} needs a path inside the desk folder or the experiment folder."
-    target = Path(given) if Path(given).is_absolute() else Path(cwd or "/nonexistent") / given
-    try:
-        target = target.resolve()
-    except (OSError, RuntimeError):
-        return "EV: the path cannot be read, so it is refused."
-    if not _inside(target, roots):
-        return f"EV: {target} is outside the desk folder and the experiment folder; refused."
-    part = _blocked_part(target, roots, blocked_set)
-    if part:
-        return f"EV: {target} is in a blocked folder ({part}); refused."
-    for field in ("pattern", "glob") if name in ("Glob", "Grep") else ():
-        value = tool_input.get(field)
-        if name == "Grep" and field == "pattern":
-            continue
-        if isinstance(value, str) and (value.startswith(("/", "~")) or ".." in value
-                                       or any(b in re.split(r"[/\\]", value) for b in blocked_set)):
-            return f"EV: the {field} {value!r} may leave the folder or name a blocked folder; refused."
-    if name in ("Glob", "Grep") and target.is_dir():
-        below = _blocked_below(target, blocked_set)
-        if below:
-            return (f"EV: {target} holds a blocked folder ({below}); search a narrower folder."
-                    if below != "?" else f"EV: {target} is too large to check for blocked folders; search a "
-                                         "narrower folder.")
-    return ""
+    return read_refusal(data, roots, blocked, "the front desk")
 
 
 def desk_hook(stdin_text: str, roots: list[Path], blocked: list[str]) -> tuple[int, str]:
     """(0, "") to allow, (2, message) to refuse a front-desk tool call; input that cannot be read is refused."""
-    try:
-        data = json.loads(stdin_text)
-    except (ValueError, TypeError):
-        return 2, "EV: the hook input is not JSON; the front desk call is refused."
-    try:
-        if not isinstance(data, dict):
-            return 2, "EV: the hook input is not a JSON object, so the call is refused."
-        message = desk_refusal(data, roots, blocked)
-        return (0, "") if not message else (2, message)
-    except Exception as error:
-        return 2, f"EV: the guard failed ({type(error).__name__}), so the call is refused."
+    return read_hook(stdin_text, lambda data: desk_refusal(data, roots, blocked), "the front desk")
+
+
+CHECKPOINT_TOOLS = ("Read", "Glob", "Grep")
+
+
+def checkpoint_refusal(data: dict, roots: list[Path], blocked: list[str]) -> str:
+    """The checkpoint review's PreToolUse rule (design section 5.4, 10.1): Read, Glob and Grep only, as
+    `read_refusal` on its roots (the experiment folder and its snapshot folder). Every other tool, Bash too, is
+    refused."""
+    name = data.get("tool_name")
+    if name not in CHECKPOINT_TOOLS:
+        return f"EV: the checkpoint review has no tool {name!r}; it only reads its snapshot and the experiment folder."
+    return read_refusal(data, roots, blocked, "the checkpoint review")

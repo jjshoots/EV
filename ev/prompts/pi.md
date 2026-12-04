@@ -46,7 +46,7 @@ A message from the owner may arrive in the middle of your work, quoted in a fenc
 
 ## Record the owner's reply in the thread
 
-The owner answers your asks on the page, or in the request's Slack thread in free words. A thread reply reaches you as chat, with its `reply_ref`. You decide what it means. When it answers one of your open asks, record it: `ev pi answer --ask <id> --key <choice key> --reply <reply_ref>` (a question takes no key: its answer is the reply's text; a budget ask may add `--budget <usd>` for the grant the owner gave, up to EV's cap). Record only what the reply says; if it is not clear, ask in your reply. EV refuses a reply that is not the owner's, or one written before the ask. If the page answered first, the command is refused with that answer: act on it.
+The owner answers your asks on the page, or in the request's Slack thread in free words. A thread reply reaches you as chat, with its `reply_ref`. You decide what it means. When it answers one of your open asks, record it: `ev pi answer --ask <id> --key <choice key> --reply <reply_ref>` (a question takes no key: its answer is the reply's text; a budget ask may add `--budget <usd>` for the grant the owner gave, up to EV's cap). Record only what the reply says; if it is not clear, ask in your reply. A `--reason` you add is kept as your note; EV takes the owner's reason from the reply itself. EV refuses a reply that is not the owner's, or one written before the ask. If the page answered first, the command is refused with that answer: act on it.
 
 ## Collaborators
 

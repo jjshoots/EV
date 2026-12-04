@@ -89,6 +89,12 @@ body { display: grid; grid-template-rows: 52px minmax(0, 1fr); overflow: hidden;
 .pick p { color: var(--ink-2); max-width: 68ch; }
 .pick .flip { font-size: var(--t-meta); border-top: 1px dashed var(--line-strong); padding-top: var(--s-2); }
 .pick b { color: var(--ink); }
+.review { border: 1px dashed var(--line-strong); border-radius: var(--r-card); padding: var(--s-4) var(--s-5); display: grid; gap: var(--s-2); }
+.review h3 { font: 600 var(--t-meta)/var(--lh-body) var(--font-sans); color: var(--ink-2); }
+.review p, .review li { color: var(--ink-2); max-width: 68ch; white-space: pre-wrap; }
+.review ol, .review ul { margin: 0; padding-left: var(--s-5); display: grid; gap: 6px; }
+.review b { color: var(--ink); }
+.review .cites { font-size: var(--t-meta); color: var(--ink-3); }
 .rec { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--s-2) var(--s-5); align-items: end; max-width: 60em; }
 .rec textarea { min-height: 52px; }
 .rec .side { display: grid; gap: 6px; justify-items: end; }
@@ -326,6 +332,31 @@ function shownPick(a) {
   return null;
 }
 
+// The checkpoint review of a live ask: advisory; it never holds the ask. None: no block.
+function reviewBlock(a) {
+  const c = a.checkpoint;
+  if (!c) return null;
+  const points = Array.isArray(c.points) ? c.points : [], open = Array.isArray(c.open) ? c.open : [];
+  const own = c.own_option && typeof c.own_option === "object" ? c.own_option : null;
+  return el("div", { class: "review o4", id: "review" },
+    el("h3", null, "Checkpoint review (advisory; it does not hold this ask)"),
+    !points.length && c.error ? el("p", { id: "review-failed" }, "The review failed.") : null,
+    points.length ? el("ol", { id: "review-points" }, ...points.map(p => el("li", null,
+      el("b", null, String((p && p.lens) || "point") + ": "), String((p && p.text) || ""),
+      p && Array.isArray(p.cites) && p.cites.length ? el("span", { class: "cites" }, " (" + p.cites.map(String).join(", ") + ")") : null))) : null,
+    own ? el("p", { id: "review-option" }, el("b", null, "Its own option: "), String(own.text || ""), own.why ? " (" + String(own.why) + ")" : "") : null,
+    open.length ? el("div", null, el("b", null, "Open: "), el("ul", { id: "review-open" }, ...open.map(o => el("li", null, String(o))))) : null);
+}
+
+// The reason label: an override of the pick the card shows asks why, in one line.
+function reasonLabel(a, key) {
+  const stop = isStop(a), pk = shownPick(a);
+  if (key && pk && key !== pk.key)
+    return [`You chose differently from the ${pk.kind === "proxy" ? "proxy's" : "agent's"} pick (${pk.key}). Why, in one line? `,
+      el("span", { class: stop ? "req" : "optional" }, stop ? "Needed." : "Optional.")];
+  return ["Your reason: ", el("span", { class: stop ? "req" : "optional" }, stop ? "needed" : "optional")];
+}
+
 // ---------- The queue, the decision, what it rests on ----------
 function drawQueue() {
   const asks = state.asks, items = [];
@@ -420,13 +451,14 @@ function drawDecision(a) {
       pk ? el("div", { class: "pick o4", id: "pick" },
         el("div", { class: "lab" }, el("h3", null, pk.key), chip("who " + pk.kind, pk.label), pk.sure ? sureChip(pk.sure) : null, pk.defer ? chip("warn", "Proxy defers") : null),
         el("p", null, el("b", null, "Why: "), pk.why || ""),
-        el("p", { class: "flip" }, el("b", null, "Would change it: "), pk.would_change || "")) : null),
+        el("p", { class: "flip" }, el("b", null, "Would change it: "), pk.would_change || "")) : null,
+      reviewBlock(a)),
     el("div", { class: "col" },
       el("ol", { class: "choices o3", id: "choices", role: "radiogroup", "aria-label": "Choices" }, ...cards),
       el("div", { class: "rec o5" },
         intake ? intakeInputs(a, d) : null,
         el("div", { class: "field" },
-          el("label", { for: "reason" }, "Your reason: ", el("span", { class: stop ? "req" : "optional" }, stop ? "needed" : "optional")), ta),
+          el("label", { for: "reason", id: "reason-label" }, ...reasonLabel(a, d.key)), ta),
         el("div", { class: "side" }, send, el("span", { class: "hint" }, el("kbd", null, "Enter"), " Answers are final.")),
         msg),
       webLink(a.demo) ? el("p", { class: "o5" }, el("a", { class: "go", href: a.demo, target: "_blank", rel: "noopener", id: "demo" }, "Try the demo")) : null),
@@ -536,6 +568,7 @@ function choose(a, key) {
   touched = true;
   drafts[a.id].key = key;
   document.querySelectorAll("#choices .ch").forEach(b => b.setAttribute("aria-checked", String(b.dataset.key === key)));
+  if ($("reason-label")) $("reason-label").replaceChildren(...reasonLabel(a, key));
   $("msg").className = "msg"; $("msg").textContent = "";
 }
 function setBusy(on) {
@@ -705,7 +738,8 @@ function drawAnswers() {
     !list.length ? el("p", { class: "sv-none", id: "answers-none" }, "No answers match.") :
     el("ol", { class: "sv-rows", id: "answer-rows" }, ...list.map(r => el("li", { "data-ask": r.ask_id },
       el("div", { class: "nm" }, projectChip(r.project, r), isStop(r) ? levelChip(true) : null),
-      el("div", { class: "tx" }, el("p", null, r.ask), el("p", { class: "sub" }, el("b", null, r.end === "answer" ? (r.key || "reply") : "withdrawn"), r.text ? ": " + r.text : "", r.reason ? ": " + r.reason : "")),
+      el("div", { class: "tx" }, el("p", null, r.ask), el("p", { class: "sub" }, el("b", null, r.end === "answer" ? (r.key || "reply") : "withdrawn"), r.text ? ": " + r.text : "", r.reason ? ": " + r.reason : ""),
+        r.agent_note ? el("p", { class: "sub" }, el("b", null, "Agent's note: "), r.agent_note) : null),
       el("div", { class: "sub" }, whoChip(whoKind(r.by) || r.by, r.author || ""), " via " + (r.via || "none"),
         r.budget_usd != null ? " · " : null, r.budget_usd != null ? costChip(r.budget_usd, "Budget") : null, r.repo ? " · " + r.repo : null),
       el("div", { class: "ag" }, when(r.at))))));

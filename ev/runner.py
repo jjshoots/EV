@@ -41,6 +41,7 @@ The state-dir lock is never held across a driver call or a channel call.
 import fcntl
 import json
 import logging
+import math
 import os
 import re
 import secrets
@@ -51,7 +52,8 @@ import uuid
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from ev import asks, care, config, desk, driver as driver_module, floor, items, live, pause, paths, rows, spend
+from ev import asks, care, checkpoint, config, desk, driver as driver_module, floor, items, live, pause, paths, rows
+from ev import spend
 from ev import channels as channels_module
 
 log = logging.getLogger("ev.runner")
@@ -88,6 +90,10 @@ BUDGET_SPENT = "The budget is spent"
 _mem = threading.Lock()
 _turns_in_flight: set = set()
 _picks_in_flight: set = set()
+_checkpoints_in_flight: set = set()
+# When this process's runner loop started (epoch seconds); `run` sets it. An ask raised before it gets no
+# checkpoint review (no burst on a restart). None: no loop started, no review.
+_started: float | None = None
 _desk_in_flight: set = set()
 _slack_in_flight: set = set()
 
@@ -379,6 +385,28 @@ def _decide(cfg: dict, driver, pool) -> None:
             continue
         _submit(pool, f"pick {ask['id']}", lambda a=ask: floor.pick(a, cfg, driver), _key(ask["id"]),
                 _picks_in_flight)
+
+
+def _checkpoint(cfg: dict, driver, pool) -> None:
+    """Submit the checkpoint review of each live ask that is due (design 00 §10.5), at most `checkpoint_max` in
+    flight. Nothing waits on a review; it never touches the ask."""
+    since = None if _started is None else math.floor(_started)  # ask times are whole seconds
+    if since is None or not cfg.get("checkpoint_kinds"):
+        return
+    all_asks, decisions, bad = rows.read_all()
+    if bad:
+        return
+    done = items.checkpoints()
+    room = int(cfg.get("checkpoint_max", 2))
+    for ask in rows.live_asks(all_asks, decisions):
+        if not checkpoint.due(ask, cfg, done, since):
+            continue
+        with _mem:
+            busy = sum(1 for key in _checkpoints_in_flight if key[0] == str(paths.home()))
+        if busy >= room:
+            return
+        _submit(pool, f"checkpoint {ask['id']}", lambda a=ask: checkpoint.run(a, cfg, driver),
+                _key(f"checkpoint:{ask['id']}"), _checkpoints_in_flight)
 
 
 class _Snapshot:
@@ -1120,6 +1148,9 @@ def _event_post(cfg: dict, channel, item: dict, event: dict, live: dict) -> str 
         return f"Agent reply:\n{message.get('text', '')}"
     if kind == "chat":
         return event["text"] if event["text"] == items.CHAT_MIRROR and _mirror_due(channel, str(item["ref"])) else None
+    if kind == "checkpoint":
+        ask, row = live.get(ref), items.checkpoints().get(ref)
+        return None if ask is None or row is None or not row.get("points") else checkpoint.post(row, ask)
     if kind in CLOSE_KINDS and event.get("project"):
         return close_post(event, cfg.get("port", 8765), channels_module.base.MAX_POST - NOW_ROOM)
     return event["text"]
@@ -1346,6 +1377,7 @@ def tick(cfg: dict, driver, channels: list, pool) -> None:
     _guard("pause", _pause_step, cfg, driver, pool)
     if pause.current() is None:
         _guard("decide", _decide, cfg, driver, pool)
+        _guard("checkpoint", _checkpoint, cfg, driver, pool)
         _guard("projects", _projects, cfg, driver, pool)
         for channel in channels:
             _guard(f"desk {channel.name}", _desk, cfg, driver, channel, pool)
@@ -1356,7 +1388,8 @@ def tick(cfg: dict, driver, channels: list, pool) -> None:
 def recover() -> None:
     """For every live turn: kill its recorded process group, then write its end row `runner restarted`. A live
     process that a runner left behind (a crash: `ev stop` closes them first) is killed, so that two processes never
-    hold one session; the next turn resumes the session."""
+    hold one session; the next turn resumes the session. Checkpoint snapshot folders left by a kill are removed."""
+    checkpoint.clear_snapshots()
     for record in live.leftover():
         pid = record.get("pid")
         if isinstance(pid, int) and not isinstance(pid, bool) and pid > 1 and driver_module.is_turn_process(pid):
@@ -1414,6 +1447,7 @@ def _sleep_seconds(cfg: dict, channels: list) -> float:
 def run(cfg: dict, driver=None, channels=None, ticks: int | None = None) -> int:
     """The runner loop. 1 when the config is not valid or another runner holds the lock.
     `driver`, `channels`, `ticks` are test seams."""
+    global _started
     problems = config.validate(cfg)
     if problems:
         for line in problems:
@@ -1428,6 +1462,7 @@ def run(cfg: dict, driver=None, channels=None, ticks: int | None = None) -> int:
             print("A runner is already on.")
             return 1
         log.info("runner on: pid %s, state dir %s", os.getpid(), paths.home())
+        _started = time.time()
         recover()
         own_driver, own_channels = driver is None, channels is None
         driver = driver if driver is not None else live.LiveDriver(cfg)
@@ -1440,8 +1475,9 @@ def run(cfg: dict, driver=None, channels=None, ticks: int | None = None) -> int:
         if threading.current_thread() is threading.main_thread():
             for sig in (signal.SIGTERM, signal.SIGINT):
                 old[sig] = signal.signal(sig, lambda *_: stop.set())
-        # Room for the turns, the picks, the front desks, and three channel jobs per gate.
-        workers = int(cfg.get("max_agents", 12)) + 4 + 3 * len(cfg.get("gates") or [])
+        # Room for the turns, the picks, the front desks, the checkpoint reviews, and three channel jobs per gate.
+        workers = (int(cfg.get("max_agents", 12)) + 4 + int(cfg.get("checkpoint_max", 2))
+                   + 3 * len(cfg.get("gates") or []))
         pool = ThreadPoolExecutor(max_workers=workers, thread_name_prefix="ev-turn")
         count = 0
         try:
@@ -1467,6 +1503,7 @@ def run(cfg: dict, driver=None, channels=None, ticks: int | None = None) -> int:
                     driver.cfg = cfg
         finally:
             log.info("runner off after %s ticks", count)
+            _started = None
             if hasattr(driver, "close_all"):
                 driver.close_all(live.CLOSE_WAIT_SECONDS)  # stdin closed: background agents may finish
             pool.shutdown(wait=ticks is not None, cancel_futures=ticks is None)

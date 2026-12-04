@@ -24,7 +24,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path, PurePath
 from urllib.parse import parse_qs, urlsplit
 
-from ev import asks, config, items, pause, paths, rows, spend, titles
+from ev import asks, config, items, ledger, pause, paths, rows, spend, titles
 
 MAX_BODY = 16 * 1024
 WEB = Path(__file__).resolve().parent / "web"
@@ -108,21 +108,37 @@ def runner_state(cfg: dict) -> dict:
             "off": age is None or age > 3 * tick, "pause": pause.line(held) if held else ""}
 
 
+def _owner_reply_text(ask: dict, ref: str, replies: dict[str, list]) -> str:
+    """The text of the owner's (or a collaborator's, design section 21) chat row `ref` of the ask's project (of the
+    project its item became, for an intake ask), or "". `replies` holds those rows per project, read once."""
+    project = ask.get("project", "")
+    if project == asks.INTAKE:
+        project = next((p for p, row in items.projects().items() if row.get("item_id") == ask.get("item_id")), "")
+    if project not in replies:
+        try:
+            replies[project] = [m for m in items.chat(project) if m.get("from") in items.STEER_FROM] if project else []
+        except ValueError:
+            replies[project] = []
+    return next((str(m.get("text", "")) for m in replies[project] if ref and m.get("ref") == ref), "")
+
+
 def _answers(found: list[dict], decisions: list[dict], named: dict[str, str]) -> list[dict]:
-    """Ended asks joined with their first end row, newest first, at most MAX_ANSWERS. `named` maps a project id
-    or an item id to its title; an answer carries the title of its project, or of its item before acceptance."""
-    by_id = {a["id"]: a for a in found}
-    out, seen = [], set()
-    for row in decisions:
-        ask = by_id.get(row["ask_id"])
-        if ask is None or row["ask_id"] in seen:
-            continue
-        seen.add(row["ask_id"])
+    """Ended asks joined with their first end row (ledger.ended), newest first, at most MAX_ANSWERS. `named` maps a
+    project id or an item id to its title; an answer carries the title of its project, or of its item before
+    acceptance. An answer recorded by the agent (`by: agent`) carries the owner's reply as `reason` and the agent's
+    own line as `agent_note`."""
+    out = []
+    replies: dict[str, list] = {}
+    for ask, row in ledger.ended(found, decisions):
+        reason = row.get("reason", "")
         one = {"ask_id": row["ask_id"], "project": ask.get("project", ""), "kind": ask.get("kind", ""),
                "level": ask.get("level", ""), "ask": ask.get("ask", ""), "end": row.get("end", ""),
                "key": row.get("key", ""), "by": row.get("by", ""), "via": row.get("via", ""),
-               "reason": row.get("reason", ""), "at": row.get("at", ""),
+               "reason": reason, "at": row.get("at", ""),
                "title": named.get(ask.get("project", "")) or named.get(ask.get("item_id", ""), "")}
+        if row.get("by") == "agent":
+            one["reason"] = _owner_reply_text(ask, row.get("reply_ref", ""), replies)
+            one["agent_note"] = reason
         if row.get("by") == "person":
             one["author"] = row.get("author", "")
         if ask.get("item_id"):
@@ -148,9 +164,10 @@ def run_bad_lines() -> list[dict]:
 
 
 def other_bad_lines() -> list[dict]:
-    """The bad lines of every state file the page does not read for its asks: picks, items, projects,
+    """The bad lines of every state file the page does not read for its asks: picks, checkpoints, items, projects,
     findings, feedback, posts, turns and agent sessions."""
-    return rows.read_rows(paths.picks(), ("ask_id",))[1] + items.bad_lines() + run_bad_lines()
+    return (rows.read_rows(paths.picks(), items.PICK_NEED)[1]
+            + rows.read_rows(paths.checkpoints(), items.CHECKPOINT_NEED)[1] + items.bad_lines() + run_bad_lines())
 
 
 def encode(code: int, body: dict) -> tuple[int, bytes]:
@@ -168,8 +185,7 @@ def current_state(project: str = "") -> dict:
     live = [] if bad else rows.live_asks(found, decisions)
     # Interrupts first, then the largest cost of the pick (a cost that is not known counts as the largest), then the oldest.
     live.sort(key=lambda a: (a["level"] != "interrupt", -cost_rank(a), a["at"]))
-    pick_rows, _ = rows.read_rows(paths.picks(), ("ask_id",))
-    picks = rows.latest(pick_rows, "ask_id")
+    picks, checkpoints = items.picks(), items.checkpoints()
     item_rows = items.items()
     proposed = {i["id"]: i["question"] for i in item_rows if i.get("question")}
     by_item = {i["id"]: i for i in item_rows}
@@ -189,6 +205,9 @@ def current_state(project: str = "") -> dict:
         pick = picks.get(one["id"])
         if pick is not None:
             one["proxy_pick"] = {name: pick.get(name, "") for name in PICK_FIELDS}
+        review = checkpoints.get(one["id"])
+        if review is not None:
+            one["checkpoint"] = {name: review.get(name) for name in ledger.CHECKPOINT_FIELDS}
     sessions = session_ids()
     projects = [{"id": p["id"], "title": named[p["id"]], "item_id": p.get("item_id", ""),
                  "question": p.get("question", ""), "state": p.get("state", ""),

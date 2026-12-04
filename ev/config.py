@@ -28,6 +28,9 @@ _PLUGIN_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*@[A-Za-z0-9][A-Za-z0-9._-]*"
 log = logging.getLogger("ev.config")
 NUMBER_FIELDS = ("budget_default_usd", "budget_max_usd", "compact_at_tokens", "turn_limit_seconds", "tick_seconds")
 TEXT_FIELDS = ("decision_skill", "model", "slack_bot_token_file", "front_desk_model")
+# The ask kinds a checkpoint review may run on (a subset of asks.KINDS; config cannot import asks).
+CHECKPOINT_KINDS = ("close", "direction", "budget", "approve", "demo", "care", "stopped")
+MAX_CHECKPOINTS = 4
 SKILL_FIELDS = ("stash_skill", "regain_skill")
 READ_FIELDS = ("slack_ingest_seconds", "slack_replies_seconds", "slack_replies_waiting_seconds",
                "slack_api_poll_seconds")
@@ -55,6 +58,9 @@ DEFAULTS: dict = {
     "front_desk": True,
     "front_desk_model": "sonnet",
     "front_desk_per_thread_per_hour": 20,
+    "checkpoint_kinds": ["close", "direction", "budget"],
+    "checkpoint_model": "opus",
+    "checkpoint_max": 2,
     "stash_skill": "",
     "regain_skill": "",
     "model": "",
@@ -186,6 +192,14 @@ def validate(cfg: dict) -> list[str]:
         problems.append("front_desk: must be true or false.")
     if not _is_int(cfg.get("front_desk_per_thread_per_hour")) or not 1 <= cfg["front_desk_per_thread_per_hour"] <= 1000:
         problems.append("front_desk_per_thread_per_hour: must be a whole number from 1 to 1000.")
+    kinds = cfg.get("checkpoint_kinds")
+    if not _strings(kinds) or any(k not in CHECKPOINT_KINDS for k in kinds):
+        problems.append(f"checkpoint_kinds: must be a list of ask kinds from: {', '.join(CHECKPOINT_KINDS)} "
+                        f"(empty turns the checkpoint review off).")
+    if not isinstance(cfg.get("checkpoint_model"), str) or not cfg["checkpoint_model"].strip():
+        problems.append("checkpoint_model: must be a model name.")
+    if not _is_int(cfg.get("checkpoint_max")) or not 1 <= cfg["checkpoint_max"] <= MAX_CHECKPOINTS:
+        problems.append(f"checkpoint_max: must be a whole number from 1 to {MAX_CHECKPOINTS}.")
     if _is_number(cfg.get("tick_seconds")) and cfg["tick_seconds"] > MAX_TICK_SECONDS:
         problems.append(f"tick_seconds: must be {MAX_TICK_SECONDS} or less.")
     for key in READ_FIELDS:
