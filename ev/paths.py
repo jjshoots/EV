@@ -149,6 +149,27 @@ def handoff_dir(project: str) -> Path:
     return home() / "handoff" / safe_name(project, "project")
 
 
+def files(project: str) -> Path:
+    """The folder of the files people posted in the project's thread (design 3.5, F1)."""
+    return handoff_dir(project) / "files"
+
+
+_FILE_ID = re.compile(r"[A-Za-z0-9]{1,40}")
+_UNSAFE = re.compile(r"[^A-Za-z0-9._-]")
+MAX_FILE_NAME = 80
+
+
+def saved_file(project: str, file_id: str, name: str) -> Path:
+    """Where a thread file is saved: `files(project)/<file id>_<safe name>`. The safe name is the basename, each
+    character outside [A-Za-z0-9._-] replaced by `_`, at most 80 characters, so it never leaves the folder. A file
+    id that is not letters and digits is a ValueError naming the field."""
+    if not isinstance(file_id, str) or not _FILE_ID.fullmatch(file_id):
+        raise ValueError(f"file id: not a Slack file id: {file_id!r}")
+    base = str(name or "").replace("\\", "/").rsplit("/", 1)[-1]
+    safe = _UNSAFE.sub("_", base)[:MAX_FILE_NAME].strip(".") or "file"
+    return files(project) / f"{file_id}_{safe}"
+
+
 def handoff(project: str) -> Path:
     return handoff_dir(project) / "handoff.md"
 

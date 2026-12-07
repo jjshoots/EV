@@ -182,7 +182,7 @@ class PostOn(ChannelCase):
         self.assertEqual(len(self.channel.sent), 1)
         thread, text = self.channel.sent[0]
         self.assertEqual(thread, PARENT_TS)
-        self.assertEqual(ev.version(), "0.4.3")
+        self.assertEqual(ev.version(), "0.4.4")
         self.assertEqual(text.splitlines()[-1], f"Posted by EV {ev.version()}")
         self.assertEqual(text.splitlines()[0], "Started.")
         found = self.posts()
@@ -195,6 +195,22 @@ class PostOn(ChannelCase):
         self.assertTrue(self.channel.post(item, "accepted", ask["id"], "x" * 5000))
         text = self.channel.sent[0][1]
         self.assertEqual(text, "x" * 3000 + f"\nPosted by EV {ev.version()}")
+
+    def test_long_text_is_cut_at_a_line_end(self) -> None:
+        item, ask, _ = self.accepted()
+        body = "\n".join(f"| row {n:04d} | {'y' * 40} |" for n in range(200))
+        self.assertTrue(self.channel.post(item, "accepted", ask["id"], body))
+        text = self.channel.sent[0][1]
+        kept, signature = text.split("\n\n")
+        self.assertLessEqual(len(kept), base.MAX_POST)
+        self.assertTrue(body.startswith(kept + "\n"))
+        self.assertEqual(signature, f"Posted by EV {ev.version()}")
+
+    def test_a_table_row_gets_a_blank_line_before_the_signature(self) -> None:
+        item, ask, _ = self.accepted()
+        table = "Tides:\n| pier | cm |\n|---|---:|\n| south | 12 |"
+        self.assertTrue(self.channel.post(item, "accepted", ask["id"], table + "\n" + base.now_line("running")))
+        self.assertEqual(self.channel.sent[0][1], f"{table}\n\n_Now: running._ · Posted by EV {ev.version()}")
 
     def test_bad_posts_line_refuses_with_a_log_line(self) -> None:
         item, ask, _ = self.accepted()
@@ -222,6 +238,21 @@ class PostOn(ChannelCase):
         other = FakeChannel({**self.gate, "channel": "C0000000002"}, self.cfg)
         self.assertFalse(other.post(item, "accepted", ask["id"], "Started."))
         self.assertEqual(other.sent, [])
+
+
+class CutLines(EvCase):
+    def test_text_that_fits_is_kept(self) -> None:
+        self.assertEqual(base.cut_lines("ab\ncd", 5), "ab\ncd")
+        self.assertEqual(base.cut_lines("", 0), "")
+
+    def test_a_long_text_ends_at_the_last_line_end_that_fits(self) -> None:
+        self.assertEqual(base.cut_lines("ab\ncd\nef", 6), "ab\ncd")
+        self.assertEqual(base.cut_lines("ab\ncd\nef", 5), "ab\ncd")
+        self.assertEqual(base.cut_lines("ab\ncd\nef", 4), "ab")
+
+    def test_a_first_line_longer_than_the_room_is_cut_at_the_room(self) -> None:
+        self.assertEqual(base.cut_lines("abcdef\ngh", 4), "abcd")
+        self.assertEqual(base.cut_lines("x" * 10, 3), "xxx")
 
 
 class Ingest(ChannelCase):
@@ -495,21 +526,21 @@ class SlackChannel(ChannelCase):
         with self.assertLogs("ev.slack", "ERROR"):
             self.assertEqual(channel.read_replies([PARENT_TS], "{}"), ([], "{}"))
 
-    def send(self, text: str = "Started.\nPosted by EV 0.4.3", is_error: bool = False, **changes) -> dict:
+    def send(self, text: str = "Started.\nPosted by EV 0.4.4", is_error: bool = False, **changes) -> dict:
         tool_input = {"channel_id": CHANNEL, "thread_ts": PARENT_TS, "message": text, **changes}
         return {"type": "tool_result", "tool_name": SEND, "is_error": is_error, "tool_input": tool_input,
                 "content": "sent"}
 
     def posted(self, *results, ok: bool = True) -> tuple[bool, FakeDriver]:
         channel, driver = self.slack(Turn(ok=ok, tool_results=list(results)))
-        return channel._post(PARENT_TS, "Started.\nPosted by EV 0.4.3"), driver
+        return channel._post(PARENT_TS, "Started.\nPosted by EV 0.4.4"), driver
 
     def test_post_uses_the_post_set_and_holds_only_the_given_text(self) -> None:
         sent, driver = self.posted(self.send())
         self.assertTrue(sent)
         call = driver.calls[0]
         self.assertEqual(tuple(call["opts"].allowed_tools), (SEND,))
-        self.assertIn("Started.\nPosted by EV 0.4.3", call["prompt"])
+        self.assertIn("Started.\nPosted by EV 0.4.4", call["prompt"])
         self.assertIn(PARENT_TS, call["prompt"])
 
     def test_post_is_false_when_the_send_result_is_an_error(self) -> None:
@@ -532,7 +563,7 @@ class SlackChannel(ChannelCase):
 
     def test_post_is_false_when_the_text_was_reworded(self) -> None:
         with self.assertLogs("ev.slack", "ERROR"):
-            self.assertFalse(self.posted(self.send("Started!\nPosted by EV 0.4.3"))[0])
+            self.assertFalse(self.posted(self.send("Started!\nPosted by EV 0.4.4"))[0])
 
     def test_post_is_false_for_two_sends(self) -> None:
         with self.assertLogs("ev.slack", "ERROR"):

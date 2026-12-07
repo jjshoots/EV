@@ -702,7 +702,10 @@ def refusal(command: str, cwd: Path, deploy_commands: list[str] = ()) -> str:
 
 
 TALK_COMMANDS = ("begin", "answer", "collaborator", "skip")
-TALK_TOOLS = ("Bash", "Read", "Glob", "Grep", "Skill")
+# A talk turn is not a live session, so its one scope subagent runs in the foreground (design 3.4, S1). The CLI
+# names that tool Agent (Task in older versions); the scout's own tool calls meet this same guard.
+TALK_SUBAGENT_TOOLS = ("Agent", "Task")
+TALK_TOOLS = ("Bash", "Read", "Glob", "Grep", "Skill", "Agent")
 _TALK_UNSAFE = set(";&|()<>\n\r`$\\{}*?![]~#")
 
 
@@ -723,6 +726,19 @@ def talk_refusal(command: str) -> str:
         return ("EV: talk mode allows only `ev pi begin|answer|collaborator|skip ...`: you can read the repos and "
                 "talk, not change anything. The command is refused.")
     return ""
+
+
+def talk_subagent(tool_input) -> tuple[int, str]:
+    """The talk's one scope subagent runs in the foreground, in the talk's own folder (design 3.4, S1): (0, "") for
+    an input with no `run_in_background: true` and no `isolation`, else (2, a message that names the field)."""
+    if not isinstance(tool_input, dict):
+        return 2, "EV: the subagent input is not an object, so it is refused."
+    if tool_input.get("run_in_background") is True:
+        return 2, ("EV: run_in_background: a talk turn runs its scope subagent in the foreground, so the call is "
+                   "refused.")
+    if "isolation" in tool_input:
+        return 2, "EV: isolation: a talk turn's scope subagent runs with no isolation, so the call is refused."
+    return 0, ""
 
 
 def slack_hook(stdin_text: str, tools: list[str], channel: str) -> tuple[int, str]:
@@ -752,7 +768,8 @@ def slack_hook(stdin_text: str, tools: list[str], channel: str) -> tuple[int, st
 
 def hook(stdin_text: str, deploy_commands: list[str] = (), talk: bool = False) -> tuple[int, str]:
     """(0, "") to allow the tool call, (2, message) to refuse it. Reads the PreToolUse JSON input. With `talk`,
-    any tool but Read, Glob, Grep and Skill is refused, and Bash only runs `ev pi begin|answer|collaborator|skip`."""
+    any tool but Read, Glob, Grep, Skill and the subagent tool (Agent, or Task; in the foreground and with no
+    isolation) is refused, and Bash only runs `ev pi begin|answer|collaborator|skip`."""
     try:
         data = json.loads(stdin_text)
     except (ValueError, TypeError):
@@ -760,6 +777,8 @@ def hook(stdin_text: str, deploy_commands: list[str] = (), talk: bool = False) -
     try:
         if not isinstance(data, dict):
             return 2, "EV: the hook input is not a JSON object, so the command is refused."
+        if talk and data.get("tool_name") in TALK_SUBAGENT_TOOLS:
+            return talk_subagent(data.get("tool_input"))
         if talk and data.get("tool_name") not in TALK_TOOLS:
             return 2, f"EV: talk mode has no tool {data.get('tool_name')!r}, so it is refused."
         if data.get("tool_name") != "Bash":

@@ -1057,8 +1057,8 @@
   },
   {
     "test": "tests.test_runner.Answers.test_stop_answer_stops_the_project",
-    "file": "ev/runner.py",
-    "find": "    items.set_project(project, state=kind)",
+    "file": "ev/items.py",
+    "find": "    set_project(project, state=kind)",
     "replace": "    pass"
   },
   {
@@ -1110,7 +1110,7 @@
     "replace": "if not _message_pending(row):"
   },
   {
-    "test": "tests.test_runner.Status.test_done_sets_done_and_no_more_turns",
+    "test": "tests.test_runner.Status.test_done_raises_one_close_ask_and_no_more_turns",
     "file": "ev/runner.py",
     "find": "    if fresh and status[\"state\"] == \"done\":",
     "replace": "    if False:"
@@ -1118,8 +1118,8 @@
   {
     "test": "tests.test_runner.Status.test_live_stopped_ask_pauses_continue",
     "file": "ev/runner.py",
-    "find": "    if stopped_live or _budget_gate(project, snap):\n        return None",
-    "replace": "    if _budget_gate(project, snap):\n        return None"
+    "find": "    if stopped_live or closing or _budget_gate(project, snap):\n        return None",
+    "replace": "    if closing or _budget_gate(project, snap):\n        return None"
   },
   {
     "test": "tests.test_runner.Status.test_stopped_with_an_error_raises_one_ask",
@@ -1184,8 +1184,8 @@
   {
     "test": "tests.test_runner.Fixes.test_runner_care_ask_answered_stop_stops_the_project",
     "file": "ev/runner.py",
-    "find": "ask.get(\"by\") == \"runner\" and end is not None",
-    "replace": "ask.get(\"kind\") == \"stopped\" and end is not None"
+    "find": "or not _owner_end(end, since) or ask.get(\"by\") != \"runner\":",
+    "replace": "or not _owner_end(end, since) or ask.get(\"kind\") != \"stopped\":"
   },
   {
     "test": "tests.test_runner.Fixes.test_every_project_gets_a_turn_under_the_cap",
@@ -1196,8 +1196,8 @@
   {
     "test": "tests.test_channels.PostOff.test_post_off_sends_nothing_and_writes_no_row",
     "file": "ev/channels/base.py",
-    "find": "if self.gate.get(\"post\") is not True:\n            return False",
-    "replace": "if False:\n            return False"
+    "find": "nothing was sent.\"\"\"\n        if self.gate.get(\"post\") is not True:\n            return False",
+    "replace": "nothing was sent.\"\"\"\n        if False:\n            return False"
   },
   {
     "test": "tests.test_channels.PostOn.test_post_to_a_dropped_intake_is_refused",
@@ -2888,8 +2888,8 @@
   {
     "test": "tests.test_followups.FindingsAtClose.test_a_step_close_posts_the_claims_since_the_last_close_once",
     "file": "ev/runner.py",
-    "find": "_(sure: {f['sure']})_\" for f in findings_of_close(event)]",
-    "replace": "_(sure: {f['sure']})_ {f['source']}\" for f in findings_of_close(event)]"
+    "find": "return f\"- {' '.join(text.split())} {sure}\", \"\"",
+    "replace": "return f\"- {' '.join(text.split())} {sure} {finding['source']}\", \"\""
   },
   {
     "test": "tests.test_followups.FindingsAtClose.test_a_step_close_posts_the_claims_since_the_last_close_once",
@@ -2900,8 +2900,8 @@
   {
     "test": "tests.test_followups.FindingsAtClose.test_findings_that_do_not_fit_are_counted_and_none_is_cut",
     "file": "ev/runner.py",
-    "find": "            lines.append(more(len(found) - place))\n            break",
-    "replace": "            lines.append(line[:room])\n            break"
+    "find": "            lines.pop()\n            if block:",
+    "replace": "            lines[-1] = line[:room // 4]\n            if block:"
   },
   {
     "test": "tests.test_followups.FindingsAtClose.test_a_finding_from_before_the_upgrade_is_never_posted",
@@ -3536,8 +3536,8 @@
   {
     "test": "tests.test_slack_api.Token.test_a_refused_token_makes_every_call_fail_closed",
     "file": "ev/channels/slack_api.py",
-    "find": "        if token is None:\n            raise SlackError(f\"bot token: {why}\")",
-    "replace": "        if token is None:\n            token = \"\""
+    "find": "left to wait\")\n        token, why = read_token(self.token_file)\n        if token is None:\n            raise SlackError(f\"bot token: {why}\")",
+    "replace": "left to wait\")\n        token, why = read_token(self.token_file)\n        if token is None:\n            token = \"\""
   },
   {
     "test": "tests.test_slack_api.Calls.test_ok_false_raises_and_names_only_the_method_and_the_code",
@@ -3692,8 +3692,8 @@
   {
     "test": "tests.test_live.Rules.test_a_spent_budget_stops_continue_with_one_ask_until_the_owner_says_continue",
     "file": "ev/runner.py",
-    "find": "    if stopped_live or _budget_gate(project, snap):",
-    "replace": "    if stopped_live:"
+    "find": "    if stopped_live or closing or _budget_gate(project, snap):",
+    "replace": "    if stopped_live or closing:"
   },
   {
     "test": "tests.test_live.Rules.test_a_spent_budget_stops_continue_with_one_ask_until_the_owner_says_continue",
@@ -3824,8 +3824,8 @@
   {
     "test": "tests.test_desk.Flow.test_another_persons_steer_is_never_forwarded",
     "file": "ev/channels/base.py",
-    "find": "                           reply.author, owner, reply.text, channel.reply_epoch(reply))",
-    "replace": "                           reply.author, True, reply.text, channel.reply_epoch(reply))"
+    "find": "reply.author, owner, reply.text, channel.reply_epoch(reply), files=saved)",
+    "replace": "reply.author, True, reply.text, channel.reply_epoch(reply), files=saved)"
   },
   {
     "test": "tests.test_desk.Flow.test_over_the_cap_another_persons_message_is_feedback_only_and_the_owners_goes_to_the_pi",
@@ -4032,27 +4032,27 @@
     "replace": "TALK_COMMANDS = (\"begin\", \"answer\")"
   },
   {
-    "test": "tests.test_collaborators.Close.test_done_closes_the_project_over_a_live_stopped_ask_and_ends_it",
-    "file": "ev/runner.py",
-    "find": "            rows.end_ask(ask[\"id\"], \"withdrawn\", reason=f\"The project {kind}.\", by=\"runner\", via=items.RUNNER)",
+    "test": "tests.test_collaborators.Close.test_done_raises_the_close_ask_over_a_live_stopped_ask_and_the_owners_close_ends_both",
+    "file": "ev/items.py",
+    "find": "            rows.end_ask(ask[\"id\"], \"withdrawn\", reason=f\"The project {kind}.\", by=\"runner\", via=RUNNER)",
     "replace": "            pass"
   },
   {
     "test": "tests.test_collaborators.Close.test_a_stop_answer_ends_the_projects_other_asks",
-    "file": "ev/runner.py",
-    "find": "        if ask.get(\"project\") == project:\n            rows.end_ask(ask[\"id\"], \"withdrawn\"",
-    "replace": "        if False:\n            rows.end_ask(ask[\"id\"], \"withdrawn\""
+    "file": "ev/items.py",
+    "find": "        if ask.get(\"project\") == project:\n            rows.end_ask(ask[\"id\"], \"withdrawn\", reason=f\"The project {kind}.\"",
+    "replace": "        if False:\n            rows.end_ask(ask[\"id\"], \"withdrawn\", reason=f\"The project {kind}.\""
   },
   {
-    "test": "tests.test_collaborators.Close.test_done_closes_the_project_over_a_live_stopped_ask_and_ends_it",
+    "test": "tests.test_collaborators.Close.test_done_raises_the_close_ask_over_a_live_stopped_ask_and_the_owners_close_ends_both",
     "file": "ev/runner.py",
     "find": "    if fresh and status[\"state\"] == \"done\":\n        # Before",
     "replace": "    if False:\n        # Before"
   },
   {
-    "test": "tests.test_collaborators.Close.test_a_chat_turn_that_writes_done_closes_before_its_reply_is_posted",
+    "test": "tests.test_collaborators.Close.test_a_chat_turn_that_writes_done_raises_the_close_ask_before_its_reply_is_posted",
     "file": "ev/runner.py",
-    "find": "            close_if_done(row[\"id\"], since)\n            _mark_chat(row[\"id\"], ids, turn.text or \"\")",
+    "find": "            ask_close_if_done(row[\"id\"], since)\n            _mark_chat(row[\"id\"], ids, turn.text or \"\")",
     "replace": "            _mark_chat(row[\"id\"], ids, turn.text or \"\")"
   },
   {
@@ -4250,14 +4250,14 @@
   {
     "test": "tests.test_checkpoint.Due.test_not_due",
     "file": "ev/checkpoint.py",
-    "find": "if ask.get(\"by\") == items.RUNNER or ask.get(\"id\") in done:",
+    "find": "if (ask.get(\"by\") == items.RUNNER and not runner_close) or ask.get(\"id\") in done:",
     "replace": "if ask.get(\"id\") in done:"
   },
   {
     "test": "tests.test_checkpoint.Due.test_not_due",
     "file": "ev/checkpoint.py",
-    "find": "if ask.get(\"by\") == items.RUNNER or ask.get(\"id\") in done:",
-    "replace": "if ask.get(\"by\") == items.RUNNER:"
+    "find": "if (ask.get(\"by\") == items.RUNNER and not runner_close) or ask.get(\"id\") in done:",
+    "replace": "if ask.get(\"by\") == items.RUNNER and not runner_close:"
   },
   {
     "test": "tests.test_checkpoint.Due.test_not_due",
@@ -4402,5 +4402,491 @@
     "file": "ev/runner.py",
     "find": "    checkpoint.clear_snapshots()",
     "replace": "    pass"
+  },
+  {
+    "test": "tests.test_runner.CloseAsk.test_an_agent_recorded_close_project_does_not_close",
+    "file": "ev/runner.py",
+    "find": "if end is None or end.get(\"end\") != \"answer\" or end.get(\"by\") != \"owner\":",
+    "replace": "if end is None or end.get(\"end\") != \"answer\":"
+  },
+  {
+    "test": "tests.test_runner.CloseAsk.test_a_stop_answer_by_another_person_does_not_close",
+    "file": "ev/runner.py",
+    "find": "if end is None or end.get(\"end\") != \"answer\" or end.get(\"by\") != \"owner\":",
+    "replace": "if end is None or end.get(\"end\") != \"answer\":"
+  },
+  {
+    "test": "tests.test_restart.AfterRestart.test_an_old_owner_stop_answer_does_not_close_again",
+    "file": "ev/runner.py",
+    "find": "return not since or rows.epoch(end.get(\"at\")) >= rows.epoch(since)",
+    "replace": "return True"
+  },
+  {
+    "test": "tests.test_restart.AfterRestart.test_an_old_close_project_answer_does_not_close_again",
+    "file": "ev/runner.py",
+    "find": "return not since or rows.epoch(end.get(\"at\")) >= rows.epoch(since)",
+    "replace": "return True"
+  },
+  {
+    "test": "tests.test_restart.AfterRestart.test_an_old_answer_to_a_pi_ask_is_not_delivered_after_the_restart",
+    "file": "ev/runner.py",
+    "find": "        if since and rows.epoch(end.get(\"at\")) < rows.epoch(since):\n            continue",
+    "replace": "        if False:\n            continue"
+  },
+  {
+    "test": "tests.test_restart.AfterRestart.test_a_status_written_after_the_last_turn_but_before_the_restart_is_not_fresh",
+    "file": "ev/runner.py",
+    "find": "\n             and status[\"_mtime\"] >= rows.epoch(since))",
+    "replace": ")"
+  },
+  {
+    "test": "tests.test_runner.CloseAsk.test_no_continue_or_remind_while_the_close_ask_is_live_but_chat_is_delivered",
+    "file": "ev/runner.py",
+    "find": "    if stopped_live or closing or _budget_gate(project, snap):",
+    "replace": "    if stopped_live or _budget_gate(project, snap):"
+  },
+  {
+    "test": "tests.test_runner.CloseAsk.test_a_stop_answer_by_another_person_does_not_close",
+    "file": "ev/runner.py",
+    "find": "        if end.get(\"end\") == \"answer\" and end.get(\"key\") in CLOSING_KEYS and ask.get(\"by\") == \"runner\":\n            continue",
+    "replace": "        if False:\n            continue"
+  },
+  {
+    "test": "tests.test_runner.CloseAsk.test_a_second_tick_raises_no_second_ask",
+    "file": "ev/runner.py",
+    "find": "        if _closing([a for a in rows.live_asks(found, decisions) if a.get(\"project\") == project]):\n            return",
+    "replace": "        if False:\n            return"
+  },
+  {
+    "test": "tests.test_checkpoint.Due.test_the_runner_close_ask_is_due_for_review",
+    "file": "ev/checkpoint.py",
+    "find": "runner_close = ask.get(\"kind\") == \"close\" and bool(items.choice(ask, CLOSE_KEY))",
+    "replace": "runner_close = False"
+  },
+  {
+    "test": "tests.test_restart.Refusals.test_a_running_project_does_not_restart",
+    "file": "ev/items.py",
+    "find": "        if row.get(\"state\") not in CLOSED:\n            return 409",
+    "replace": "        if False:\n            return 409"
+  },
+  {
+    "test": "tests.test_restart.Refusals.test_a_repo_that_does_not_resolve_does_not_restart",
+    "file": "ev/items.py",
+    "find": "        if repo is None:\n            return 409, {\"error\": why}\n        found, decisions, bad",
+    "replace": "        if False:\n            return 409, {\"error\": why}\n        found, decisions, bad"
+  },
+  {
+    "test": "tests.test_restart.Fields.test_live_asks_are_withdrawn",
+    "file": "ev/items.py",
+    "find": "                rows.end_ask(ask[\"id\"], \"withdrawn\", reason=\"The project restarted.\", by=\"runner\", via=RUNNER)",
+    "replace": "                pass"
+  },
+  {
+    "test": "tests.test_owner_words.OwnerWord.test_the_word_is_the_whole_first_line",
+    "file": "ev/channels/base.py",
+    "find": "return (word, rest.strip()) if word in OWNER_WORDS else (\"\", text)",
+    "replace": "return (word, rest.strip()) if any(w in word for w in OWNER_WORDS) else (\"\", text)"
+  },
+  {
+    "test": "tests.test_owner_words.Words.test_free_words_do_not_close",
+    "file": "ev/channels/base.py",
+    "find": "return (word, rest.strip()) if word in OWNER_WORDS else (\"\", text)",
+    "replace": "return (word.split()[0], rest.strip()) if word.split() and word.split()[0] in OWNER_WORDS else (\"\", text)"
+  },
+  {
+    "test": "tests.test_owner_words.Words.test_a_gate_without_owner_words_does_not_close",
+    "file": "ev/channels/base.py",
+    "find": "    if not channel.owner_words or project is None:\n        return None",
+    "replace": "    if project is None:\n        return None"
+  },
+  {
+    "test": "tests.test_owner_words.OwnerWord.test_only_the_api_channel_has_owner_words",
+    "file": "ev/channels/base.py",
+    "find": "    owner_words = False\n",
+    "replace": "    owner_words = True\n"
+  },
+  {
+    "test": "tests.test_owner_words.Words.test_a_collaborators_close_does_not_close",
+    "file": "ev/channels/base.py",
+    "find": "word = _owner_word(channel, reply, item, project) if owner else None",
+    "replace": "word = _owner_word(channel, reply, item, project)"
+  },
+  {
+    "test": "tests.test_owner_words.Words.test_another_persons_close_does_not_close",
+    "file": "ev/channels/base.py",
+    "find": "word = _owner_word(channel, reply, item, project) if owner else None",
+    "replace": "word = _owner_word(channel, reply, item, project)"
+  },
+  {
+    "test": "tests.test_owner_words.Words.test_close_on_a_closed_project_is_routed_as_before",
+    "file": "ev/channels/base.py",
+    "find": "if word in (\"close\", \"stop\") and state in (\"start\", \"run\"):",
+    "replace": "if word in (\"close\", \"stop\"):"
+  },
+  {
+    "test": "tests.test_owner_words.Words.test_restart_on_a_running_project_is_routed_as_before",
+    "file": "ev/channels/base.py",
+    "find": "if word == \"restart\" and state in items.CLOSED:",
+    "replace": "if word == \"restart\":"
+  },
+  {
+    "test": "tests.test_cli.OwnerControlTest.test_restart_is_refused_for_an_ev_agent",
+    "file": "ev/cli.py",
+    "find": "    if os.environ.get(\"EV_TOKEN\") or os.environ.get(\"EV_DESK_TOKEN\"):\n        raise Refused(f\"{command}",
+    "replace": "    if False:\n        raise Refused(f\"{command}"
+  },
+  {
+    "test": "tests.test_cli.OwnerControlTest.test_ask_withdraw_is_refused_for_an_ev_agent",
+    "file": "ev/cli.py",
+    "find": "    if os.environ.get(\"EV_TOKEN\") or os.environ.get(\"EV_DESK_TOKEN\"):\n        raise Refused(f\"{command}",
+    "replace": "    if False:\n        raise Refused(f\"{command}"
+  },
+  {
+    "test": "tests.test_cli.OwnerControlTest.test_restart_is_refused_for_an_ev_agent",
+    "file": "ev/cli.py",
+    "find": "    if os.environ.get(\"EV_TOKEN\") or os.environ.get(\"EV_DESK_TOKEN\"):\n        raise Refused(f\"{command}",
+    "replace": "    if os.environ.get(\"EV_TOKEN\"):\n        raise Refused(f\"{command}"
+  },
+  {
+    "test": "tests.test_cli.OwnerControlTest.test_pi_answer_refuses_close_project_on_the_runner_close_ask",
+    "file": "ev/cli.py",
+    "find": "    if args.key == CLOSE_KEY or (args.key == STOP_KEY and ask.get(\"by\") == \"runner\"):\n        raise Refused(OWNER_CLOSES)",
+    "replace": "    if False:\n        raise Refused(OWNER_CLOSES)"
+  },
+  {
+    "test": "tests.test_cli.OwnerControlTest.test_pi_answer_refuses_close_project_on_any_ask",
+    "file": "ev/cli.py",
+    "find": "if args.key == CLOSE_KEY or (args.key == STOP_KEY and ask.get(\"by\") == \"runner\"):",
+    "replace": "if (args.key == STOP_KEY and ask.get(\"by\") == \"runner\"):"
+  },
+  {
+    "test": "tests.test_cli.OwnerControlTest.test_pi_answer_refuses_stop_on_a_runner_ask_only",
+    "file": "ev/cli.py",
+    "find": "if args.key == CLOSE_KEY or (args.key == STOP_KEY and ask.get(\"by\") == \"runner\"):",
+    "replace": "if args.key == CLOSE_KEY or (args.key == STOP_KEY and True):"
+  },
+  {
+    "test": "tests.test_cli.OwnerControlTest.test_a_scope_question_may_be_2500_characters_and_others_600",
+    "file": "ev/asks.py",
+    "find": "        if len(text.strip()) > MAX_SCOPE_ASK:",
+    "replace": "        if False:"
+  },
+  {
+    "test": "tests.test_asks.Scope.test_a_scope_question_over_the_scope_cap_is_refused",
+    "file": "ev/asks.py",
+    "find": "        if len(text.strip()) > MAX_SCOPE_ASK:",
+    "replace": "        if False:"
+  },
+  {
+    "test": "tests.test_asks.Scope.test_a_scope_question_up_to_the_scope_cap_is_written",
+    "file": "ev/asks.py",
+    "find": "    elif scope is True:",
+    "replace": "    elif False:"
+  },
+  {
+    "test": "tests.test_asks.Scope.test_a_scope_flag_that_is_not_a_bool_is_refused",
+    "file": "ev/asks.py",
+    "find": "    if scope not in (True, False):\n        why.append",
+    "replace": "    if False:\n        why.append"
+  },
+  {
+    "test": "tests.test_asks.Scope.test_an_intake_question_is_not_a_scope_question",
+    "file": "ev/asks.py",
+    "find": "    elif scope and ask.get(\"project\") == INTAKE:",
+    "replace": "    elif False:"
+  },
+  {
+    "test": "tests.test_asks.Scope.test_a_second_live_scope_question_is_refused_and_two_questions_still_fit",
+    "file": "ev/asks.py",
+    "find": "    if scope and len(same) >= MAX_LIVE_SCOPE:",
+    "replace": "    if False:"
+  },
+  {
+    "test": "tests.test_cli.OwnerControlTest.test_one_live_scope_question_outside_the_cap_of_two",
+    "file": "ev/asks.py",
+    "find": " and (a.get(\"scope\") is True) == scope]",
+    "replace": "]"
+  },
+  {
+    "test": "tests.test_cli.OwnerControlTest.test_pi_finding_cap_is_600_or_1500_with_a_table_and_a_table_keeps_its_lines",
+    "file": "ev/cli.py",
+    "find": "    if len(text) > cap:\n        raise Refused",
+    "replace": "    if False:\n        raise Refused"
+  },
+  {
+    "test": "tests.test_runner.CloseAsk.test_a_table_finding_may_be_longer",
+    "file": "ev/items.py",
+    "find": "return MAX_FINDING_TABLE if _has_table(text) else MAX_FINDING",
+    "replace": "return MAX_FINDING_TABLE"
+  },
+  {
+    "test": "tests.test_guard.HookTest.test_talk_mode_allows_the_subagent_tool_and_still_refuses_writes_and_other_commands",
+    "file": "ev/guard.py",
+    "find": "        if talk and data.get(\"tool_name\") not in TALK_TOOLS:",
+    "replace": "        if False:"
+  },
+  {
+    "test": "tests.test_channels.CutLines.test_a_long_text_ends_at_the_last_line_end_that_fits",
+    "file": "ev/channels/base.py",
+    "find": "    end = text.rfind(\"\\n\", 0, room + 1)\n    return text[:end] if end > 0 else text[:room]",
+    "replace": "    return text[:room]"
+  },
+  {
+    "test": "tests.test_channels.PostOn.test_long_text_is_cut_at_a_line_end",
+    "file": "ev/channels/base.py",
+    "find": "    body = cut_lines(\"\\n\".join(lines), MAX_POST)",
+    "replace": "    body = \"\\n\".join(lines)[:MAX_POST]"
+  },
+  {
+    "test": "tests.test_channels.PostOn.test_a_table_row_gets_a_blank_line_before_the_signature",
+    "file": "ev/channels/base.py",
+    "find": "joint = \"\\n\\n\" if body.rsplit(\"\\n\", 1)[-1].lstrip().startswith(\"|\") else \"\\n\"",
+    "replace": "joint = \"\\n\""
+  },
+  {
+    "test": "tests.test_runner.PostCuts.test_a_table_row_gets_a_blank_line_before_the_now_line",
+    "file": "ev/runner.py",
+    "find": "return cut + (\"\\n\\n\" if last.startswith(\"|\") else \"\\n\") + channels_module.base.now_line(state)",
+    "replace": "return cut + \"\\n\" + channels_module.base.now_line(state)"
+  },
+  {
+    "test": "tests.test_runner.PostCuts.test_a_long_body_is_cut_at_a_line_end",
+    "file": "ev/runner.py",
+    "find": "cut = channels_module.base.cut_lines(body, channels_module.base.MAX_POST - NOW_ROOM)",
+    "replace": "cut = body[:channels_module.base.MAX_POST - NOW_ROOM]"
+  },
+  {
+    "test": "tests.test_slack_api.Post.test_another_error_is_not_sent_again",
+    "file": "ev/channels/slack_api.py",
+    "find": "                if \"invalid_blocks\" not in str(error) and \"msg_blocks_too_long\" not in str(error):\n                    raise",
+    "replace": "                if False:\n                    raise"
+  },
+  {
+    "test": "tests.test_slack_api.Post.test_a_refused_block_is_sent_once_more_as_text_alone",
+    "file": "ev/channels/slack_api.py",
+    "find": "                payload.pop(\"blocks\")\n",
+    "replace": "                pass\n"
+  },
+  {
+    "test": "tests.test_slack_api.Post.test_a_refused_text_resend_is_not_sent",
+    "file": "ev/channels/slack_api.py",
+    "find": "                payload.pop(\"blocks\")\n                data = self.api.call(\"chat.postMessage\", payload, post=True)\n",
+    "replace": "                payload.pop(\"blocks\")\n                try:\n                    data = self.api.call(\"chat.postMessage\", payload, post=True)\n                except SlackError:\n                    data = self.api.call(\"chat.postMessage\", payload, post=True)\n"
+  },
+  {
+    "test": "tests.test_files.Download.test_a_file_over_the_cap_by_its_size_is_not_fetched",
+    "file": "ev/channels/base.py",
+    "find": "if isinstance(size, (int, float)) and not isinstance(size, bool) and size > MAX_FILE_BYTES:",
+    "replace": "if False:"
+  },
+  {
+    "test": "tests.test_files.Download.test_a_file_over_the_cap_by_its_bytes_is_not_saved",
+    "file": "ev/channels/base.py",
+    "find": "        if len(got) > MAX_FILE_BYTES:",
+    "replace": "        if False:"
+  },
+  {
+    "test": "tests.test_files.Download.test_eleven_files_ten_saved_one_named",
+    "file": "ev/channels/base.py",
+    "find": "        elif n >= MAX_FILES:",
+    "replace": "        elif False:"
+  },
+  {
+    "test": "tests.test_files.Download.test_unsafe_names_stay_in_the_folder",
+    "file": "ev/paths.py",
+    "find": "base = str(name or \"\").replace(\"\\\\\", \"/\").rsplit(\"/\", 1)[-1]",
+    "replace": "base = str(name or \"\")"
+  },
+  {
+    "test": "tests.test_files.Download.test_unsafe_names_stay_in_the_folder",
+    "file": "ev/paths.py",
+    "find": "if not isinstance(file_id, str) or not _FILE_ID.fullmatch(file_id):",
+    "replace": "if False:"
+  },
+  {
+    "test": "tests.test_files.Download.test_slacks_login_page_is_not_saved_and_the_scope_is_posted_once",
+    "file": "ev/channels/slack_api.py",
+    "find": "if not html and headers.get(\"content-type\", \"\").lower().startswith(\"text/html\"):",
+    "replace": "if not html and False:"
+  },
+  {
+    "test": "tests.test_slack_api.SlackUrl.test_only_https_on_slack_com_or_a_subdomain_passes",
+    "file": "ev/channels/slack_api.py",
+    "find": "if parts.scheme != \"https\" or not (host == \"slack.com\" or host.endswith(\".slack.com\")):",
+    "replace": "if False:"
+  },
+  {
+    "test": "tests.test_files.Upload.test_a_file_outside_the_repo_is_refused",
+    "file": "ev/cli.py",
+    "find": "    if not guard._inside(real, roots):\n        raise Refused",
+    "replace": "    if False:\n        raise Refused"
+  },
+  {
+    "test": "tests.test_files.Upload.test_a_symlink_out_of_the_repo_is_refused",
+    "file": "ev/cli.py",
+    "find": "        real = raw.resolve(strict=True)",
+    "replace": "        real = raw.absolute()"
+  },
+  {
+    "test": "tests.test_files.Upload.test_a_file_in_a_blocked_folder_is_refused",
+    "file": "ev/cli.py",
+    "find": "    if part:\n        raise Refused(f\"--file: {given} is in a blocked",
+    "replace": "    if False:\n        raise Refused(f\"--file: {given} is in a blocked"
+  },
+  {
+    "test": "tests.test_files.Upload.test_a_directory_is_refused",
+    "file": "ev/cli.py",
+    "find": "    if not real.is_file():\n        raise Refused",
+    "replace": "    if False:\n        raise Refused"
+  },
+  {
+    "test": "tests.test_files.Upload.test_a_file_over_the_cap_is_refused",
+    "file": "ev/cli.py",
+    "find": "    if size > channels.base.MAX_FILE_BYTES:\n        raise Refused",
+    "replace": "    if False:\n        raise Refused"
+  },
+  {
+    "test": "tests.test_files.Download.test_a_collaborators_file_is_saved_and_another_persons_is_not",
+    "file": "ev/channels/base.py",
+    "find": "    steers = project is not None and (channel.is_owner(reply)\n                                      or (bool(author_id) and author_id in items.collaborators(project)))",
+    "replace": "    steers = project is not None"
+  },
+  {
+    "test": "tests.test_asks.AddRefusals.test_evs_own_keys_are_refused_on_an_ask_not_raised_by_the_runner",
+    "file": "ev/asks.py",
+    "find": "if name in EV_KEYS and ask.get(\"by\") != \"runner\":",
+    "replace": "if False:"
+  },
+  {
+    "test": "tests.test_asks.AddRefusals.test_evs_own_keys_are_refused_on_an_ask_not_raised_by_the_runner",
+    "file": "ev/asks.py",
+    "find": "if name in EV_KEYS and ask.get(\"by\") != \"runner\":",
+    "replace": "if name in EV_KEYS:"
+  },
+  {
+    "test": "tests.test_runner.CloseAsk.test_a_pi_asks_stop_answer_from_before_0_4_4_reaches_the_pi",
+    "file": "ev/runner.py",
+    "find": "end.get(\"key\") in CLOSING_KEYS and ask.get(\"by\") == \"runner\":",
+    "replace": "end.get(\"key\") in CLOSING_KEYS:"
+  },
+  {
+    "test": "tests.test_restart.AfterRestart.test_a_done_from_a_turn_that_started_before_the_restart_raises_no_ask",
+    "file": "ev/runner.py",
+    "find": "    if row.get(\"restarted_at\") and int(since) <= rows.epoch(row[\"restarted_at\"]):\n        return False",
+    "replace": "    if False:\n        return False"
+  },
+  {
+    "test": "tests.test_files.Download.test_an_html_file_is_saved_and_no_scope_is_posted",
+    "file": "ev/channels/slack_api.py",
+    "find": "if not html and headers.get(\"content-type\", \"\").lower().startswith(\"text/html\"):",
+    "replace": "if headers.get(\"content-type\", \"\").lower().startswith(\"text/html\"):"
+  },
+  {
+    "test": "tests.test_files.Download.test_an_html_file_is_saved_and_no_scope_is_posted",
+    "file": "ev/channels/base.py",
+    "find": "            or str(file.get(\"filetype\") or \"\").lower() == \"html\")",
+    "replace": "            )"
+  },
+  {
+    "test": "tests.test_files.Download.test_an_html_file_is_saved_and_no_scope_is_posted",
+    "file": "ev/channels/base.py",
+    "find": "    return (str(file.get(\"mimetype\") or \"\").lower().startswith(\"text/html\")\n",
+    "replace": "    return (False\n"
+  },
+  {
+    "test": "tests.test_files.Download.test_a_refused_restart_word_is_posted_once_in_the_thread",
+    "file": "ev/channels/base.py",
+    "find": "    if after.post and after.item is not None:\n        channel.post(",
+    "replace": "    if False:\n        channel.post("
+  },
+  {
+    "test": "tests.test_slack_api.SlackUrl.test_a_redirect_to_another_host_is_refused_and_the_token_is_not_sent",
+    "file": "ev/channels/slack_api.py",
+    "find": "            _slack_url(\"redirect\", newurl)\n",
+    "replace": "            pass\n"
+  },
+  {
+    "test": "tests.test_slack_api.SlackUrl.test_a_redirect_to_another_host_is_refused_and_the_token_is_not_sent",
+    "file": "ev/channels/slack_api.py",
+    "find": "with _OPENER.open(request, timeout=timeout) as response:",
+    "replace": "with urllib.request.urlopen(request, timeout=timeout) as response:"
+  },
+  {
+    "test": "tests.test_restart.Fields.test_two_restarts_in_one_second_write_two_events",
+    "file": "ev/items.py",
+    "find": "f\"restart:{project}:{at}:{count + 1}\"",
+    "replace": "f\"restart:{project}:{at}\""
+  },
+  {
+    "test": "tests.test_owner_words.OwnerWord.test_one_pair_of_marks_around_the_word_is_allowed",
+    "file": "ev/channels/base.py",
+    "find": "    if len(word) > 2 and word[0] == word[-1] and word[0] in WORD_MARKS:\n        word = word[1:-1]",
+    "replace": "    if False:\n        word = word[1:-1]"
+  },
+  {
+    "test": "tests.test_owner_words.OwnerWord.test_one_pair_of_marks_around_the_word_is_allowed",
+    "file": "ev/channels/base.py",
+    "find": "if len(word) > 2 and word[0] == word[-1] and word[0] in WORD_MARKS:",
+    "replace": "if len(word) > 2 and word[0] in WORD_MARKS:"
+  },
+  {
+    "test": "tests.test_runner.CloseAsk.test_the_owners_words_withdraw_the_close_ask_and_the_work_goes_on",
+    "file": "ev/runner.py",
+    "find": "    if fresh and closing:\n",
+    "replace": "    if False:\n"
+  },
+  {
+    "test": "tests.test_owner_words.Words.test_the_lines_after_close_are_kept_as_the_reason",
+    "file": "ev/channels/base.py",
+    "find": "        if rest:\n            items.add_chat(",
+    "replace": "        if False:\n            items.add_chat("
+  },
+  {
+    "test": "tests.test_owner_words.Words.test_the_lines_after_close_are_kept_as_the_reason",
+    "file": "ev/channels/base.py",
+    "find": "sent_at=channel.reply_epoch(reply), answered=True)",
+    "replace": "sent_at=channel.reply_epoch(reply))"
+  },
+  {
+    "test": "tests.test_owner_words.Words.test_the_lines_after_close_are_kept_as_the_reason",
+    "file": "ev/items.py",
+    "find": "\"queued\" if frm in STEER_FROM and not answered else \"answered\"",
+    "replace": "\"queued\" if frm in STEER_FROM else \"answered\""
+  },
+  {
+    "test": "tests.test_files.Download.test_a_close_word_downloads_no_file_and_names_it",
+    "file": "ev/channels/base.py",
+    "find": "text, saved = _attach(channel, reply, save=word not in (\"close\", \"stop\"))",
+    "replace": "text, saved = _attach(channel, reply)"
+  },
+  {
+    "test": "tests.test_files.Download.test_a_close_word_downloads_no_file_and_names_it",
+    "file": "ev/channels/base.py",
+    "find": "        elif not save:\n            why = WORD_FILES",
+    "replace": "        elif False:\n            why = WORD_FILES"
+  },
+  {
+    "test": "tests.test_guard.HookTest.test_talk_mode_refuses_a_background_or_isolated_subagent_and_names_the_field",
+    "file": "ev/guard.py",
+    "find": "    if tool_input.get(\"run_in_background\") is True:",
+    "replace": "    if False:"
+  },
+  {
+    "test": "tests.test_guard.HookTest.test_talk_mode_refuses_a_background_or_isolated_subagent_and_names_the_field",
+    "file": "ev/guard.py",
+    "find": "    if \"isolation\" in tool_input:",
+    "replace": "    if False:"
+  },
+  {
+    "test": "tests.test_guard.HookTest.test_talk_mode_refuses_a_background_or_isolated_subagent_and_names_the_field",
+    "file": "ev/guard.py",
+    "find": "            return talk_subagent(data.get(\"tool_input\"))",
+    "replace": "            return 0, \"\""
+  },
+  {
+    "test": "tests.test_runner.CloseAsk.test_the_close_ask_post_names_the_page_where_ev_reads_no_words",
+    "file": "ev/runner.py",
+    "find": "CLOSE_REPLY if channel.owner_words else CLOSE_ON_PAGE",
+    "replace": "CLOSE_REPLY if True else CLOSE_ON_PAGE"
   }
 ]

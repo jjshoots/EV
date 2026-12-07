@@ -78,6 +78,9 @@ class KillBetweenWrites(RunnerCase):
 
     def test_a_kill_after_the_first_write_of_done_still_writes_one_event(self) -> None:
         fake = self.started([self.status_turn("done")])
+        self.tick(fake)
+        close = next(a for a in rows.live_asks(*rows.read_all()[:2]) if a["kind"] == "close" and a["by"] == "runner")
+        rows.end_ask(close["id"], "answer", runner.CLOSE_KEY, by="owner", via="page")
         with kill_after_first("done", "done"):
             self.tick(fake)
         self.tick(fake)

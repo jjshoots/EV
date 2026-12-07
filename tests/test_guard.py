@@ -434,6 +434,27 @@ class HookTest(GuardCase):
     def test_allowed_command(self):
         self.assertEqual(guard.hook(self.payload("git push origin feature"), DEPLOY), (0, ""))
 
+    def test_talk_mode_allows_the_subagent_tool_and_still_refuses_writes_and_other_commands(self):
+        for tool in ("Agent", "Task"):
+            self.assertEqual(guard.hook(self.payload(tool=tool, prompt="Find the unknowns."), DEPLOY, talk=True),
+                             (0, ""), tool)
+        for tool in ("Write", "Edit", "NotebookEdit", "WebFetch"):
+            self.assertEqual(guard.hook(self.payload(tool=tool, file_path="a"), DEPLOY, talk=True)[0], 2, tool)
+        for command in ("ls", "git status", "ev pi finding --text x"):
+            self.assertEqual(guard.hook(self.payload(command), DEPLOY, talk=True)[0], 2, command)
+
+    def test_talk_mode_refuses_a_background_or_isolated_subagent_and_names_the_field(self):
+        for tool in ("Agent", "Task"):
+            code, message = guard.hook(self.payload(tool=tool, prompt="x", run_in_background=True), DEPLOY, talk=True)
+            self.assertEqual(code, 2, tool)
+            self.assertIn("run_in_background", message)
+            code, message = guard.hook(self.payload(tool=tool, prompt="x", isolation="worktree"), DEPLOY, talk=True)
+            self.assertEqual(code, 2, tool)
+            self.assertIn("isolation", message)
+            self.assertEqual(guard.hook(self.payload(tool=tool, prompt="x", run_in_background=False), DEPLOY,
+                                        talk=True), (0, ""), tool)
+        self.assertEqual(guard.hook(self.payload(tool="Agent", prompt="x", run_in_background=True), DEPLOY), (0, ""))
+
     def test_message_is_refusal(self):
         code, message = guard.hook(self.payload("git push origin main"), DEPLOY)
         self.assertEqual(code, 2)

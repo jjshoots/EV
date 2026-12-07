@@ -2,7 +2,8 @@
 
 Owner ruling (2026-12-03, verbatim): "I think the reading of slack sessions can happen faster, since we don't need
 an LLM to read now. Only when there's a change do we send the update to the front desk." He chose a Slack app
-with a bot token (scopes channels:history, groups:history, channels:read, groups:read, chat:write, users:read).
+with a bot token (scopes channels:history, groups:history, channels:read, groups:read, chat:write, users:read;
+files:read and files:write for the files of design 3.5).
 
 token_path   where the bot token file is: config `slack_bot_token_file`, else `<state dir>/slack_bot_token`.
 read_token   the token, or why it is refused: the file must be a regular file owned by this user with no group or
@@ -14,9 +15,11 @@ SlackApi     one Web API call over urllib (`call`), and paging (`pages`, `respon
 SlackViaApi  the channel: ingest (`conversations.history` from the cursor), replies (one `conversations.history`
              scan of the open threads' parents, then `conversations.replies` only for a thread whose
              `latest_reply` is newer than its mark: only a change is read), post (`chat.postMessage` in the thread),
-             names (`users.info`, cached). EV's own posts are skipped by author: a message whose `user` is the
-             bot user or whose `bot_id` is the bot's (from `auth.test`, cached per channel object). The base
-             keeps the ts check and the signature check behind it.
+             names (`users.info`, cached), files (design 3.5: a reply's `files` on `Reply.files`; download = GET
+             of `url_private_download` with the bot token, scope files:read; upload = `files.getUploadURLExternal`,
+             a POST of the bytes, `files.completeUploadExternal` in the thread, scope files:write). EV's own posts
+             are skipped by author: a message whose `user` is the bot user or whose `bot_id` is the bot's (from
+             `auth.test`, cached per channel object). The base keeps the ts check and the signature check behind it.
 doctor_lines the `ev doctor` checks of the token: the file, `auth.test`, and that the bot is in the gate channel
              (`conversations.info`, `is_member`).
 """
@@ -88,13 +91,41 @@ def read_token(path: Path) -> tuple[str | None, str]:
     return text, ""
 
 
-def _urlopen(request: urllib.request.Request, timeout: float) -> tuple[int, dict, bytes]:
-    """The default HTTP layer: (status, headers, body). An HTTP error status is returned, not raised."""
+def _slack_url(what: str, url: str) -> None:
+    """The bot token goes only to Slack: an https URL on slack.com or a subdomain. Else SlackError."""
+    parts = urllib.parse.urlsplit(str(url or ""))
+    host = (parts.hostname or "").lower()
+    if parts.scheme != "https" or not (host == "slack.com" or host.endswith(".slack.com")):
+        raise SlackError(f"{what}: not a Slack https URL")
+
+
+class _SlackRedirects(urllib.request.HTTPRedirectHandler):
+    """A redirect is followed only to a Slack https URL (`_slack_url`): the request carries the bot token. Any
+    other target is refused as an HTTP error of the redirect's own status."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        try:
+            _slack_url("redirect", newurl)
+        except SlackError:
+            raise urllib.error.HTTPError(req.full_url, code, "redirect refused: not a Slack https URL", headers,
+                                         fp) from None
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+_OPENER = urllib.request.build_opener(_SlackRedirects)
+
+
+def _urlopen(request: urllib.request.Request, timeout: float, limit: int | None = None) -> tuple[int, dict, bytes]:
+    """The default HTTP layer: (status, headers, body). An HTTP error status is returned, not raised. With a
+    `limit`, at most limit + 1 bytes of the body are read (the caller sees that it was too long). A redirect
+    goes only to a Slack https URL (`_SlackRedirects`); another is returned as its redirect status."""
     try:
-        with urllib.request.urlopen(request, timeout=timeout) as response:
-            return response.status, dict(response.headers), response.read()
+        with _OPENER.open(request, timeout=timeout) as response:
+            return response.status, dict(response.headers), (response.read(limit + 1) if limit is not None
+                                                              else response.read())
     except urllib.error.HTTPError as error:
-        return error.code, dict(error.headers or {}), error.read() or b""
+        with error:
+            return error.code, dict(error.headers or {}), error.read() or b""
 
 
 def _retry_seconds(value) -> int:
@@ -153,6 +184,42 @@ class SlackApi:
             raise SlackError(f"{method}: {error}")
         return data
 
+    def _send(self, what: str, request: urllib.request.Request, limit: int | None = None) -> tuple[dict, bytes]:
+        """One request to a file URL: (headers, body) for HTTP 200, else SlackError."""
+        if limit is not None and self.opener is _urlopen:
+            opener = lambda r, t: _urlopen(r, t, limit)  # noqa: E731
+        else:
+            opener = self.opener
+        try:
+            status, headers, body = opener(request, TIMEOUT_SECONDS)
+        except (urllib.error.URLError, OSError, ValueError) as error:
+            raise SlackError(f"{what}: network error ({type(error).__name__})") from None
+        if status != 200:
+            raise SlackError(f"{what}: HTTP {status}")
+        return {k.lower(): str(v) for k, v in (headers or {}).items()}, body or b""
+
+    def download(self, url: str, limit: int, html: bool = False) -> bytes:
+        """GET a thread file's private URL with the bot token: its bytes, at most `limit` + 1 read (the caller
+        checks the count). SlackError when the URL is not Slack's, on a failed call, and when Slack sends an HTML
+        page for a file that is not HTML (`html` False: its login page; the token lacks files:read, so the error
+        says missing_scope)."""
+        _slack_url("download", url)
+        token, why = read_token(self.token_file)
+        if token is None:
+            raise SlackError(f"bot token: {why}")
+        request = urllib.request.Request(url, headers={"Authorization": f"Bearer {token}"}, method="GET")
+        headers, body = self._send("download", request, limit)
+        if not html and headers.get("content-type", "").lower().startswith("text/html"):
+            raise SlackError("download: missing_scope (Slack sent its login page, not the file)")
+        return body
+
+    def put_bytes(self, url: str, data: bytes) -> None:
+        """POST a file's bytes to the upload URL that files.getUploadURLExternal gave. SlackError on a failure."""
+        _slack_url("upload", url)
+        request = urllib.request.Request(url, data=data, headers={"Content-Type": "application/octet-stream"},
+                                         method="POST")
+        self._send("upload", request)
+
     def pages(self, method: str, params: dict, key: str, max_pages: int = MAX_PAGES) -> tuple[list, bool]:
         """Every page of a list method, following `response_metadata.next_cursor`: (the entries of `key`,
         True when pages were left after `max_pages`). Any failed page raises SlackError: nothing is half read."""
@@ -203,8 +270,23 @@ def escape(text: str) -> str:
     return str(text or "").replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 
 
+def _files_of(message: dict) -> list[dict]:
+    """A message's files as {id, name, size, url, mimetype, filetype} (url: `url_private_download`, else
+    `url_private`; mimetype and filetype as Slack gives them, "" when absent)."""
+    found = message.get("files") if isinstance(message.get("files"), list) else []
+    return [{"id": str(f.get("id") or ""), "name": str(f.get("name") or f.get("title") or ""),
+             "size": f.get("size") if isinstance(f.get("size"), int) else None,
+             "url": str(f.get("url_private_download") or f.get("url_private") or ""),
+             "mimetype": str(f.get("mimetype") or ""), "filetype": str(f.get("filetype") or "")}
+            for f in found if isinstance(f, dict)]
+
+
 class SlackViaApi(Channel):
-    """A Slack gate through the Web API with the bot token. `api` is the test seam."""
+    """A Slack gate through the Web API with the bot token. `api` is the test seam. It reads with the bot token
+    and drops bot messages, so a reply's author is proven: the owner's words act (`owner_words`)."""
+
+    owner_words = True
+    files = True
 
     def __init__(self, gate: dict, cfg: dict, driver=None, api: SlackApi | None = None) -> None:
         super().__init__(gate, cfg)
@@ -352,19 +434,59 @@ class SlackViaApi(Channel):
                 newest = m["ts"]
                 if self._person(m):
                     found.append(Reply(gate=self.name, thread=thread, ref=m["ts"], author_id=m["user"],
-                                       author=self._name(m["user"]), text=unescape(m.get("text", "")), at=m["ts"]))
+                                       author=self._name(m["user"]), text=unescape(m.get("text", "")), at=m["ts"],
+                                       files=_files_of(m)))
             if ts_key(newest) is not None:
                 new_marks[thread] = newest
         found.sort(key=lambda r: ts_key(r.ref))
         return found, json.dumps(new_marks, sort_keys=True)
 
+    def _download(self, url: str, limit: int, html: bool = False) -> bytes | str:
+        try:
+            return self.api.download(url, limit, html)
+        except SlackError as error:
+            log.error("%s: file download failed: %s", self.name, error)
+            return str(error)
+
+    def _upload(self, thread: str, path: Path, name: str, text: str) -> str:
+        """files.getUploadURLExternal (filename, length), a POST of the bytes to its upload_url, then
+        files.completeUploadExternal in the thread with `text` as the initial comment. "" when sent, else why."""
+        if self.identity() is None:
+            return "auth.test failed"
+        data = path.read_bytes()
+        try:
+            got = self.api.call("files.getUploadURLExternal", {"filename": name, "length": len(data)})
+            url, file_id = got.get("upload_url"), got.get("file_id")
+            if not isinstance(url, str) or not isinstance(file_id, str) or not file_id:
+                return "files.getUploadURLExternal: no upload_url or file_id"
+            self.api.put_bytes(url, data)
+            done = {"files": [{"id": file_id, "title": name}], "channel_id": self.gate["channel"],
+                    "thread_ts": thread}
+            if text:
+                done["initial_comment"] = escape(text)
+            self.api.call("files.completeUploadExternal", done, post=True)
+        except SlackError as error:
+            return str(error)
+        return ""
+
     def _post(self, thread: str, text: str) -> bool | str:
+        """One `markdown` block (Slack renders Markdown and tables; spike S0) with the text escaped and not
+        converted, and the mrkdwn `text` as the fallback. When Slack refuses the block (`invalid_blocks`,
+        `msg_blocks_too_long`), the text alone is sent once more."""
         if self.identity() is None:
             return False
+        payload = {"channel": self.gate["channel"], "thread_ts": thread, "text": escape(mrkdwn(text)),
+                   "blocks": [{"type": "markdown", "text": escape(text)}], "unfurl_links": False,
+                   "unfurl_media": False}
         try:
-            data = self.api.call("chat.postMessage", {"channel": self.gate["channel"], "thread_ts": thread,
-                                                      "text": escape(mrkdwn(text)), "unfurl_links": False,
-                                                      "unfurl_media": False}, post=True)
+            try:
+                data = self.api.call("chat.postMessage", payload, post=True)
+            except SlackError as error:
+                if "invalid_blocks" not in str(error) and "msg_blocks_too_long" not in str(error):
+                    raise
+                log.error("%s: block refused in thread %s (%s); sending the text alone", self.name, thread, error)
+                payload.pop("blocks")
+                data = self.api.call("chat.postMessage", payload, post=True)
         except SlackError as error:
             log.error("%s: post to thread %s not sent: %s", self.name, thread, error)
             return False

@@ -3,7 +3,8 @@
 refusals    every reason to refuse an ask, one line each, each naming its field.
 prepare     the row to write: cited lines copied from the project's repo, with their sha256.
 add         refusals, then prepare, then rows.add_ask. A refused ask writes nothing. A question over the cap
-            of live questions (2 per project, 1 per item that is not accepted) is refused here.
+            of live questions (2 per project, 1 per item that is not accepted) is refused here. A scope question
+            (`scope: true`) may be MAX_SCOPE_ASK long; one may be live per project, outside the cap of 2.
 add_once    add, unless a live ask with the same project and kind exists (one lock).
 runner_ask  a valid ask raised by the runner (no pick).
 question_ask  a valid ask of kind `question`: a free-text follow-up question, no choices, no pick.
@@ -29,7 +30,13 @@ QUESTION = rows.QUESTION
 MAX_QUESTION_ASK = 600
 MAX_LIVE_QUESTIONS = 2
 MAX_ITEM_QUESTIONS = 1
+# The scope question (design 3.4, S5): the unknowns of a project with no talk before the start, in one question.
+MAX_SCOPE_ASK = 2500
+MAX_LIVE_SCOPE = 1
 INTAKE_KEYS = ("accept", "drop")
+# EV's own answer keys (design 3.1, C2): `stop` and items.CLOSE_KEY close a project, so only the runner's asks use
+# them (asks cannot import items; tests check that the two agree).
+EV_KEYS = ("stop", "close_project")
 REQUEST_FIELDS = ("author", "author_id", "link")
 UNTRUSTED = ("id", "at", "replaces")
 
@@ -179,11 +186,21 @@ def _rests_refusals(ask: dict, low: int, blocked: set[str]) -> list[str]:
 
 
 def _question_refusals(ask: dict, blocked: set[str]) -> list[str]:
-    """The refusals of an ask of kind `question`: one free-text question, no choices, no pick, planned."""
+    """The refusals of an ask of kind `question`: one free-text question, no choices, no pick, planned. A scope
+    question (`scope: true`, a project's only) may be MAX_SCOPE_ASK long, others MAX_QUESTION_ASK."""
     why = []
     text = ask.get("ask")
+    scope = ask.get("scope", False)
+    if scope not in (True, False):
+        why.append("scope: must be true or false")
+    elif scope and ask.get("project") == INTAKE:
+        why.append(f"scope: a question with the project {INTAKE} is not a scope question")
     if not isinstance(text, str) or not text.strip():
         why.append("no ask")
+    elif scope is True:
+        if len(text.strip()) > MAX_SCOPE_ASK:
+            why.append(f"ask: a scope question has at most {MAX_SCOPE_ASK} characters; this one has "
+                       f"{len(text.strip())}")
     elif len(text.strip()) > MAX_QUESTION_ASK:
         why.append(f"ask: a question has at most {MAX_QUESTION_ASK} characters; this one has {len(text.strip())}")
     if not isinstance(ask.get("why_now"), str) or not ask["why_now"].strip():
@@ -231,10 +248,13 @@ def refusals(ask: dict) -> list[str]:
     keys = [str(c.get("key", "")) for c in choices if isinstance(c, dict)]
     if not keys or len(keys) != len(choices) or len(set(keys)) != len(keys) or "" in keys:
         why.append("the choices need one key each")
-    for choice in choices:
+    for n, choice in enumerate(choices):
         if not isinstance(choice, dict):
             continue
         name = choice.get("key", "?")
+        if name in EV_KEYS and ask.get("by") != "runner":
+            why.append(f"choices[{n}].key: {name} is EV's own key (it closes the project; only EV's asks use "
+                       f"{' and '.join(EV_KEYS)}); name the choice another way")
         if not str(choice.get("text", "")).strip() or not str(choice.get("consequence", "")).strip():
             why.append(f"choice {name}: no text or no consequence")
         usd = choice.get("usd")
@@ -282,7 +302,8 @@ def _refused(why: list[str]) -> tuple[int, dict]:
 
 
 def _question_cap(ask: dict, replaces: str) -> tuple[int, dict] | None:
-    """The refusal of a question over the cap of live questions, or None. The caller holds the lock."""
+    """The refusal of a question over the cap of live questions, or None. The caller holds the lock. A scope
+    question counts only against the one live scope question of its project, never against MAX_LIVE_QUESTIONS."""
     found, decisions, bad = rows.read_all()
     if bad:
         return 503, {"error": "Cannot tell what is live: " + "; ".join(f"{b['file']} line {b['line']}" for b in bad)}
@@ -294,7 +315,12 @@ def _question_cap(ask: dict, replaces: str) -> tuple[int, dict] | None:
                    "not accepted has one question at a time")
             return 409, {"error": "Refused, nothing was written: " + why, "problems": [why]}
         return None
-    same = [a for a in live if a.get("project") == ask["project"]]
+    scope = ask.get("scope") is True
+    same = [a for a in live if a.get("project") == ask["project"] and (a.get("scope") is True) == scope]
+    if scope and len(same) >= MAX_LIVE_SCOPE:
+        why = (f"scope: project {ask['project']} already has a live scope question ({same[0]['id']}); a project "
+               "has one scope question at a time")
+        return 409, {"error": "Refused, nothing was written: " + why, "problems": [why]}
     if len(same) >= MAX_LIVE_QUESTIONS:
         why = (f"project: {ask['project']} already has {len(same)} live questions ("
                + ", ".join(a["id"] for a in same) + f"); the limit is {MAX_LIVE_QUESTIONS}. Wait for a reply, "

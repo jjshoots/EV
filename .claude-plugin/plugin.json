@@ -1,6 +1,6 @@
 {
   "name": "ev",
-  "version": "0.4.3",
+  "version": "0.4.4",
   "description": "EV runs research projects with headless agents and shows the owner only the decisions that need them.",
   "author": {"name": "EV"}
 }

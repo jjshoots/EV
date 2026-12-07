@@ -26,6 +26,7 @@ from pathlib import Path
 
 from ev import desk, driver as driver_module, items, pause, paths, rows
 from ev.floor import _ask_data, _object
+from ev.items import CLOSE_KEY
 
 log = logging.getLogger("ev.checkpoint")
 
@@ -47,11 +48,13 @@ _LINKS = (re.compile(r"<[^<>\s]*\|[^<>]*>"), re.compile(r"<[^<>\s]+>"),
 
 
 def due(ask: dict, cfg: dict, done: dict, since: float) -> bool:
-    """True when the ask gets a review: kind in `checkpoint_kinds`, not raised by the runner, no row in `done`
-    ({ask_id: row}), and raised at or after `since` (epoch seconds). Code only; the caller checks it is live."""
+    """True when the ask gets a review: kind in `checkpoint_kinds`, not raised by the runner (except the runner's
+    close ask: kind `close` with a `close_project` choice, design 3.1, C6), no row in `done` ({ask_id: row}), and
+    raised at or after `since` (epoch seconds). Code only; the caller checks it is live."""
     if ask.get("kind") not in (cfg.get("checkpoint_kinds") or []):
         return False
-    if ask.get("by") == items.RUNNER or ask.get("id") in done:
+    runner_close = ask.get("kind") == "close" and bool(items.choice(ask, CLOSE_KEY))
+    if (ask.get("by") == items.RUNNER and not runner_close) or ask.get("id") in done:
         return False
     at = rows.epoch(ask.get("at"), None)
     return at is not None and at >= since

@@ -632,11 +632,16 @@ class Events(FollowCase):
         self.assertEqual(self.kinds()[6:], ["answered", "stopped"])
         self.assertEqual(self.project()["state"], "stopped")
 
-    def test_done_writes_one_event(self) -> None:
+    def test_done_writes_one_ask_event_then_the_owners_close_one_done_event(self) -> None:
         fake = self.started([self.status_turn("done")])
         for _ in range(3):
             self.tick(fake)
-        self.assertEqual(self.kinds(), ["accepted", "done"])
+        self.assertEqual(self.kinds(), ["accepted", "ask"])
+        close = next(a for a in rows.live_asks(*rows.read_all()[:2]) if a["kind"] == "close")
+        self.assertEqual(items.end_ask(close["id"], "answer", runner.CLOSE_KEY, by="owner", via=items.PAGE)[0], 200)
+        for _ in range(3):
+            self.tick(fake)
+        self.assertEqual(self.kinds(), ["accepted", "ask", "answered", "done"])
 
     def test_a_dropped_item_writes_one_event(self) -> None:
         status, intake = items.add_item_with_intake({"gate": "manual", "ref": "", "author_id": "", "author": "Sam",

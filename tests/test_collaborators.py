@@ -365,20 +365,27 @@ class Guards(RunnerCase):
 
 
 class Close(RunnerCase):
-    """Bug 5a/5d: a PI that says done closes the project, even with a live stopped ask; its asks end."""
+    """Bug 5a/5d, on the 0.4.4 close contract: a PI that says done raises the close ask, even with a live stopped
+    ask; the owner's close_project answer closes the project and ends its asks."""
 
-    def test_done_closes_the_project_over_a_live_stopped_ask_and_ends_it(self) -> None:
+    def test_done_raises_the_close_ask_over_a_live_stopped_ask_and_the_owners_close_ends_both(self) -> None:
         fake = self.started([self.status_turn("waiting")])
         self.tick(fake)
         stopped = self.runner_asks(live_only=True)
         self.assertEqual(len(stopped), 1)
         self.write_status("p1", state="done", step_boundary=False, next="closed by the owner")
         self.tick(fake)
+        self.assertEqual(self.project()["state"], "run")
+        close, = self.runner_asks(kind="close", live_only=True)
+        self.assertEqual(len(self.runner_asks(live_only=True)), 1)
+        self.assertEqual(items.end_ask(close["id"], "answer", runner.CLOSE_KEY, by="owner", via=items.PAGE)[0], 200)
+        self.tick(fake)
         self.assertEqual(self.project()["state"], "done")
         self.assertEqual(self.runner_asks(live_only=True), [])
+        self.assertEqual(self.runner_asks(kind="close", live_only=True), [])
         self.assertEqual(items.now_state(project="p1"), "done")
 
-    def test_a_chat_turn_that_writes_done_closes_before_its_reply_is_posted(self) -> None:
+    def test_a_chat_turn_that_writes_done_raises_the_close_ask_before_its_reply_is_posted(self) -> None:
         from ev.channels import FakeChannel
         from tests.test_runner import GATE, channel_item
         channel = FakeChannel({**GATE, "post": True}, self.cfg, items=[channel_item(1)])
@@ -390,9 +397,12 @@ class Close(RunnerCase):
         items.add_chat("p1", "owner", "Close this project.", via=items.PAGE)
         for _ in range(3):
             self.tick(fake, [channel])
-        self.assertEqual(self.project()["state"], "done")
-        kinds = [e["kind"] for e in items.events(project="p1")]
-        self.assertLess(kinds.index("done"), len(kinds) - 1 - kinds[::-1].index("chat"))
+        self.assertEqual(self.project()["state"], "run")
+        close, = self.runner_asks(kind="close", live_only=True)
+        found = items.events(project="p1")
+        asked = next(e["id"] for e in found if e["kind"] == "ask" and e["ref"] == close["id"])
+        reply = max(e["id"] for e in found if e["kind"] == "chat")
+        self.assertLess(asked, reply)
 
     def test_a_stop_answer_ends_the_projects_other_asks(self) -> None:
         fake = self.started([self.status_turn("waiting")])

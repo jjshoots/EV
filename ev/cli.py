@@ -4,9 +4,9 @@ A refusal prints `Refused, nothing was written: <why>` to stderr. No command pri
 Every write goes through the row writers; this module builds no state path of its own.
 
 Owner commands: init, run, serve, start, stop, status, doctor, item add, ask add|withdraw|check,
-spend add|check, finding add, ledger (the answered asks: pick vs answer, the owner's reason, the checkpoint
+spend add|check, finding add, restart (restart and ask withdraw refuse an EV agent: EV_TOKEN or EV_DESK_TOKEN set), ledger (the answered asks: pick vs answer, the owner's reason, the checkpoint
 review; read only), mcp (the MCP server over stdio; see ev/mcp.py). PI commands:
-pi ask|question|finding|note|spend|compact|title, and pi begin|answer (record the owner's thread reply as the
+pi ask|question|finding|note|spend|compact|title|upload, and pi begin|answer (record the owner's thread reply as the
 agent read it; the only two a talk-mode agent may run), all checked against EV_PROJECT and EV_TOKEN; and pi guard
 (the PreToolUse hook of a PI, a front desk (--desk), a checkpoint review (--checkpoint) or a Slack session;
 it needs no token).
@@ -28,9 +28,10 @@ from pathlib import Path
 
 import ev
 
-from ev import asks, care, config, desk, driver, guard, items, pause, paths, rows, server, spend, titles
+from ev import asks, care, channels, config, desk, driver, guard, items, pause, paths, rows, server, spend, titles
 from ev.channels import slack as slack_channel
 from ev.channels import slack_api
+from ev.items import CLOSE_KEY
 
 PREFIX = "Refused, nothing was written: "
 PROBE_PROMPT = "Reply with the one word: ok"
@@ -40,6 +41,10 @@ MIN_PYTHON = (3, 11)
 _OURS = re.compile(r"(^|\s)-m ev(\s|$)")
 LOG_FORMAT = "%(asctime)s %(levelname)s %(name)s %(message)s"
 STOP_MARGIN_SECONDS = 15
+# The answer keys that close a project (design 3.1, C2): only the owner's answer, or the owner's word, closes.
+STOP_KEY = "stop"
+OWNER_CLOSES = ("--key: only the owner closes: they answer on the page, or type `close` or `stop` alone on the first "
+                "line of a thread message where EV reads the owner's words. Tell them so.")
 
 
 class Refused(Exception):
@@ -544,7 +549,25 @@ def cmd_ask_add(args) -> int:
     return 0
 
 
+def _owner_only(command: str) -> None:
+    """Refused when an EV agent runs an owner command (design 3.2, R5): its env holds EV_TOKEN or EV_DESK_TOKEN."""
+    if os.environ.get("EV_TOKEN") or os.environ.get("EV_DESK_TOKEN"):
+        raise Refused(f"{command}: only the owner runs this command; you are an EV agent (EV_TOKEN or EV_DESK_TOKEN "
+                      "is set)")
+
+
+def cmd_restart(args) -> int:
+    """The owner restarts a done or stopped project (design 3.2, R4); the text is what is next."""
+    _owner_only("ev restart")
+    status, body = items.restart(args.project, args.text or "", "cli")
+    if status != 200:
+        raise Refused(_why(body))
+    print(f"Restarted: {body['id']} is {body.get('state')}. The agent gets the text at its next turn.")
+    return 0
+
+
 def cmd_ask_withdraw(args) -> int:
+    _owner_only("ev ask withdraw")
     status, body = rows.end_ask(args.id, "withdrawn", reason=args.reason, by="owner", via="cli")
     if status != 200:
         raise Refused(_why(body))
@@ -638,7 +661,10 @@ def cmd_pi_ask(args) -> int:
 def cmd_pi_question(args) -> int:
     """One free-text follow-up question to the requester. The reply comes at a later turn."""
     project = pi_project()
-    status, body = items.raise_ask(asks.question_ask(project, args.ask, args.why, "pi"), items.AGENT)
+    ask = asks.question_ask(project, args.ask, args.why, "pi")
+    if args.scope:
+        ask["scope"] = True
+    status, body = items.raise_ask(ask, items.AGENT)
     if status != 200:
         raise Refused(_why(body))
     print(f"Question: {body['id']}. End the turn with status waiting; the reply comes at a later turn.")
@@ -646,7 +672,14 @@ def cmd_pi_question(args) -> int:
 
 
 def cmd_pi_finding(args) -> int:
-    status, body = items.add_finding(pi_project(), args.text, args.sure, args.source, "pi")
+    """One finding. Its text keeps its line breaks; the cap is items.finding_cap (more room for a table)."""
+    project = pi_project()
+    text = str(args.text or "").strip()
+    cap = items.finding_cap(text)
+    if len(text) > cap:
+        raise Refused(f"--text: a finding has at most {cap} characters ({items.MAX_FINDING_TABLE} when it holds a "
+                      f"Markdown table); this one has {len(text)}")
+    status, body = items.add_finding(project, text, args.sure, args.source, "pi")
     if status != 200:
         raise Refused(_why(body))
     print("Finding added.")
@@ -770,9 +803,12 @@ def cmd_pi_begin(args) -> int:
 
 
 def cmd_pi_answer(args) -> int:
-    """The agent's reading of the owner's reply as the answer to one of its asks, citing the reply."""
+    """The agent's reading of the owner's reply as the answer to one of its asks, citing the reply. A closing key
+    (`close_project`, or `stop` on a runner ask) is refused: only the owner closes (design 3.1, C2)."""
     row = _pi_row(talk=True)
     ask = _live_ask(args.ask)
+    if args.key == CLOSE_KEY or (args.key == STOP_KEY and ask.get("by") == "runner"):
+        raise Refused(OWNER_CLOSES)
     talk = row.get("state") == items.TALK
     if ask.get("kind") == asks.INTAKE:
         if ask["id"] != row.get("ask_id"):
@@ -930,6 +966,57 @@ def cmd_pi_compact(args) -> int:
     return 0
 
 
+MAX_UPLOAD_TEXT = 300
+
+
+def _upload_file(row: dict, cfg: dict, given: str) -> Path:
+    """The file a PI may send (design 3.5, F4): the path resolved (symlinks followed) inside the project's repo
+    or its hand-off folder, in no `blocked_parts` folder, a regular file of at most 20 MB. Else Refused, naming
+    --file."""
+    raw = Path(str(given or "")).expanduser()
+    try:
+        real = raw.resolve(strict=True)
+    except (OSError, RuntimeError):
+        raise Refused(f"--file: {given} does not exist") from None
+    roots = [paths.handoff_dir(row["id"]).resolve()]
+    if row.get("repo"):
+        roots.append(Path(row["repo"]).resolve())
+    if not guard._inside(real, roots):
+        raise Refused(f"--file: {given} is outside the project's repo and its hand-off folder")
+    blocked = cfg.get("blocked_parts") if isinstance(cfg.get("blocked_parts"), list) else []
+    part = guard._blocked_part(real, roots, set(blocked or config.DEFAULTS["blocked_parts"]))
+    if part:
+        raise Refused(f"--file: {given} is in a blocked folder ({part}); files there are never sent")
+    if not real.is_file():
+        raise Refused(f"--file: {given} is not a regular file")
+    size = real.stat().st_size
+    if size > channels.base.MAX_FILE_BYTES:
+        raise Refused(f"--file: {given} has {channels.base.size_text(size)}; at most "
+                      f"{channels.base.size_text(channels.base.MAX_FILE_BYTES)} is sent")
+    return real
+
+
+def cmd_pi_upload(args) -> int:
+    """The PI sends a file in the project's Slack thread (design 3.5, F4-F6), with an optional one-line text."""
+    row = _pi_row()
+    cfg = _load()
+    path = _upload_file(row, cfg, args.file)
+    text = str(args.text or "").strip()
+    if "\n" in text or len(text) > MAX_UPLOAD_TEXT:
+        raise Refused(f"--text: one line of at most {MAX_UPLOAD_TEXT} characters")
+    item = next((i for i in items.items() if i.get("id") == row.get("item_id")), None)
+    kind, _, channel_id = str((item or {}).get("gate") or "").partition(":")
+    gate = config.find_gate(cfg, kind, channel_id) if channel_id else None
+    if item is None or gate is None:
+        raise Refused("--file: this project's request did not come from a gate thread; there is no thread to "
+                      "send a file to")
+    if not channels.make(gate, cfg, None).upload(item, path, path.name, text):
+        print(f"Not sent: {path.name}. EV logged why; say in your reply where the file is.", file=sys.stderr)
+        return 1
+    print(f"Sent: {path.name} in the project's thread.")
+    return 0
+
+
 def cmd_pi_title(args) -> int:
     """Set or correct the project's short title."""
     row = _pi_row()
@@ -1068,6 +1155,11 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("--source", required=True)
     p.set_defaults(func=cmd_finding_add)
 
+    p = sub.add_parser("restart", help="restart a done or stopped project (same id, thread and session)")
+    p.add_argument("project")
+    p.add_argument("--text", default="", help="what is next; the agent gets it as owner chat")
+    p.set_defaults(func=cmd_restart)
+
     pi = sub.add_parser("pi", help="the commands a PI may run").add_subparsers(dest="action", required=True)
     p = pi.add_parser("ask", help="raise an ask of this project from a JSON file")
     p.add_argument("file")
@@ -1076,6 +1168,8 @@ def _parser() -> argparse.ArgumentParser:
     p = pi.add_parser("question", help="ask the requester one free-text follow-up question")
     p.add_argument("--ask", required=True, help="the question, one or two sentences")
     p.add_argument("--why", required=True, help="what the answer changes")
+    p.add_argument("--scope", action="store_true",
+                   help=f"the scope question: one live per project, at most {asks.MAX_SCOPE_ASK} characters")
     p.set_defaults(func=cmd_pi_question)
     p = pi.add_parser("finding", help="record a finding of this project")
     p.add_argument("--text", required=True)
@@ -1121,6 +1215,10 @@ def _parser() -> argparse.ArgumentParser:
     p = pi.add_parser("skip", help="post nothing for a thread message that is for another person")
     p.add_argument("--reply", required=True, metavar="REF")
     p.set_defaults(func=cmd_pi_skip)
+    p = pi.add_parser("upload", help="send a file of the repo or the hand-off folder in the project's thread")
+    p.add_argument("--file", required=True, metavar="PATH")
+    p.add_argument("--text", default="", help="one line sent with the file")
+    p.set_defaults(func=cmd_pi_upload)
     p = pi.add_parser("title", help="set the project's short title")
     p.add_argument("--text", required=True)
     p.set_defaults(func=cmd_pi_title)

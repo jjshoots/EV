@@ -54,6 +54,7 @@ from pathlib import Path
 
 from ev import asks, care, checkpoint, config, desk, driver as driver_module, floor, items, live, pause, paths, rows
 from ev import spend
+from ev.items import CLOSE_KEY
 from ev import channels as channels_module
 
 log = logging.getLogger("ev.runner")
@@ -86,6 +87,28 @@ TALK_RETRY = [{"key": "continue", "text": "Try again.", "consequence": "The agen
 PENDING_SECONDS = 900
 # The why_now of the ask the runner raises when a running project's declared spend reached its grants.
 BUDGET_SPENT = "The budget is spent"
+# The runner's close ask (design 3.1, C2-C3): the PI's status `done` raises it; only the owner's answer closes.
+CLOSE_CHOICES = [
+    {"key": CLOSE_KEY, "text": "Close the project.", "consequence": "The project is done. You can restart it later.",
+     "usd": 0},
+    {"key": "continue", "text": "Keep it open.", "consequence": "The agent goes on; say what is next in the thread.",
+     "usd": 0},
+]
+# The close ask's last line on a gate where EV reads the owner's words (`owner_words`); elsewhere CLOSE_ON_PAGE.
+CLOSE_REPLY = "Reply `close` to close it, or say what to do next."
+CLOSE_ON_PAGE = "Answer on the page: http://127.0.0.1:{port}/"
+# Keys that close a project on a runner ask: never delivered to the agent as an answer.
+CLOSING_KEYS = ("stop", CLOSE_KEY)
+# Why the runner withdraws its close ask when the agent wrote a fresh status other than `done` (the owner's words
+# sent it on with the work).
+WENT_ON = "The agent went on with the work."
+# The order a first turn gets when nobody talked with the owner before the start (design 3.4, S5).
+SCOPE_ORDER = (
+    "Nobody talked with the owner before the start. Before any other work, clear the unknowns: start one background "
+    "subagent whose prompt is the scout's brief at the end of your contract plus the request, write status "
+    "`background` and end the turn. When it returns, run one `ev pi question --scope --ask \"<numbered list>\" "
+    "--why \"<what the answers change>\"` with the unknowns only the owner can answer, each with your default; "
+    "then write status `waiting` and end the turn.")
 
 _mem = threading.Lock()
 _turns_in_flight: set = set()
@@ -264,19 +287,16 @@ def _ingest(cfg: dict, driver, channel) -> None:
 
 
 def _open_threads(name: str) -> list[str]:
-    """Refs of the gate's items that are not dropped and whose project is not done."""
+    """Refs of the gate's items that are not dropped. A done project's thread is read like a stopped one (design
+    3.2, R7): the owner may restart it there."""
     all_asks, decisions, _bad = rows.read_all()
     ends = {d["ask_id"]: d for d in decisions}
-    by_item = {p.get("item_id"): p for p in items.projects().values()}
     threads = []
     for item in items.items():
         if item.get("gate") != name:
             continue
         end = ends.get(item.get("ask_id", ""))
         if end is not None and (end.get("end") == "withdrawn" or end.get("key") == "drop"):
-            continue
-        project = by_item.get(item["id"])
-        if project is not None and project.get("state") == "done":
             continue
         threads.append(item["ref"])
     return threads
@@ -511,7 +531,8 @@ def _item_follow_ups(item_id: str, snap: _Snapshot | None = None) -> list[dict]:
 
 
 def first_prompt(row: dict, snap: _Snapshot | None = None) -> str:
-    """The prompt of a project's first turn: the question and the request as data, the budget, the contract."""
+    """The prompt of a project's first turn: the question and the request as data, the budget, the contract. A
+    project with no talk before the start gets the scope order (design 3.4, S5)."""
     project = row["id"]
     item = next((i for i in items.items() if i.get("id") == row.get("item_id")), {})
     spend_rows = snap.spend_rows if snap else rows.read_rows(paths.spend(), spend.SPEND_NEED)[0]
@@ -530,6 +551,7 @@ def first_prompt(row: dict, snap: _Snapshot | None = None) -> str:
                                           "text": m.get("text", "")} for m in items.chat(project)]
             talked = ("You talked with the owner before the start, in another session that read the repos; the "
                       "talk is quoted in the block as `talk_before_start` (your own lines are `you`).")
+    scope = "" if row.get("talk_session_id") else SCOPE_ORDER
     return "\n".join([
         f"You are the PI of project {project}. First read your contract (the appended system prompt): it says "
         "how to ask the owner, record findings and spend, and write status.",
@@ -540,6 +562,7 @@ def first_prompt(row: dict, snap: _Snapshot | None = None) -> str:
         _json_block(data),
         f"Budget: ${spend.left(project, spend_rows):g} of paid API spend.",
         f"Hand-off folder: {paths.handoff_dir(project)}.",
+        *([scope] if scope else []),
         _status_line(project),
     ])
 
@@ -680,7 +703,7 @@ def _send_job(row: dict, cfg: dict, driver, prompt: str, purpose: str):
         since = time.time()
         turn = _send(row, cfg, driver, prompt, purpose)
         if not _refused(row, turn, purpose) and turn.ok:
-            close_if_done(row["id"], since)
+            ask_close_if_done(row["id"], since)
     return job
 
 
@@ -708,7 +731,7 @@ def _chat_job(row: dict, cfg: dict, driver, ids: list[str], prompt: str, purpose
         since = time.time()
         turn = _send(row, cfg, driver, prompt, purpose)
         if not _refused(row, turn, purpose) and turn.ok:
-            close_if_done(row["id"], since)
+            ask_close_if_done(row["id"], since)
             _mark_chat(row["id"], ids, turn.text or "")
     return job
 
@@ -817,7 +840,7 @@ def _steer_chat(row: dict, driver) -> None:
 
     def finish(turn, opened: bool) -> None:
         if opened and turn.ok:
-            close_if_done(project, since)
+            ask_close_if_done(project, since)
             _mark_chat(project, ids, turn.text or "")
 
     driver.steer(project, tuple(f"chat:{i}" for i in ids), chat_prompt(project, queued), "chat:" + ",".join(ids),
@@ -858,7 +881,8 @@ def _repair_chat(project: str, snap: _Snapshot) -> None:
 
 def _plan(row: dict, cfg: dict, driver, snap: _Snapshot):
     """The one turn of this project for this tick as (purpose, job), or None. Writes that are not turns
-    (state changes, runner asks) are done here."""
+    (state changes, runner asks) are done here. A fresh status other than `done` while the runner's close ask is
+    live withdraws that ask (the owner's words sent the agent on), then the project is planned as usual."""
     project, state = row["id"], row.get("state")
     if state == items.TALK:
         return _talk_plan(row, cfg, driver, snap)
@@ -869,11 +893,16 @@ def _plan(row: dict, cfg: dict, driver, snap: _Snapshot):
         return None
     if state not in ACTIVE:
         return None
+    since = row.get("restarted_at", "")
     for ask in snap.asks:
         end = snap.ends.get(ask["id"])
-        if (ask.get("project") == project and ask.get("by") == "runner" and end is not None
-                and end.get("end") == "answer" and end.get("key") == "stop"):
-            close(project, "stopped", f"stop:{ask['id']}")
+        if ask.get("project") != project or not _owner_end(end, since) or ask.get("by") != "runner":
+            continue
+        if end.get("key") == "stop":
+            items.close_project(project, "stopped", f"close:{ask['id']}")
+            return None
+        if ask.get("kind") == "close" and end.get("key") == CLOSE_KEY:
+            items.close_project(project, "done", f"close:{ask['id']}")
             return None
     stopped = snap.live_of(project, "stopped")
     if any(str(a.get("why_now", "")).startswith(REFUSED) for a in stopped):
@@ -898,8 +927,12 @@ def _plan(row: dict, cfg: dict, driver, snap: _Snapshot):
         end = snap.ends.get(ask["id"])
         if ask.get("project") != project or ask.get("kind") == asks.INTAKE or end is None:
             continue
-        if end.get("end") == "answer" and end.get("key") == "stop" and ask.get("by") == "runner":
-            continue
+        if end.get("end") == "answer" and end.get("key") in CLOSING_KEYS and ask.get("by") == "runner":
+            continue  # a closing key of a runner ask closes (above) or is refused; it is never the agent's
+        if since and rows.epoch(end.get("at")) < rows.epoch(since):
+            continue  # ended before the restart: old news
+        if end.get("end") == "withdrawn" and end.get("by") == "runner":
+            continue  # the runner withdrew it at a close or a restart: the restart chat tells the agent
         if (end.get("end") == "withdrawn" and end.get("by") == "pi") or end.get("by") == "agent":
             continue  # the agent ended it itself: it knows
         if str(ask.get("why_now", "")).startswith(TALK_FAILED):
@@ -930,13 +963,21 @@ def _plan(row: dict, cfg: dict, driver, snap: _Snapshot):
         items.add_event("", project, "step", "A step of the work is done.", items.AGENT, f"step:{status['_mtime']}")
     after_care = last is not None and str(last.get("purpose", "")).startswith("care:")
     fresh = (last is not None and status is not None
-             and (after_care or status["_mtime"] >= int(rows.epoch(last.get("started")))))
+             and (after_care or status["_mtime"] >= int(rows.epoch(last.get("started"))))
+             and status["_mtime"] >= rows.epoch(since))
     if fresh and status["state"] == "done":
-        # Before the gates: a live `stopped` ask or a spent budget never keeps a closed project open (section 21).
-        close(project, "done", f"done:{project}")
+        # Before the gates: the owner is asked even when a `stopped` ask is live or the budget is spent (C3).
+        _ask_close(project, status)
         return None
-    if stopped_live or _budget_gate(project, snap):
-        return None
+    closing = [a for a in snap.live_of(project, "close") if _closing([a])]
+    if fresh and closing:
+        # A fresh status that is not `done`: the owner's words sent the agent on, so the close ask is withdrawn
+        # and the project is planned as usual (a later `done` raises a new one).
+        for ask in closing:
+            items.end_ask(ask["id"], "withdrawn", reason=WENT_ON, by="runner", via=items.RUNNER)
+        closing = []
+    if stopped_live or closing or _budget_gate(project, snap):
+        return None  # no continue or remind while the runner's close ask is live (C5)
     if last is None:
         return "remind", _send_job(row, cfg, driver, "Continue. " + _status_line(project), "remind")
     if not fresh:
@@ -987,26 +1028,41 @@ def _message_pending(row: dict) -> bool:
                for m in items.desk(project))
 
 
-def close(project: str, kind: str, ref: str) -> None:
-    """Close a project: `done` (the PI's status says done) or `stopped` (the owner's stop). The event first, keyed,
-    then the state row: after a kill between the two, the next call writes only the state row. Then every live ask
-    of the project is withdrawn (nobody answers an ask of a closed project), so the page and the state line say
-    closed."""
-    text = "The project is done." if kind == "done" else "The project stopped."
-    items.add_event("", project, kind, text, items.RUNNER, ref)
-    items.set_project(project, state=kind)
-    found, decisions, bad = rows.read_all()
-    if bad:
-        log.error("close %s: bad lines in the ask files; its live asks stay", project)
-        return
-    for ask in rows.live_asks(found, decisions):
-        if ask.get("project") == project:
-            rows.end_ask(ask["id"], "withdrawn", reason=f"The project {kind}.", by="runner", via=items.RUNNER)
+def _owner_end(end: dict | None, since: str) -> bool:
+    """True when the end row is the owner's answer, dated at or after `since` (the project's restarted_at, or "")."""
+    if end is None or end.get("end") != "answer" or end.get("by") != "owner":
+        return False
+    return not since or rows.epoch(end.get("at")) >= rows.epoch(since)
 
 
-def close_if_done(project: str, since: float) -> bool:
+def _closing(found: list[dict]) -> bool:
+    """True when one of these asks is the runner's close ask: kind `close`, by the runner, a close_project choice."""
+    return any(a.get("kind") == "close" and a.get("by") == "runner" and items.choice(a, CLOSE_KEY) for a in found)
+
+
+def _ask_close(project: str, status: dict) -> None:
+    """The PI wrote status `done`: one live runner close ask of the project (C3), never a second. It closes
+    nothing; the owner's answer `close_project` does (_plan). Planned, not an interrupt: the owner answers it
+    with no reason. Not asks.add_once: a PI close ask of the same kind must not stand in for it."""
+    why = " ".join(str(status.get("next") or "").split()) or "The agent wrote status done."
+    ask = asks.runner_ask(project, "close", f"Project {project}: the agent says the work is finished. Close it?",
+                          why, choices=CLOSE_CHOICES, level="planned")
+    with rows.locked():
+        found, decisions, bad = rows.read_all()
+        if bad:
+            log.error("close ask of %s: bad lines in the ask files", project)
+            return
+        if _closing([a for a in rows.live_asks(found, decisions) if a.get("project") == project]):
+            return
+        code, body = items.raise_ask(ask, items.RUNNER)
+    if code != 200:
+        log.error("close ask of %s: %s", project, body.get("error"))
+
+
+def ask_close_if_done(project: str, since: float) -> bool:
     """Right after a turn of the project ended: when the PI wrote status `done` in that turn (its mtime at or after
-    `since`), close the project now, before the turn's reply is posted, so the reply's state line says done.
+    `since`), raise the runner's close ask now, before the turn's reply is posted. It closes nothing. True when
+    the ask was raised or is live. A turn that started before the project's `restarted_at` raises nothing (R3).
     The tick's own check (_plan) stays for a turn that ended in another way (a wake turn)."""
     row = items.projects().get(project)
     status = care.read_status(project)
@@ -1014,7 +1070,9 @@ def close_if_done(project: str, since: float) -> bool:
         return False
     if status["_mtime"] < int(since):
         return False
-    close(project, "done", f"done:{project}")
+    if row.get("restarted_at") and int(since) <= rows.epoch(row["restarted_at"]):
+        return False  # the turn started before the restart (or in its second): old news (R3); the tick checks again
+    _ask_close(project, status)
     return True
 
 
@@ -1100,24 +1158,44 @@ def findings_of_close(event: dict) -> list[dict]:
     return [rows_of[n - 1] for n in sorted(set(places)) if 0 < n <= len(rows_of)]
 
 
+def _finding_post(finding: dict) -> tuple[str, str]:
+    """(its list line, its table block or ""). A finding that holds a table (design 3.3, T6): the claim (the text
+    before the table) in the list; the table with its line breaks, then how sure, go under the list."""
+    text, sure = str(finding["text"]), f"_(sure: {finding['sure']})_"
+    if not items._has_table(text):
+        return f"- {' '.join(text.split())} {sure}", ""
+    lines = text.strip().splitlines()
+    start = next(n for n, line in enumerate(lines) if line.lstrip().startswith("|"))
+    claim = " ".join(" ".join(lines[:start]).split()) or "A table:"
+    return f"- {claim}", "\n".join(line.rstrip() for line in lines[start:]).strip() + f"\n\n{sure}"
+
+
 def close_post(event: dict, port: int, room: int) -> str:
     """The post of a close event: its sentence, then each finding of the step whole (claim and how sure, never
-    its source), as many as fit in `room`; the rest are counted in a last line that points to the page."""
-    found = [f"- {' '.join(str(f['text']).split())} _(sure: {f['sure']})_" for f in findings_of_close(event)]
+    its source), as many as fit in `room`; the rest are counted in a last line that points to the page. A
+    finding's table comes after a blank line under the list (Slack renders no table inside a list item)."""
+    found = [_finding_post(f) for f in findings_of_close(event)]
     if not found:
         return event["text"]
-    lines = [f"**{event['text']} What was found:**"]
+    lines, tables = [f"**{event['text']} What was found:**"], []
 
     def more(n: int) -> str:
         return f"{n} more on the page: http://127.0.0.1:{port}/"
 
-    for place, line in enumerate(found):
+    def body(left: int) -> str:
+        out = "\n".join(lines) + "".join(f"\n\n{block}" for block in tables)
+        return out + (("\n\n" if tables else "\n") + more(left) if left else "")
+
+    for place, (line, block) in enumerate(found):
         left = len(found) - place - 1
-        if len("\n".join(lines + [line] + ([more(left)] if left else []))) > room:
-            lines.append(more(len(found) - place))
-            break
         lines.append(line)
-    return "\n".join(lines)
+        tables += [block] if block else []
+        if len(body(left)) > room:
+            lines.pop()
+            if block:
+                tables.pop()
+            return body(len(found) - place)
+    return body(0)
 
 
 def _mirror_due(channel, thread: str) -> bool:
@@ -1132,7 +1210,8 @@ def _event_post(cfg: dict, channel, item: dict, event: dict, live: dict) -> str 
     """The body of the post that tells a thread about one event, or None when the event is not for it.
     An ask and a question are built from their ask row while it is live (never source lines); the agent's
     answer to a reply of this thread is posted whole; page chat is posted as one line with no content.
-    A finding is not posted: its one line told a reader nothing; its text is posted when its step closes.
+    A finding is not posted: its one line told a reader nothing; its text is posted when its step closes. A
+    `file` event is not posted: the file itself is in the thread.
     A close (a step, done, stopped) carries the text of the findings
     of that step (owner ruling 2026-12-03: no finding text unless a project or a milestone closed)."""
     kind, ref = event["kind"], str(event.get("ref") or "")
@@ -1140,7 +1219,12 @@ def _event_post(cfg: dict, channel, item: dict, event: dict, live: dict) -> str 
         ask = live.get(ref)
         if ask is not None and ask.get("kind") == asks.INTAKE:
             return FIRST_SEEN if channel.is_owner(item) else FIRST_SEEN_OTHER
-        return None if ask is None else ask_post(ask, floor.picks().get(ref), cfg.get("port", 8765))
+        if ask is None:
+            return None
+        body = ask_post(ask, floor.picks().get(ref), cfg.get("port", 8765))
+        if not _closing([ask]):
+            return body
+        return f"{body}\n{CLOSE_REPLY if channel.owner_words else CLOSE_ON_PAGE.format(port=cfg.get('port', 8765))}"
     if kind == "question":
         ask = live.get(ref)
         return None if ask is None else question_post(ask)
@@ -1155,11 +1239,11 @@ def _event_post(cfg: dict, channel, item: dict, event: dict, live: dict) -> str 
     if kind == "checkpoint":
         ask, row = live.get(ref), items.checkpoints().get(ref)
         return None if ask is None or row is None or not row.get("points") else checkpoint.post(row, ask)
-    if kind == "finding":
-        return None
+    if kind in ("finding", "file"):
+        return None  # a sent file is already in the thread (design 3.5, F5)
     if kind in CLOSE_KINDS and event.get("project"):
         return close_post(event, cfg.get("port", 8765), channels_module.base.MAX_POST - NOW_ROOM)
-    return event["text"]
+    return event["text"]  # also `restarted`: its one line
 
 
 def _desk_used(gate: str, thread: str) -> int:
@@ -1178,9 +1262,18 @@ def _desk_session(project: str) -> dict:
     return items.set_project(project, desk_session_id=str(uuid.uuid4()), desk_token=secrets.token_hex(16)) or row
 
 
+def _with_now(body: str, state: str) -> str:
+    """A post body cut at a line end to leave NOW_ROOM, then the state line. After a table row (a last line that
+    starts with `|`) a blank line comes first, so the table ends there (design 3.3, T4-T5). The channel base moves
+    the state line onto the signature line and keeps that blank line."""
+    cut = channels_module.base.cut_lines(body, channels_module.base.MAX_POST - NOW_ROOM)
+    last = cut.rstrip().split("\n")[-1].lstrip()
+    return cut + ("\n\n" if last.startswith("|") else "\n") + channels_module.base.now_line(state)
+
+
 def _desk_post(channel, item: dict, project: str, ref: str, body: str) -> None:
     now = items.now_state(str(item.get("id", "")), project)
-    channel.post(item, "answer", ref, body[:channels_module.base.MAX_POST - NOW_ROOM] + "\n" + channels_module.base.now_line(now))
+    channel.post(item, "answer", ref, _with_now(body, now))
 
 
 def _desk_fallback(channel, item: dict, row: dict, message: dict, why: str) -> None:
@@ -1301,8 +1394,7 @@ def _fan_out(cfg: dict, channel) -> None:
                 now = items.now_state(item["id"], event.get("project") or "")
                 key = str(event.get("ref") or "") or (
                     f"{MIRROR_KEY}{event['id']}" if event["kind"] == "chat" else f"event:{event['id']}")
-                channel.post(item, event["kind"], key,
-                             body[:channels_module.base.MAX_POST - NOW_ROOM] + "\n" + channels_module.base.now_line(now))
+                channel.post(item, event["kind"], key, _with_now(body, now))
             except Exception:
                 log.exception("fan-out %s: event %s failed", channel.name, event["id"])
     _set_cursor(name, str(fresh[-1]["id"]))

@@ -16,6 +16,8 @@ change_collaborator   add or remove a collaborator of a project (design section 
                       message EV read; an add from the owner or a collaborator, a removal only from the owner.
 add_event             one row of events.jsonl: what happened to an item, on which surface. The one writer.
 raise_ask, end_ask    asks.add and rows.end_ask, each with its event, under one lock.
+close_project         a project closes (done or stopped): its event, its state row, its live asks withdrawn.
+restart               the owner restarts a done or stopped project: same id, thread, session and findings.
 now_state             where an item stands, as the words of the state line of a post.
 set_item              appends the latest item row merged with new fields (latest row wins).
 
@@ -27,6 +29,7 @@ Each multi-row step writes its rows in an order that a re-run repairs: a step ki
 writes the missing row when it is called again, and never writes a row twice.
 """
 import hmac
+import logging
 import math
 import re
 import secrets
@@ -34,6 +37,8 @@ import uuid
 from pathlib import Path, PurePath
 
 from ev import asks, config, paths, rows, spend
+
+log = logging.getLogger("ev.items")
 
 ITEM_NEED = ("id", "gate", "ref", "text", "at")
 PROJECT_NEED = ("id", "state", "at")
@@ -55,10 +60,12 @@ MAX_REQUEST_WHY = 4000
 GATE_TEXT = {CLAUDE: MAX_REQUEST_QUESTION + MAX_REQUEST_WHY + 16}
 MAX_QUESTION = 200
 MAX_FINDING = 600
+# A finding that holds a Markdown table keeps its lines and may be this long (design 3.3, T6).
+MAX_FINDING_TABLE = 1500
 MAX_CHAT = 8000
 EVENT_NEED = ("id", "kind", "text", "surface", "at")
 EVENT_KINDS = ("accepted", "dropped", "question", "answered", "ask", "finding", "step", "chat", "stopped", "done",
-               "collaborator", "paused", "resumed", "checkpoint")
+               "collaborator", "paused", "resumed", "checkpoint", "restarted", "file")
 MAX_EVENT_TEXT = 200
 MAX_NAME = 60
 PAGE = "page"
@@ -72,6 +79,11 @@ TALK = "talk"
 # A Slack user id, as in a mention `<@U08PE0KQJKX>`.
 USER_ID = re.compile(r"[UW][A-Z0-9]{2,30}")
 CLOSED = ("done", "stopped")
+RESTARTED = "The owner restarted the project."
+# The answer key of the runner's close ask (design 3.1, C2): only the owner's answer with it closes the project.
+CLOSE_KEY = "close_project"
+# A table row line, then its delimiter line (`|---`, `| :--`): a GitHub Markdown table.
+_TABLE = re.compile(r"^\|.*\n\s*\|\s*:?-{3,}", re.MULTILINE)
 
 
 def _text(value) -> str:
@@ -416,11 +428,22 @@ def project_by_token(project: str, token: str) -> dict | None:
     return row if hmac.compare_digest(row["token"].encode(), token.encode()) else None
 
 
+def _has_table(text: str) -> bool:
+    """True when the text holds a Markdown table: a line that starts with `|`, then a delimiter line `|---`."""
+    return bool(_TABLE.search(str(text or "")))
+
+
+def finding_cap(text: str) -> int:
+    """The length cap of a finding's text: MAX_FINDING_TABLE when it holds a table, else MAX_FINDING."""
+    return MAX_FINDING_TABLE if _has_table(text) else MAX_FINDING
+
+
 def add_finding(project: str, text: str, sure: str, source: str, by: str) -> tuple[int, dict]:
     """Append one finding of a project, and its event with the ref `finding:<n>` (n: its place among the
     project's findings, from 1), so that a close post can name the findings of a step. Returns (status, row
     or refusal)."""
-    text = _text(text)[:MAX_FINDING].strip()
+    text = _text(text)
+    text = text[:finding_cap(text)].strip()
     if not text:
         return 400, {"error": "text: a finding needs a text."}
     if sure not in asks.SURE:
@@ -469,14 +492,17 @@ def findings() -> list:
 
 
 def add_chat(project: str, frm: str, text: str, reply_to: str = "", via: str = "", ref: str = "",
-             sent_at: float | None = None, author_id: str = "", author: str = "") -> dict:
-    """Append one chat message. An owner or collaborator message starts queued; a PI message is answered. A
+             sent_at: float | None = None, author_id: str = "", author: str = "",
+             files: list | None = None, answered: bool = False) -> dict:
+    """Append one chat message. An owner or collaborator message starts queued (`answered`: it starts answered, a
+    record that no agent gets, such as the reason the owner gave with a close word); a PI message is answered. A
     collaborator's message (design section 21) carries its `author_id` and `author`, so the agent sees who wrote it.
     `via` is the surface the message came from (the page, or a gate's name); a PI reply carries the surface
     of the messages it answers when they all came from one. An owner reply from a thread keeps its `ref` (the
     channel's id of the reply: what `ev pi begin|answer --reply` names) and `sent_at` (when it was written,
-    epoch seconds, when the channel knows it). A second message with the same non-empty via + ref is not
-    written: the first comes back (latest row). A bad argument raises ValueError naming the field."""
+    epoch seconds, when the channel knows it). `files`: the thread files EV saved for it, as {path, name, size}
+    (design 3.5, F2). A second message with the same non-empty via + ref is not written: the first comes back
+    (latest row). A bad argument raises ValueError naming the field."""
     if frm not in CHAT_FROM:
         raise ValueError(f"frm: {frm!r} is not owner, collaborator or pi.")
     if frm == "collaborator" and not _text(author_id):
@@ -496,7 +522,8 @@ def add_chat(project: str, frm: str, text: str, reply_to: str = "", via: str = "
             if first is not None:
                 return first
         row = {"id": secrets.token_hex(6), "from": frm, "text": text,
-               "state": "queued" if frm in STEER_FROM else "answered", "reply_to": reply_to, "at": rows.now()}
+               "state": "queued" if frm in STEER_FROM and not answered else "answered", "reply_to": reply_to,
+               "at": rows.now()}
         if frm == "collaborator":
             row["author_id"], row["author"] = _text(author_id), person_name(author)
         if via:
@@ -505,6 +532,8 @@ def add_chat(project: str, frm: str, text: str, reply_to: str = "", via: str = "
             row["ref"] = str(ref)
         if isinstance(sent_at, (int, float)) and not isinstance(sent_at, bool) and math.isfinite(sent_at):
             row["sent_at"] = float(sent_at)
+        if files:
+            row["files"] = _files(files)
         rows.append(paths.chat(project), row)
         return row
 
@@ -552,11 +581,18 @@ def desk(project: str) -> list:
     return _fold(rows.read_rows(paths.desk(project), ("id",))[0])
 
 
+def _files(files: list) -> list[dict]:
+    """The saved thread files of a message as rows: {path, name, size} each."""
+    return [{"path": str(f.get("path", "")), "name": str(f.get("name", "")), "size": f.get("size", 0)}
+            for f in files if isinstance(f, dict)]
+
+
 def add_desk(project: str, via: str, ref: str, author_id: str, author: str, owner: bool, text: str,
-             sent_at: float | None = None) -> dict:
+             sent_at: float | None = None, files: list | None = None) -> dict:
     """One thread message of an accepted project for its front desk, `queued`. `owner` is True only when the
-    channel said the author is the gate's owner. A second message with the same via + ref is not written: the
-    first comes back. A bad argument raises ValueError naming the field."""
+    channel said the author is the gate's owner; `files` as in add_chat (forwarded with the message). A second
+    message with the same via + ref is not written: the first comes back. A bad argument raises ValueError naming
+    the field."""
     text = _text(text)[:MAX_CHAT].strip()
     if not text:
         raise ValueError("text: a message needs a text.")
@@ -572,6 +608,8 @@ def add_desk(project: str, via: str, ref: str, author_id: str, author: str, owne
                "author": str(author or ""), "owner": owner is True, "text": text, "state": "queued", "at": rows.now()}
         if isinstance(sent_at, (int, float)) and not isinstance(sent_at, bool) and math.isfinite(sent_at):
             row["sent_at"] = float(sent_at)
+        if files:
+            row["files"] = _files(files)
         rows.append(paths.desk(project), row)
         return row
 
@@ -613,7 +651,8 @@ def desk_forward(project: str, ref: str) -> tuple[int, dict]:
             return 409, {"error": f"--reply: {ref} was already forwarded."}
         add_chat(project, "collaborator" if collaborator else "owner", found["text"], via=found["via"],
                  ref=found["ref"], sent_at=found.get("sent_at"), author_id=found.get("author_id", ""),
-                 author=found.get("author", ""))
+                 author=found.get("author", ""), files=found.get("files") if isinstance(found.get("files"), list)
+                 else None)
         set_desk(project, found["id"], "forwarded")
         return 200, found
 
@@ -887,6 +926,67 @@ def end_ask(ask_id: str, end: str, key: str = "", reason: str = "", by: str = ""
             if ask is not None:
                 _end_event(ask, row, author)
         return status, row
+
+
+def close_project(project: str, kind: str, ref: str) -> None:
+    """Close a project: `done` or `stopped`. The caller has proved the owner's act (design 3.1, C1). The event
+    first, keyed by `ref` (one per close: `close:<ask id>` or `word:<reply ref>`), then the state row: after a kill
+    between the two, the next call writes only the state row. Then every live ask of the project is withdrawn
+    (nobody answers an ask of a closed project), so the page and the state line say closed."""
+    if kind not in CLOSED:
+        raise ValueError(f"kind: {kind!r} is not done or stopped.")
+    text = "The project is done." if kind == "done" else "The project stopped."
+    add_event("", project, kind, text, RUNNER, ref)
+    set_project(project, state=kind)
+    found, decisions, bad = rows.read_all()
+    if bad:
+        log.error("close %s: bad lines in the ask files; its live asks stay", project)
+        return
+    for ask in rows.live_asks(found, decisions):
+        if ask.get("project") == project:
+            rows.end_ask(ask["id"], "withdrawn", reason=f"The project {kind}.", by="runner", via=RUNNER)
+
+
+def restart(project: str, text: str, via: str, ref: str = "") -> tuple[int, dict]:
+    """The owner restarts a done or stopped project (design 3.2, R1-R2). It keeps its id, session, token, thread,
+    grants, findings and chat. 409 when it is not closed, or when no repo resolves (the row's repo, else the
+    item's, as accept does). Under one lock: the row (state start, the repo, no error, `restarted_at`), every
+    live ask withdrawn, one `restarted` event (ref `restart:<id>:<restarted_at>:<n>`, n the restart's number, so
+    each restart is its own event), and the text queued as owner chat. Returns (200, row)."""
+    if not isinstance(text, str):
+        return 400, {"error": "text: must be a string."}
+    if not isinstance(via, str) or not via.strip():
+        return 400, {"error": "via: a restart names the surface it came from."}
+    try:
+        cfg = config.load()
+    except ValueError as error:
+        return 503, {"error": str(error)}
+    with rows.locked():
+        row = projects().get(project)
+        if row is None:
+            return 400, {"error": f"project: no project with the id {project!r}."}
+        if row.get("state") not in CLOSED:
+            return 409, {"error": f"state: project {project} is {row.get('state')}; only a done or stopped "
+                                  "project restarts."}
+        item = next((i for i in items() if i["id"] == row.get("item_id")), {})
+        repo, why = resolve_repo(cfg, row.get("repo") or item.get("repo", ""))
+        if repo is None:
+            return 409, {"error": why}
+        found, decisions, bad = rows.read_all()
+        if bad:
+            return _bad(bad)
+        at = rows.now()
+        row = set_project(project, state="start", repo=str(repo), error="", restarted_at=at)
+        for ask in rows.live_asks(found, decisions):
+            if ask.get("project") == project:
+                rows.end_ask(ask["id"], "withdrawn", reason="The project restarted.", by="runner", via=RUNNER)
+        # From the runner, so that every surface is told, also the thread the restart came from (R2). The count of
+        # earlier restarts makes the ref unique: two restarts in one second are two events.
+        found_events, _ = rows.read_rows(paths.events(), EVENT_NEED)
+        count = sum(1 for e in found_events if e.get("project") == project and e["kind"] == "restarted")
+        add_event("", project, "restarted", RESTARTED, RUNNER, f"restart:{project}:{at}:{count + 1}")
+        add_chat(project, "owner", _text(text) or RESTARTED, via=via.strip(), ref=str(ref or ""))
+        return 200, row
 
 
 def now_state(item_id: str = "", project: str = "") -> str:

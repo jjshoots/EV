@@ -71,6 +71,19 @@ class Due(CheckpointCase):
         self.assertFalse(checkpoint.due(self.row(), self.cfg, {}, time.time() + 60))
         self.assertFalse(checkpoint.due(self.row(at="not a time"), self.cfg, {}, 0))
 
+    def test_the_runner_close_ask_is_due_for_review(self) -> None:
+        close = self.row(by="runner", choices=runner.CLOSE_CHOICES)
+        self.assertTrue(checkpoint.due(close, self.cfg, {}, 0))
+        self.assertFalse(checkpoint.due({**close, "kind": "stopped"}, {**self.cfg, "checkpoint_kinds": ["stopped"]},
+                                        {}, 0))
+        self.assertFalse(checkpoint.due({**close, "id": "p1-close-9"}, self.cfg, {"p1-close-9": {}}, 0))
+
+    def test_the_runner_raises_a_close_ask_that_gets_a_review(self) -> None:
+        self.write_status("p1", state="done", step_boundary=False, next="all read")
+        self.assertTrue(runner.ask_close_if_done("p1", time.time() - 5))
+        live, = [a for a in rows.live_asks(*rows.read_all()[:2]) if a["by"] == "runner" and a["kind"] == "close"]
+        self.assertTrue(checkpoint.due(live, self.cfg, items.checkpoints(), runner._started))
+
     def test_no_review_before_the_loop_starts(self) -> None:
         runner._started = None
         self.ask()

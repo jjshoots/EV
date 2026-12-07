@@ -477,13 +477,13 @@ class Guard(TalkCase):
         for command in ("ev pi begin --repo repo --budget 1 --title 'Bridge loads' --reply 1700.30",
                         "ev pi answer --ask intake-intake-1 --key drop --reply 1700.30"):
             self.assertEqual(self.hook("Bash", command), (0, ""), command)
-        for tool in ("Read", "Glob", "Grep", "Skill"):
-            self.assertEqual(self.hook(tool)[0], 0)
+        for tool in ("Read", "Glob", "Grep", "Skill", "Agent", "Task"):
+            self.assertEqual(self.hook(tool)[0], 0, tool)
         for command in ("git commit -am x", "rm -rf notes", "echo x > notes/a.md", "ls",
                         "ev pi begin --repo repo; rm -rf notes", "ev pi begin $(whoami)", "ev pi finding --text x",
                         "ev pi begin --repo repo && git push", "/tmp/ev pi begin", "ev pi begin `id`"):
             self.assertEqual(self.hook("Bash", command)[0], 2, command)
-        for tool in ("Edit", "Write", "NotebookEdit", "WebFetch", "Agent"):
+        for tool in ("Edit", "Write", "NotebookEdit", "WebFetch", "WebSearch"):
             self.assertEqual(self.hook(tool)[0], 2, tool)
 
     def test_the_cli_passes_talk_to_the_hook(self) -> None:
@@ -495,6 +495,67 @@ class Guard(TalkCase):
     def test_without_talk_the_pi_guard_is_unchanged(self) -> None:
         data = {"tool_name": "Bash", "tool_input": {"command": "ls"}, "cwd": str(self.repo)}
         self.assertEqual(guard.hook(json.dumps(data), []), (0, ""))
+
+
+class Scout(TalkCase):
+    """The scope scout (design 3.4, S1): one foreground subagent in the talk, its brief from one file."""
+
+    def brief(self) -> str:
+        lines = driver_module.SCOUT_BRIEF.read_text(encoding="utf-8").splitlines()
+        return "\n".join(lines[1:]).strip()
+
+    def prompt_of(self, opts) -> str:
+        argv = driver_module.option_args(opts)
+        return argv[argv.index("--append-system-prompt") + 1]
+
+    def test_a_talk_agent_may_start_the_scout_subagent(self) -> None:
+        opts = driver_module.talk_opts(self.cfg, {"id": "p1", "token": "t", "talk_repo": str(self.repo)})
+        self.assertIn("Agent", opts.tools.split(","))
+        self.assertIn("Agent", opts.allowed_tools)
+        self.assertNotIn("Agent", opts.disallowed_tools)
+        for tool in ("Edit", "Write", "NotebookEdit", "WebFetch", "WebSearch"):
+            self.assertIn(tool, opts.disallowed_tools)
+
+    def test_talk_and_pi_prompts_end_with_the_scout_brief_from_scope_md(self) -> None:
+        row = {"id": "p1", "token": "t", "talk_repo": str(self.repo)}
+        for opts in (driver_module.talk_opts(self.cfg, row), driver_module.pi_opts(self.cfg, row)):
+            prompt = self.prompt_of(opts)
+            self.assertIn("\n## The scout's brief\n", prompt)
+            self.assertTrue(prompt.rstrip().endswith(self.brief()), opts.system_prompt_file)
+            self.assertEqual(prompt.count("You are a read-only scout."), 1, opts.system_prompt_file)
+
+    def test_the_prompt_files_hold_no_copy_of_the_brief(self) -> None:
+        for name in ("talk.md", "pi.md"):
+            text = (runner.PROMPTS / name).read_text(encoding="utf-8")
+            self.assertNotIn("You are a read-only scout.", text, name)
+            self.assertIn("the scout's brief (at the end of this contract)" if name == "pi.md"
+                          else "the scout's brief at the end of this contract", text, name)
+
+    def test_the_talk_scout_runs_in_the_foreground(self) -> None:
+        talk = (runner.PROMPTS / "talk.md").read_text(encoding="utf-8")
+        self.assertNotIn("run_in_background: true", talk)
+        self.assertIn("the Agent tool, in the foreground", talk)
+        self.assertIn("run_in_background: true", (runner.PROMPTS / "pi.md").read_text(encoding="utf-8"))
+
+    def test_the_scope_order_agrees_with_the_contract(self) -> None:
+        pi = (runner.PROMPTS / "pi.md").read_text(encoding="utf-8")
+        for words in ("start one background subagent", "write status `background` and end the turn", "When it returns",
+                      "ev pi question --scope", "status `waiting`"):
+            self.assertIn(words, runner.SCOPE_ORDER, words)
+        self.assertIn("then the request; write status `background` and end the turn. When it returns", pi)
+        scope = (runner.PROMPTS / "scope.md").read_text(encoding="utf-8")
+        self.assertIn("Use only Read, Glob and Grep.", scope)
+        self.assertNotIn("EV refuses", scope)
+
+    def test_the_contract_names_evs_own_keys_table_rows_and_blocked_folders(self) -> None:
+        pi = (runner.PROMPTS / "pi.md").read_text(encoding="utf-8")
+        self.assertIn("never the keys `stop` or `close_project` (they are EV's own: EV refuses them)", pi)
+        self.assertIn("each row starts and ends with `|`", pi)
+        self.assertIn("a blocked folder (EV refuses it and names it)", pi)
+        self.assertNotIn("data_raw", pi)
+
+    def test_other_sessions_get_no_brief(self) -> None:
+        self.assertEqual(driver_module.scout_brief(driver_module.SessionOpts()), "")
 
 
 class Plugins(TalkCase):

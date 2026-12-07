@@ -349,11 +349,12 @@ class Status(RunnerCase):
         self.tick(fake)
         self.assertEqual(self.purposes(fake), ["start", "continue", "continue"])
 
-    def test_done_sets_done_and_no_more_turns(self) -> None:
+    def test_done_raises_one_close_ask_and_no_more_turns(self) -> None:
         fake = self.started([self.status_turn("done")])
         for _ in range(3):
             self.tick(fake)
-        self.assertEqual(self.project()["state"], "done")
+        self.assertEqual(self.project()["state"], "run")
+        self.assertEqual(len(self.runner_asks(kind="close", live_only=True)), 1)
         self.assertEqual(self.purposes(fake), ["start"])
 
     def test_live_stopped_ask_pauses_continue(self) -> None:
@@ -378,6 +379,278 @@ class Status(RunnerCase):
         self.tick(fake)
         self.assertEqual(len(self.runner_asks()), 1)
         self.assertEqual(fake.calls, [])
+
+
+class CloseAsk(RunnerCase):
+    """Design 3.1: the agent asks; only the owner's answer closes (C1-C5)."""
+
+    def close_ask(self) -> dict:
+        found = [a for a in self.runner_asks(kind="close", live_only=True) if a["by"] == "runner"]
+        self.assertEqual(len(found), 1)
+        return found[0]
+
+    def done_project(self, script=()) -> FakeDriver:
+        """p1 started; its first turn wrote status done; one runner close ask is live."""
+        fake = self.started([self.status_turn("done"), *script])
+        self.tick(fake)
+        return fake
+
+    def test_status_done_raises_one_close_ask_and_closes_nothing(self) -> None:
+        self.done_project()
+        ask = self.close_ask()
+        self.assertEqual(ask["level"], "planned")
+        self.assertEqual([c["key"] for c in ask["choices"]], [runner.CLOSE_KEY, "continue"])
+        self.assertEqual(ask["ask"], "Project p1: the agent says the work is finished. Close it?")
+        self.assertEqual(ask["why_now"], "read the gauge")
+        self.assertEqual(self.project()["state"], "run")
+        self.assertEqual([e["kind"] for e in items.events(project="p1") if e["kind"] in runner.CLOSE_KINDS], [])
+
+    def test_a_second_tick_raises_no_second_ask(self) -> None:
+        fake = self.done_project()
+        for _ in range(3):
+            self.tick(fake)
+        self.assertEqual(len(self.runner_asks(kind="close")), 1)
+        self.assertEqual(self.purposes(fake), ["start"])
+
+    def test_a_pi_close_ask_does_not_stand_in_for_the_runner_close_ask(self) -> None:
+        fake = self.started([self.status_turn("done")])
+        self.pi_ask()
+        self.tick(fake)
+        self.assertEqual(len(self.close_ask()["choices"]), 2)
+
+    def test_the_owners_close_project_answer_closes(self) -> None:
+        fake = self.done_project()
+        ask = self.close_ask()
+        status, end = items.end_ask(ask["id"], "answer", runner.CLOSE_KEY, by="owner", via="page")
+        self.assertEqual(status, 200, end)
+        self.tick(fake)
+        self.assertEqual(self.project()["state"], "done")
+        done = [e for e in items.events(project="p1") if e["kind"] == "done"]
+        self.assertEqual([e["ref"] for e in done], [f"close:{ask['id']}"])
+        self.assertEqual(self.purposes(fake), ["start"])
+
+    def test_an_agent_recorded_close_project_does_not_close(self) -> None:
+        fake = self.done_project()
+        ask = self.close_ask()
+        status, end = rows.end_ask(ask["id"], "answer", runner.CLOSE_KEY, by="agent", via="slack:tides",
+                                   reply_ref="1700.5")
+        self.assertEqual(status, 200, end)
+        for _ in range(2):
+            self.tick(fake)
+        self.assertEqual(self.project()["state"], "run")
+        self.assertNotIn(f"answer:{ask['id']}", self.purposes(fake))
+
+    def test_a_stop_answer_by_another_person_does_not_close(self) -> None:
+        fake = self.started([self.status_turn("waiting")])
+        self.tick(fake)
+        stopped, = self.runner_asks()
+        status, end = rows.end_ask(stopped["id"], "answer", "stop", "Kim says stop.", by="person", via="slack:tides",
+                                   author_id="U0009", author="Kim")
+        self.assertEqual(status, 200, end)
+        self.tick(fake)
+        self.assertEqual(self.project()["state"], "run")
+        self.assertNotIn(f"answer:{stopped['id']}", self.purposes(fake))
+
+    def test_continue_is_delivered_to_the_pi(self) -> None:
+        fake = self.done_project([self.status_turn("working")])
+        ask = self.close_ask()
+        items.end_ask(ask["id"], "answer", "continue", "Also read the south pier.", by="owner", via="page")
+        self.tick(fake)
+        self.assertEqual(self.purposes(fake), ["start", f"answer:{ask['id']}"])
+        self.assertIn("south pier", fake.calls[-1]["prompt"])
+        self.assertEqual(self.project()["state"], "run")
+        self.tick(fake)
+        self.assertEqual(self.purposes(fake)[-1], "continue")
+
+    def test_no_continue_or_remind_while_the_close_ask_is_live_but_chat_is_delivered(self) -> None:
+        fake = self.done_project([Turn(ok=True, text="Noted.")])
+        old = time.time() - 30
+        os.utime(paths.status("p1"), (old, old))  # the done status is older than every later turn: not fresh
+        for _ in range(2):
+            self.tick(fake)
+        self.assertEqual(self.purposes(fake), ["start"])
+        message = items.add_chat("p1", "owner", "What did you find?")
+        self.tick(fake)
+        self.tick(fake)
+        self.assertEqual(self.purposes(fake), ["start", f"chat:{message['id']}"])
+
+    def test_the_owners_words_withdraw_the_close_ask_and_the_work_goes_on(self) -> None:
+        fake = self.done_project([self.status_turn("working", text="On it."), self.status_turn("working"),
+                                  self.status_turn("done")])
+        ask = self.close_ask()
+        message = items.add_chat("p1", "owner", "Also read the south pier next.")
+        self.tick(fake)
+        self.assertEqual(self.purposes(fake), ["start", f"chat:{message['id']}"])
+        self.tick(fake)
+        end = next(d for d in rows.read_all()[1] if d["ask_id"] == ask["id"])
+        self.assertEqual((end["end"], end["by"], end["reason"]), ("withdrawn", "runner", runner.WENT_ON))
+        self.assertEqual(self.purposes(fake)[-1], "continue")
+        self.assertEqual(self.project()["state"], "run")
+        self.tick(fake)
+        self.assertEqual(self.purposes(fake)[-1], "continue")
+        second = self.close_ask()
+        self.assertNotEqual(second["id"], ask["id"])
+        self.assertEqual(self.project()["state"], "run")
+
+    def test_a_pi_asks_stop_answer_from_before_0_4_4_reaches_the_pi(self) -> None:
+        for key in ("stop", runner.CLOSE_KEY):
+            with self.subTest(key=key):
+                self.setUp()
+                fake = self.started([self.status_turn("waiting"), self.status_turn("working")])
+                choices = [{"key": "keep", "text": "Keep going.", "consequence": "It goes on.", "usd": 0},
+                           {"key": key, "text": "Stop here.", "consequence": "The work stops.", "usd": 0}]
+                with mock.patch.object(asks, "EV_KEYS", ()):
+                    status, ask = items.raise_ask(good_ask(project="p1", kind="direction", choices=choices,
+                                                           pick="keep"), items.AGENT)
+                self.assertEqual(status, 200, ask)
+                items.end_ask(ask["id"], "answer", key, by="owner", via="page")
+                self.tick(fake)
+                self.assertEqual(self.project()["state"], "run")
+                self.assertEqual(self.purposes(fake), ["start", f"answer:{ask['id']}"])
+
+    def test_a_pi_round_close_ask_closes_nothing(self) -> None:
+        for key in ("end_round", "close"):
+            with self.subTest(key=key):
+                self.setUp()
+                fake = self.started([self.status_turn("waiting"), self.status_turn("working")])
+                choices = [{"key": key, "text": "End the round.", "consequence": "The round ends.", "usd": 0},
+                           {"key": "more", "text": "One more round.", "consequence": "More readings.", "usd": 0}]
+                status, ask = items.raise_ask(good_ask(project="p1", choices=choices, pick=key), items.AGENT)
+                self.assertEqual(status, 200, ask)
+                items.end_ask(ask["id"], "answer", key, by="owner", via="page")
+                self.tick(fake)
+                self.assertEqual(self.project()["state"], "run")
+                self.assertEqual(self.purposes(fake), ["start", f"answer:{ask['id']}"])
+
+    def test_done_threads_are_read(self) -> None:
+        channel = FakeChannel({**GATE, "post": False}, self.cfg, items=[channel_item(1)])
+        fake = FakeDriver(self.cfg)
+        self.tick(fake, [channel])
+        intake = [a for a in rows.read_all()[0] if a["kind"] == "intake"][0]
+        rows.end_ask(intake["id"], "answer", "accept", "", by="owner", via="page")
+        self.tick(fake, [channel])
+        items.close_project("p1", "done", "close:test")
+        self.assertEqual(runner._open_threads("slack:tides"), ["1700.01"])
+
+    def close_ask_post(self, owner_words: bool) -> tuple[dict, str]:
+        """The post of the runner's close ask in a thread of a gate with or without owner words."""
+        channel = FakeChannel({**GATE, "post": True}, self.cfg, items=[channel_item(1)])
+        channel.owner_words = owner_words
+        fake = FakeDriver(self.cfg, [self.status_turn("done")])
+        self.tick(fake, [channel])
+        intake = [a for a in rows.read_all()[0] if a["kind"] == "intake"][0]
+        rows.end_ask(intake["id"], "answer", "accept", "", by="owner", via="page")
+        self.tick(fake, [channel])
+        self.tick(fake, [channel])
+        ask = self.close_ask()
+        return ask, next(text for _thread, text in channel.sent if f"Ask {ask['id']}." in text)
+
+    def test_the_close_ask_post_names_the_page_where_ev_reads_no_words(self) -> None:
+        ask, post = self.close_ask_post(owner_words=False)
+        self.assertIn(f"Ask {ask['id']}.\nAnswer on the page: http://127.0.0.1:{self.cfg.get('port', 8765)}/\n", post)
+        self.assertNotIn(runner.CLOSE_REPLY, post)
+
+    def test_the_close_ask_post_ends_with_the_close_word(self) -> None:
+        channel = FakeChannel({**GATE, "post": True}, self.cfg, items=[channel_item(1)])
+        channel.owner_words = True
+        fake = FakeDriver(self.cfg, [self.status_turn("done")])
+        self.tick(fake, [channel])
+        intake = [a for a in rows.read_all()[0] if a["kind"] == "intake"][0]
+        rows.end_ask(intake["id"], "answer", "accept", "", by="owner", via="page")
+        self.tick(fake, [channel])
+        self.tick(fake, [channel])
+        ask = self.close_ask()
+        post = next(text for _thread, text in channel.sent if f"Ask {ask['id']}." in text)
+        self.assertIn(f"Ask {ask['id']}.\n{runner.CLOSE_REPLY}\n", post)
+        self.assertIn(f"- **{runner.CLOSE_KEY}**: Close the project. $0", post)
+
+    def test_close_post_keeps_a_table_under_the_list(self) -> None:
+        self.started([self.status_turn("waiting")])
+        table = "Loads per span.\n| span | load |\n|---|---|\n| 1 | 40 t |\n| 2 | 38 t |"
+        self.assertEqual(items.add_finding("p1", table, "strong", "results/a.csv", "pi")[0], 200)
+        self.assertEqual(items.add_finding("p1", "Span 3 was not read.", "weak", "notes.md", "pi")[0], 200)
+        event = items.add_event("", "p1", "done", "The project is done.", items.RUNNER, "close:t")
+        post = runner.close_post(event, 8765, 3000)
+        self.assertEqual(post, "\n".join([
+            "**The project is done. What was found:**", "- Loads per span.",
+            "- Span 3 was not read. _(sure: weak)_", "", "| span | load |", "|---|---|", "| 1 | 40 t |",
+            "| 2 | 38 t |", "", "_(sure: strong)_"]))
+        short = runner.close_post(event, 8765, 80)
+        self.assertEqual(short, "**The project is done. What was found:**\n2 more on the page: http://127.0.0.1:8765/")
+
+    def test_close_post_room_counts_the_table(self) -> None:
+        self.started([self.status_turn("waiting")])
+        items.add_finding("p1", "Span 3 was not read.", "weak", "notes.md", "pi")
+        items.add_finding("p1", "Loads.\n| span | load |\n|---|---|\n" + "| 1 | 40 t |\n" * 20, "strong", "a", "pi")
+        event = items.add_event("", "p1", "done", "The project is done.", items.RUNNER, "close:t")
+        post = runner.close_post(event, 8765, 200)
+        self.assertTrue(post.endswith("- Span 3 was not read. _(sure: weak)_\n1 more on the page: http://127.0.0.1:8765/"))
+        self.assertLessEqual(len(post), 200)
+
+    def test_a_table_finding_may_be_longer(self) -> None:
+        self.started([self.status_turn("waiting")])
+        table = "Loads.\n| span | load |\n|---|---|\n" + "| 1 | 40 t |\n" * 200
+        items.add_finding("p1", table, "strong", "a", "pi")
+        items.add_finding("p1", "x" * 1000, "weak", "a", "pi")
+        lengths = [len(f["text"]) for f in items.findings()]
+        self.assertTrue(items.MAX_FINDING_TABLE - 2 <= lengths[0] <= items.MAX_FINDING_TABLE, lengths)
+        self.assertEqual(lengths[1], items.MAX_FINDING)
+        self.assertIn("\n|---|---|\n", items.findings()[0]["text"])
+
+    def test_first_prompt_orders_the_scope_pass_only_with_no_talk(self) -> None:
+        self.started()
+        row = self.project()
+        prompt = runner.first_prompt(row)
+        self.assertIn("ev pi question --scope", prompt)
+        self.assertIn("the scout's brief at the end of your contract", prompt)
+        self.assertNotIn((runner.PROMPTS / "scope.md").read_text(encoding="utf-8").strip(), prompt)
+        self.assertEqual(prompt.count("```"), 2)
+        self.assertNotIn(str(runner.PROMPTS), prompt)
+        self.assertIn("write status `waiting`", prompt)
+        talked = runner.first_prompt({**row, "talk_session_id": row["session_id"]})
+        self.assertNotIn("--scope", talked)
+
+
+class PostCuts(RunnerCase):
+    """Design 3.3, T4-T5: a post body is cut at a line end; a table row is followed by a blank line."""
+
+    def test_a_long_body_is_cut_at_a_line_end(self) -> None:
+        body = "\n".join(f"line {n} " + "x" * 50 for n in range(200))
+        out = runner._with_now(body, "running")
+        cut, now = out.rsplit("\n", 1)
+        self.assertEqual(now, base_module().now_line("running"))
+        self.assertTrue(body.startswith(cut + "\n"))
+        self.assertLessEqual(len(cut), base_module().MAX_POST - runner.NOW_ROOM)
+
+    def test_a_table_row_gets_a_blank_line_before_the_now_line(self) -> None:
+        out = runner._with_now("Loads:\n| span | load |\n|---|---|\n| 1 | 40 t |", "done")
+        self.assertTrue(out.endswith("| 1 | 40 t |\n\n" + base_module().now_line("done")))
+        self.assertTrue(runner._with_now("Plain.", "done").endswith("Plain.\n" + base_module().now_line("done")))
+
+    def test_the_signed_post_keeps_one_blank_line_after_a_table(self) -> None:
+        sent = base_module()._signed_body(runner._with_now("| a |\n|---|\n| 1 |", "done"))
+        self.assertIn("| 1 |\n\n_Now: done._ · Posted by EV", sent)
+        self.assertNotIn("| 1 |\n\n\n", sent)
+
+    def test_a_fanned_out_long_agent_table_is_cut_at_a_row(self) -> None:
+        channel = FakeChannel({**GATE, "post": True}, self.cfg, items=[channel_item(1)])
+        fake = FakeDriver(self.cfg, [self.status_turn("waiting")])
+        self.tick(fake, [channel])
+        intake = [a for a in rows.read_all()[0] if a["kind"] == "intake"][0]
+        rows.end_ask(intake["id"], "answer", "accept", "", by="owner", via="page")
+        self.tick(fake, [channel])
+        self.pi_ask()
+        rows_text = "".join(f"| {n} | {n} t |\n" for n in range(600))
+        items.answer_chat("p1", [], "Loads.\n| span | load |\n|---|---|\n" + rows_text, via="slack:tides")
+        self.tick(fake, [channel])
+        post = next(t for _thread, t in channel.sent if t.startswith("**Agent:**"))
+        body, footer = post.rsplit("\n\n", 1)
+        self.assertTrue(footer.startswith("_Now: "), footer)
+        self.assertRegex(body.rsplit("\n", 1)[-1], r"^\| \d+ \| \d+ t \|$")
+
+
+def base_module():
+    return runner.channels_module.base
 
 
 class Care(RunnerCase):

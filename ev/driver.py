@@ -33,6 +33,10 @@ TESTED_CLI = "2.1.335"
 KILL_WAIT_SECONDS = 3
 PRECOMPACT_TEXT = "Keep the hand-off path and the next action."
 EMPTY_MCP = '{"mcpServers":{}}'
+# One source for the scope scout's brief (design 3.4, S1/S5): appended to the talk and PI system prompts.
+SCOUT_BRIEF = ev.root() / "ev" / "prompts" / "scope.md"
+SCOUT_HEADING = ("## The scout's brief\n\nGive the scope subagent the text below, as written, as its prompt; then the "
+                 "request.\n\n")
 
 
 @dataclass
@@ -43,6 +47,7 @@ class SessionOpts:
     allowed_tools: tuple = ()
     disallowed_tools: tuple = ()
     system_prompt_file: str = ""
+    scout_brief: bool = False  # append ev/prompts/scope.md to the system prompt, under SCOUT_HEADING
     add_dirs: tuple = ()
     settings_json: str = ""
     mcp: str = "none"
@@ -175,6 +180,16 @@ def _stream_args(session_id: str, prompt: str, opts: SessionOpts, resume: bool, 
     return argv + option_args(opts)
 
 
+def scout_brief(opts: SessionOpts) -> str:
+    """The text appended after the system prompt file: the scout's brief (scope.md without its title line) under
+    SCOUT_HEADING, when `opts.scout_brief` and the file exists; else ""."""
+    if not opts.scout_brief or not SCOUT_BRIEF.is_file():
+        return ""
+    lines = SCOUT_BRIEF.read_text(encoding="utf-8").splitlines()
+    body = "\n".join(lines[1:] if lines and lines[0].startswith("# ") else lines).strip()
+    return "\n\n" + SCOUT_HEADING + body + "\n"
+
+
 def option_args(opts: SessionOpts) -> list[str]:
     """The argv of a session's options (permission mode, model, tools, prompt, folders, settings, MCP, plugins)."""
     argv = ["--permission-mode", opts.permission_mode]
@@ -187,7 +202,7 @@ def option_args(opts: SessionOpts) -> list[str]:
     if opts.system_prompt_file:
         prompt_file = Path(opts.system_prompt_file)
         if prompt_file.is_file():
-            argv += ["--append-system-prompt", prompt_file.read_text(encoding="utf-8")]
+            argv += ["--append-system-prompt", prompt_file.read_text(encoding="utf-8") + scout_brief(opts)]
     for folder in opts.add_dirs:
         argv += ["--add-dir", str(folder)]
     if opts.settings_json:
@@ -435,30 +450,34 @@ def pi_opts(cfg: dict, project_row: dict) -> SessionOpts:
     return SessionOpts(model=cfg.get("model", ""), permission_mode=cfg.get("pi_permission_mode", "dontAsk"),
                        allowed_tools=tuple(cfg.get("pi_allowed_tools", ())),
                        disallowed_tools=tuple(cfg.get("pi_disallowed_tools", ())),
-                       system_prompt_file=str(ev.root() / "ev" / "prompts" / "pi.md"), add_dirs=(str(handoff),),
+                       system_prompt_file=str(ev.root() / "ev" / "prompts" / "pi.md"), scout_brief=True,
+                       add_dirs=(str(handoff),),
                        settings_json=json.dumps(settings), mcp="none", env=_pi_env(project_row),
                        plugin_dirs=_plugin_dirs(cfg), live=True)
 
 
-TALK_TOOLS = "Read,Glob,Grep,Skill,Bash"
+TALK_TOOLS = "Read,Glob,Grep,Skill,Bash,Agent"
 TALK_COMMANDS = ("begin", "answer", "collaborator", "skip")
 
 
 def talk_opts(cfg: dict, project_row: dict) -> SessionOpts:
     """The fixed talk option set, before a project starts: the built-in tools are only Read, Glob, Grep, Skill
-    (a skill still has only these tools) and Bash; Bash is allowed only for `ev pi begin|answer|collaborator|skip`, and the guard hook in talk mode refuses every other
-    command (a repo's own allow rules cannot widen it). No Edit, no Write, no MCP, no web. The session runs in
-    the project's `talk_repo` and may read the other configured repos (`--add-dir`)."""
+    (a skill still has only these tools), Agent (the one scope subagent, in the foreground: a talk turn is not a
+    live session; design 3.4, S1) and Bash; Bash is allowed only for `ev pi begin|answer|collaborator|skip`, and
+    the guard hook in talk mode refuses every other command (a repo's own allow rules cannot widen it). No Edit,
+    no Write, no MCP, no web. The session runs in the project's `talk_repo` and may read the other configured
+    repos (`--add-dir`). The system prompt is talk.md plus the scout's brief."""
     bin_dir = ev.root() / "bin"
     here = str(Path(project_row.get("talk_repo", "")).resolve())
     others = tuple(str(Path(r).resolve()) for r in cfg.get("repos", [])
                    if isinstance(r, str) and r and str(Path(r).resolve()) != here)
     settings = {"hooks": {"PreToolUse": [
         {"matcher": "*", "hooks": _hook(shlex.quote(str(bin_dir / "ev")) + " pi guard --talk")}]}}
-    allowed = ("Read", "Glob", "Grep", "Skill") + tuple(f"Bash(ev pi {name}*)" for name in TALK_COMMANDS)
+    allowed = ("Read", "Glob", "Grep", "Skill", "Agent") + tuple(f"Bash(ev pi {name}*)" for name in TALK_COMMANDS)
     return SessionOpts(model=cfg.get("model", ""), permission_mode="dontAsk", allowed_tools=allowed,
-                       disallowed_tools=("Edit", "Write", "NotebookEdit", "Agent", "WebFetch", "WebSearch"),
-                       system_prompt_file=str(ev.root() / "ev" / "prompts" / "talk.md"), add_dirs=others,
+                       disallowed_tools=("Edit", "Write", "NotebookEdit", "WebFetch", "WebSearch"),
+                       system_prompt_file=str(ev.root() / "ev" / "prompts" / "talk.md"), scout_brief=True,
+                       add_dirs=others,
                        settings_json=json.dumps(settings), mcp="none", env=_pi_env(project_row), tools=TALK_TOOLS,
                        plugin_dirs=_plugin_dirs(cfg))
 

@@ -2,10 +2,13 @@
 
 A fake HTTP layer only: no network. Each test uses a temp EV_HOME and its own token file.
 """
+import http.server
 import json
 import logging
 import os
+import threading
 import urllib.parse
+import urllib.request
 from unittest import mock
 
 from ev import channels, cli, config, items, paths, rows, runner
@@ -282,6 +285,40 @@ class Post(ApiCase):
         sent = next(r for r in http.requests if r["method"] == "chat.postMessage")
         self.assertEqual(sent["params"]["text"], "*Decision needed:* a &lt;b&gt;")
 
+    def test_a_post_has_a_markdown_block_escaped_but_not_converted(self) -> None:
+        channel, http = self.channel({"chat.postMessage": {"ok": True, "ts": "1700.000099"}})
+        channel._post("1700.000001", "**Tides** <@U1>\n| pier | cm |\n|---|---:|\n| a & b | 12 |")
+        sent = next(r for r in http.requests if r["method"] == "chat.postMessage")
+        self.assertEqual(sent["params"]["blocks"], [{"type": "markdown", "text": (
+            "**Tides** &lt;@U1&gt;\n| pier | cm |\n|---|---:|\n| a &amp; b | 12 |")}])
+        self.assertTrue(sent["params"]["text"].startswith("*Tides* &lt;@U1&gt;"))
+
+    def test_a_refused_block_is_sent_once_more_as_text_alone(self) -> None:
+        for error in ("invalid_blocks", "msg_blocks_too_long"):
+            channel, http = self.channel({"chat.postMessage": [{"ok": False, "error": error},
+                                                               {"ok": True, "ts": "1700.000099"}]})
+            with self.assertLogs("ev.slack_api", logging.ERROR):
+                self.assertEqual(channel._post("1700.000001", "| a |"), "1700.000099")
+            sent = [r["params"] for r in http.requests if r["method"] == "chat.postMessage"]
+            self.assertEqual(len(sent), 2)
+            self.assertIn("blocks", sent[0])
+            self.assertNotIn("blocks", sent[1])
+            self.assertEqual(sent[1]["text"], sent[0]["text"])
+
+    def test_another_error_is_not_sent_again(self) -> None:
+        channel, http = self.channel({"chat.postMessage": [{"ok": False, "error": "channel_not_found"},
+                                                           {"ok": True, "ts": "1700.000099"}]})
+        with self.assertLogs("ev.slack_api", logging.ERROR):
+            self.assertFalse(channel._post("1700.000001", "Hi"))
+        self.assertEqual(http.methods().count("chat.postMessage"), 1)
+
+    def test_a_refused_text_resend_is_not_sent(self) -> None:
+        channel, http = self.channel({"chat.postMessage": [{"ok": False, "error": "invalid_blocks"},
+                                                           {"ok": False, "error": "channel_not_found"}]})
+        with self.assertLogs("ev.slack_api", logging.ERROR):
+            self.assertFalse(channel._post("1700.000001", "Hi"))
+        self.assertEqual(http.methods().count("chat.postMessage"), 2)
+
     def test_a_refused_post_is_not_sent(self) -> None:
         channel, _http = self.channel({"chat.postMessage": {"ok": False, "error": "channel_not_found"}})
         with self.assertLogs("ev.slack_api", logging.ERROR):
@@ -391,3 +428,55 @@ class ChoiceSays(EvCase):
         self.assertEqual(proxy[1:3], ["- **a**: Close. $0", "- **b** (proxy's pick): More. $2"])
         none = runner.ask_post(dict(ask, pick="zz"), None, 8765)
         self.assertNotIn("pick)", none)
+
+
+class SlackUrl(EvCase):
+    """The bot token goes only to Slack (design 3.5, F6): one check, `_slack_url`, also for every redirect."""
+
+    def test_only_https_on_slack_com_or_a_subdomain_passes(self) -> None:
+        for url in ("https://slack.com/api/x", "https://files.slack.com/files-pri/T1-F1/a.csv",
+                    "https://FILES.Slack.com/x"):
+            slack_api._slack_url("download", url)
+        for url in ("http://files.slack.com/x", "https://example.com/x", "https://slack.com.evil.test/x",
+                    "https://evilslack.com/x", "ftp://slack.com/x", "", "https://files.slack.com@evil.test/x"):
+            with self.assertRaises(SlackError, msg=url) as caught:
+                slack_api._slack_url("download", url)
+            self.assertEqual(str(caught.exception), "download: not a Slack https URL")
+
+    def test_a_redirect_to_another_host_is_refused_and_the_token_is_not_sent(self) -> None:
+        seen = {}
+
+        class Other(http.server.BaseHTTPRequestHandler):
+            def do_GET(self) -> None:
+                seen["auth"] = self.headers.get("Authorization")
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(b"x")
+
+            def log_message(self, *args) -> None:
+                pass
+
+        other = http.server.HTTPServer(("127.0.0.1", 0), Other)
+
+        class First(Other):
+            def do_GET(self) -> None:
+                self.send_response(302)
+                self.send_header("Location", f"http://localhost:{other.server_port}/f")
+                self.end_headers()
+
+        first = http.server.HTTPServer(("127.0.0.1", 0), First)
+        for server in (first, other):
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+            self.addCleanup(server.server_close)
+            self.addCleanup(server.shutdown)
+        request = urllib.request.Request(f"http://127.0.0.1:{first.server_port}/x",
+                                         headers={"Authorization": "Bearer xoxb-TEST"}, method="GET")
+        status, _headers, _body = slack_api._urlopen(request, 5, 10)
+        self.assertEqual(status, 302)
+        self.assertEqual(seen, {})
+
+    def test_a_redirect_to_slack_is_followed(self) -> None:
+        request = urllib.request.Request("https://files.slack.com/a", headers={"Authorization": "Bearer xoxb-T"})
+        follow = slack_api._SlackRedirects().redirect_request(request, None, 302, "Found", {},
+                                                              "https://files-edge.slack.com/b")
+        self.assertEqual(follow.full_url, "https://files-edge.slack.com/b")

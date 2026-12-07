@@ -288,6 +288,25 @@ class Rules(RunnerCase):
         self.grant(1, "spend")
         self.assertTrue(runner.after_live_turn("p1", Turn(ok=True)))
 
+    def test_status_done_after_a_turn_raises_one_close_ask_and_closes_nothing(self) -> None:
+        self.started([self.status_turn("working")])
+        since = time.time() - 5
+        self.write_status("p1", state="done", step_boundary=False, next="all spans read")
+        self.assertTrue(runner.ask_close_if_done("p1", since))
+        self.assertTrue(runner.ask_close_if_done("p1", since))
+        found = [a for a in self.runner_asks(kind="close", live_only=True) if a["by"] == "runner"]
+        self.assertEqual(len(found), 1)
+        self.assertEqual(found[0]["why_now"], "all spans read")
+        self.assertEqual(self.project()["state"], "run")
+
+    def test_an_old_status_done_raises_no_close_ask_after_a_turn(self) -> None:
+        self.started([self.status_turn("working")])
+        self.write_status("p1", state="done", step_boundary=False, next="x")
+        old = time.time() - 100
+        os.utime(paths.status("p1"), (old, old))
+        self.assertFalse(runner.ask_close_if_done("p1", time.time() - 5))
+        self.assertEqual(self.runner_asks(kind="close"), [])
+
     def test_a_spent_budget_stops_continue_with_one_ask_until_the_owner_says_continue(self) -> None:
         fake = self.started([self.status_turn("working")])
         self.grant(5, "spend")

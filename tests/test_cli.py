@@ -11,7 +11,7 @@ from pathlib import Path
 from unittest import mock
 
 import ev
-from ev import cli, config, driver, items, paths, rows
+from ev import asks, cli, config, driver, items, paths, rows
 from ev.channels import slack as slack_channel
 from tests.fakes import EvCase, good_ask, good_intake
 
@@ -31,11 +31,11 @@ INIT_EVENT = {
 class CliCase(EvCase):
     def setUp(self) -> None:
         super().setUp()
-        for name in ("EV_PROJECT", "EV_TOKEN"):
+        for name in ("EV_PROJECT", "EV_TOKEN", "EV_DESK_TOKEN"):
             old = os.environ.pop(name, None)
             if old is not None:
                 self.addCleanup(os.environ.__setitem__, name, old)
-        self.addCleanup(lambda: [os.environ.pop(n, None) for n in ("EV_PROJECT", "EV_TOKEN")])
+        self.addCleanup(lambda: [os.environ.pop(n, None) for n in ("EV_PROJECT", "EV_TOKEN", "EV_DESK_TOKEN")])
 
     def ev(self, *argv: str, stdin: str | None = None) -> tuple[int, str, str]:
         out, err = io.StringIO(), io.StringIO()
@@ -400,6 +400,170 @@ class PiTest(CliCase):
         hook = {"tool_name": "Bash", "tool_input": {"command": "git status"}, "cwd": str(self.repo)}
         code, _, err = self.ev("pi", "guard", stdin=json.dumps(hook))
         self.assertEqual((code, err), (0, ""))
+
+
+CLOSE_CHOICES = [{"key": "close_project", "text": "Close the project.", "consequence": "The project is done.", "usd": 0},
+                 {"key": "continue", "text": "Keep it open.", "consequence": "The agent goes on.", "usd": 0}]
+
+
+class OwnerControlTest(CliCase):
+    """Design 3.1 C2, 3.2 R4-R5, 3.3 T6, 3.4 S5: what only the owner may do, and the scope question's room."""
+
+    def runner_ask(self, project: dict, kind: str = "close", choices=None) -> dict:
+        status, ask = items.raise_ask(asks.runner_ask(project["id"], kind, "Close it?", "The agent says done.",
+                                                      choices=choices), items.RUNNER)
+        self.assertEqual(status, 200, ask)
+        return ask
+
+    def answer(self, ask: dict, key: str) -> tuple[int, str, str]:
+        return self.ev("pi", "answer", "--ask", ask["id"], "--key", key, "--reply", "1700.30")
+
+    def test_pi_answer_refuses_close_project_on_the_runner_close_ask(self):
+        project = self.make_project()
+        ask = self.runner_ask(project, choices=CLOSE_CHOICES)
+        self.as_pi(project)
+        before = len(self.lines(paths.decisions()))
+        code, _, err = self.answer(ask, "close_project")
+        self.assertEqual(code, 1)
+        self.assertIn(cli.OWNER_CLOSES, err)
+        self.assertIn("they answer on the page, or type `close` or `stop`", err)
+        self.assertIn("where EV reads the owner's words", err)
+        self.assertEqual(len(self.lines(paths.decisions())), before)
+
+    def old_pi_ask(self, choices: list, pick: str) -> None:
+        """A PI ask written before 0.4.4, when `ev pi ask` still took EV's own keys (asks.EV_KEYS)."""
+        with mock.patch.object(asks, "EV_KEYS", ()):
+            code, _, err = self.ev("pi", "ask", self.write_json("a.json", good_ask(choices=choices, pick=pick)))
+        self.assertEqual(code, 0, err)
+
+    def test_pi_ask_refuses_evs_own_keys(self):
+        project = self.make_project()
+        self.as_pi(project)
+        for key in ("close_project", "stop"):
+            choices = [{**CLOSE_CHOICES[0], "key": key}, CLOSE_CHOICES[1]]
+            code, _, err = self.ev("pi", "ask", self.write_json("a.json", good_ask(choices=choices, pick="continue")))
+            self.assertEqual(code, 1)
+            self.assertIn(f"choices[0].key: {key} is EV's own key", err)
+        self.assertEqual(self.asks_of(project["id"]), [])
+
+    def test_pi_answer_refuses_close_project_on_any_ask(self):
+        project = self.make_project()
+        self.as_pi(project)
+        self.old_pi_ask(CLOSE_CHOICES, "close_project")
+        ask = self.asks_of(project["id"])[0]
+        code, _, err = self.answer(ask, "close_project")
+        self.assertEqual(code, 1)
+        self.assertIn(cli.OWNER_CLOSES, err)
+
+    def test_pi_answer_refuses_stop_on_a_runner_ask_only(self):
+        project = self.make_project()
+        ask = self.runner_ask(project, kind="stopped")
+        self.as_pi(project)
+        code, _, err = self.answer(ask, "stop")
+        self.assertEqual(code, 1)
+        self.assertIn(cli.OWNER_CLOSES, err)
+        self.old_pi_ask([{"key": "stop", "text": "Stop the round.", "consequence": "The round ends.", "usd": 0},
+                         {"key": "more", "text": "One more week.", "consequence": "More readings.", "usd": 0}], "stop")
+        own = next(a for a in self.asks_of(project["id"]) if a["by"] == "pi")
+        code, _, err = self.answer(own, "stop")
+        self.assertEqual(code, 1)
+        self.assertNotIn(cli.OWNER_CLOSES, err)
+        self.assertIn("--reply", err)
+
+    def closed(self, kind: str = "done") -> dict:
+        project = self.make_project()
+        items.close_project(project["id"], kind, "word:1700.30")
+        self.assertEqual(items.projects()[project["id"]]["state"], kind)
+        return project
+
+    def test_restart_reopens_a_done_project(self):
+        project = self.closed()
+        code, out, err = self.ev("restart", project["id"], "--text", "Now the south pier.")
+        self.assertEqual(code, 0, err)
+        self.assertIn("is start", out)
+        self.assertEqual(items.projects()[project["id"]]["state"], "start")
+        self.assertEqual(items.chat(project["id"])[-1]["text"], "Now the south pier.")
+
+    def test_restart_of_a_running_project_is_refused_with_the_reason(self):
+        project = self.make_project()
+        code, _, err = self.ev("restart", project["id"])
+        self.assertEqual(code, 1)
+        self.assertIn("only a done or stopped project restarts", err)
+
+    def test_restart_is_refused_for_an_ev_agent(self):
+        project = self.closed("stopped")
+        for name in ("EV_TOKEN", "EV_DESK_TOKEN"):
+            with mock.patch.dict(os.environ, {name: "a" * 32}):
+                code, _, err = self.ev("restart", project["id"])
+            self.assertEqual(code, 1, name)
+            self.assertIn("only the owner runs this command; you are an EV agent", err)
+            self.assertEqual(items.projects()[project["id"]]["state"], "stopped")
+
+    def test_ask_withdraw_is_refused_for_an_ev_agent(self):
+        project = self.make_project()
+        self.ev("ask", "add", self.write_json("a.json", good_ask(project=project["id"])))
+        ask_id = self.asks_of(project["id"])[0]["id"]
+        before = len(self.lines(paths.decisions()))
+        for name in ("EV_TOKEN", "EV_DESK_TOKEN"):
+            with mock.patch.dict(os.environ, {name: "a" * 32}):
+                code, _, err = self.ev("ask", "withdraw", ask_id, "--reason", "The gauge was moved.")
+            self.assertEqual(code, 1, name)
+            self.assertIn("only the owner runs this command; you are an EV agent", err)
+        self.assertEqual(len(self.lines(paths.decisions())), before)
+
+    def question(self, text: str, scope: bool = False) -> tuple[int, str, str]:
+        return self.ev("pi", "question", "--ask", text, "--why", "It picks the pier.", *(["--scope"] if scope else []))
+
+    def test_a_scope_question_may_be_2500_characters_and_others_600(self):
+        project = self.make_project()
+        self.as_pi(project)
+        code, _, err = self.question("x" * (asks.MAX_SCOPE_ASK + 1), scope=True)
+        self.assertEqual(code, 1)
+        self.assertIn(f"a scope question has at most {asks.MAX_SCOPE_ASK} characters", err)
+        code, _, err = self.question("x" * (asks.MAX_QUESTION_ASK + 1))
+        self.assertEqual(code, 1)
+        self.assertIn(f"a question has at most {asks.MAX_QUESTION_ASK} characters", err)
+        self.assertEqual(self.asks_of(project["id"]), [])
+        code, _, err = self.question("1. Which pier?\n2. Which weeks?\n" + "x" * 2400, scope=True)
+        self.assertEqual(code, 0, err)
+        row = self.asks_of(project["id"])[0]
+        self.assertTrue(row["scope"])
+        self.assertIn("\n2. Which weeks?", row["ask"])
+
+    def test_one_live_scope_question_outside_the_cap_of_two(self):
+        project = self.make_project()
+        self.as_pi(project)
+        for text in ("Which pier?", "Which weeks?"):
+            self.assertEqual(self.question(text)[0], 0)
+        code, _, err = self.question("1. Which gauge?", scope=True)
+        self.assertEqual(code, 0, err)
+        code, _, err = self.question("1. Which tide table?", scope=True)
+        self.assertEqual(code, 1)
+        self.assertIn("already has a live scope question", err)
+        code, _, err = self.question("Which year?")
+        self.assertEqual(code, 1)
+        self.assertIn("already has 2 live questions", err)
+        self.assertEqual(len(self.asks_of(project["id"])), 3)
+
+    def test_pi_finding_cap_is_600_or_1500_with_a_table_and_a_table_keeps_its_lines(self):
+        project = self.make_project()
+        self.as_pi(project)
+        code, _, err = self.ev("pi", "finding", "--text", "x" * (items.MAX_FINDING + 1), "--sure", "weak",
+                               "--source", "notes/findings.md:1")
+        self.assertEqual(code, 1)
+        self.assertIn(f"--text: a finding has at most {items.MAX_FINDING} characters", err)
+        table = "The tide came late at both piers.\n\n| pier | late |\n|---|---|\n| north | 12 min |\n"
+        code, _, err = self.ev("pi", "finding", "--text", table + "| x |\n" * 300, "--sure", "weak",
+                               "--source", "notes/findings.md:1")
+        self.assertEqual(code, 1)
+        self.assertIn(f"at most {items.MAX_FINDING_TABLE} characters", err)
+        self.assertEqual(items.findings(), [])
+        long_table = table + "| south | 9 min |\n" * 40
+        self.assertGreater(len(long_table), items.MAX_FINDING)
+        code, _, err = self.ev("pi", "finding", "--text", long_table, "--sure", "moderate",
+                               "--source", "notes/findings.md:1")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(items.findings()[-1]["text"], long_table.strip())
 
 
 class OpsTest(CliCase):

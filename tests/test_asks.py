@@ -5,7 +5,7 @@ import os
 import pathlib
 from unittest import mock
 
-from ev import asks, config, paths, rows
+from ev import asks, config, items, paths, rows, runner
 from tests.fakes import EvCase, good_ask, good_intake
 
 
@@ -54,6 +54,17 @@ class AddRefusals(AskCase):
                          ["High tide at the north pier came 12 minutes late.", "The gauge was read twice a day."])
         self.assertEqual(len(claim["sha256"]), 64)
         self.assertEqual(stored["usd"], 2.5)
+
+    def test_evs_own_keys_are_refused_on_an_ask_not_raised_by_the_runner(self) -> None:
+        for key in ("stop", "close_project"):
+            with self.subTest(key=key):
+                body = self.refused(self.change(lambda a: a["choices"][1].update(key=key)), f"choices[1].key: {key}")
+                self.assertIn("EV's own key", body["error"])
+        self.add(asks.runner_ask("tide-tables", "stopped", "Look at it?", "It waits."))
+
+    def test_evs_own_keys_are_the_closing_keys(self) -> None:
+        self.assertEqual(set(asks.EV_KEYS), {"stop", items.CLOSE_KEY})
+        self.assertEqual(set(runner.CLOSING_KEYS), set(asks.EV_KEYS))
 
     def test_no_ask(self) -> None:
         self.refused(self.change(lambda a: a.update(ask="")))
@@ -256,8 +267,41 @@ class Once(AskCase):
     def test_add_once_refuses_a_bad_ask(self) -> None:
         ask = self.stopped()
         ask["by"] = ""
-        self.assertEqual(asks.add_once(ask)[0], 400)
+        status, body = asks.add_once(ask)
+        self.assertEqual(status, 400)
+        self.assertIn("no by", body["problems"])
         self.nothing_written()
+
+
+class Scope(AskCase):
+    """A scope question (design 3.4, S5): 2500 characters, one live per project, outside the cap of two."""
+
+    def scope(self, text: str = "1. Which pier?", **changes) -> dict:
+        return {**asks.question_ask("tide-tables", text, "It picks the pier.", "pi"), "scope": True, **changes}
+
+    def test_a_scope_question_up_to_the_scope_cap_is_written(self) -> None:
+        row = self.add(self.scope("x" * asks.MAX_SCOPE_ASK))
+        self.assertIs(row["scope"], True)
+
+    def test_a_scope_question_over_the_scope_cap_is_refused(self) -> None:
+        self.refused(self.scope("x" * (asks.MAX_SCOPE_ASK + 1)), "a scope question has at most 2500 characters")
+
+    def test_a_scope_flag_that_is_not_a_bool_is_refused(self) -> None:
+        self.refused(self.scope(scope="yes"), "scope: must be true or false")
+
+    def test_an_intake_question_is_not_a_scope_question(self) -> None:
+        ask = {**asks.question_ask("intake", "Which pier?", "It picks the pier.", "runner", item_id="i1"),
+               "scope": True}
+        self.refused(ask, "is not a scope question")
+
+    def test_a_second_live_scope_question_is_refused_and_two_questions_still_fit(self) -> None:
+        self.add(self.scope())
+        status, body = asks.add(self.scope("1. Which gauge?"))
+        self.assertEqual(status, 409, body)
+        self.assertIn("already has a live scope question", body["error"])
+        for text in ("Which pier?", "Which weeks?"):
+            self.add(asks.question_ask("tide-tables", text, "It picks the pier.", "pi"))
+        self.assertEqual(len(self.lines(paths.asks())), 3)
 
 
 class Reads(AskCase):

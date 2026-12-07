@@ -34,6 +34,7 @@ EV runs research projects with headless agents. It shows the owner only the deci
 - `ev ask check` checks an ask file before it is sent.
 - `ev spend check` shows the spend against the budget.
 - `ev doctor` checks the setup.
+- `ev restart <project> --text "..."` restarts a done or stopped project. Only the owner runs it.
 
 ## Hand research to EV from this session
 
@@ -87,4 +88,5 @@ State lives in the state dir. That is `$EV_HOME`, and the default is `.ev` in th
 - Never answer a decision for the owner. The owner answers on the page or in the gate. A follow-up question of your own request is the one thing you may answer, with `ev_reply`. No tool accepts your own request, and you must not look for another way to accept it.
 - Never edit a state file by hand. Use the `ev` commands.
 - Nothing starts until the owner accepts the intake ask.
+- Only the owner closes or restarts a project: on the page, or with the word `close`, `stop` or `restart` alone on the first line of a thread message. An agent that thinks the work is done asks.
 - To answer an ask, tell the owner to open the page that `ev status` prints.
