@@ -228,8 +228,8 @@ class AgentEnds(TalkCase):
         for _ in range(3):
             self.tick(fake, [channel])
         self.assertEqual(self.ran[-1][0], 0, self.ran[-1])
-        line = f"The agent recorded the owner's reply as the answer to question {question['id']}."
-        self.assertEqual([t.splitlines()[0] for _, t in channel.sent if "recorded" in t], [line])
+        line = f"Recorded the owner's reply as the answer to question {question['id']}."
+        self.assertEqual([t.splitlines()[0] for _, t in channel.sent if "Recorded" in t], [line])
 
 
 class PageBudget(ServerCase):

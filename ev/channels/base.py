@@ -22,8 +22,8 @@ Every reply is handled at most once: the handled reply refs are kept in cursors.
 `handled:<channel name>` (the last 2000), written under the same lock as the reply's effect.
 EV's own post is never a reply (EV posts as the owner, so its posts come back as the owner's replies): a
 reply whose ref is the ref of an EV post in that thread (posts.jsonl), or whose last line is the signature
-"Posted by EV <version>" (any version, any author), is marked handled and has no other effect. A message
-of the gate with the signature is no item.
+"Posted by EV <version>" (any version, any author), alone or after the state ("_Now: running._ · Posted by EV
+<version>"), is marked handled and has no other effect. A message of the gate with the signature is no item.
 """
 import logging
 import math
@@ -38,13 +38,36 @@ MAX_POST = 3000
 HANDLED_CAP = 2000
 POST_NEED = ("gate", "thread", "kind", "ask_id", "at")
 
-_SIGNATURE = re.compile(r"Posted by EV \d[0-9A-Za-z.+-]*")
+NOW_PREFIX = "Now: "
+_SIGNATURE = re.compile(r"(?:_Now: .+_ · )?Posted by EV \d[0-9A-Za-z.+-]*")
+_NOW = re.compile(re.escape(NOW_PREFIX) + r".+")
+
+
+def now_line(state: str) -> str:
+    """The state line a post body ends with ("Now: running."); `Channel.post` moves it onto the signature line."""
+    return f"{NOW_PREFIX}{state}."
+
+
+def _signed_body(text: str) -> str:
+    """The text as sent: the body (at most MAX_POST characters), then one last line, the signature. A body that
+    ends with the state line (`now_line`) gives that line to the signature line, in italics: "_Now: running._ ·
+    Posted by EV <v>", one quiet line per post. A body of one line keeps it (the state is then the body)."""
+    signature = f"Posted by EV {ev.version()}"
+    lines = str(text or "").rstrip().split("\n")
+    if lines[-1].strip() == signature:
+        lines = lines[:-1]
+    footer = signature
+    if len(lines) > 1 and _NOW.fullmatch(lines[-1].strip()):
+        footer = f"_{lines[-1].strip()}_ · {signature}"
+        lines = lines[:-1]
+    return "\n".join(lines)[:MAX_POST] + "\n" + footer
 
 log = logging.getLogger("ev.channels")
 
 
 def signed(text: Any) -> bool:
-    """True when the last non-empty line of the text is EV's signature "Posted by EV <version>", any version."""
+    """True when the last non-empty line of the text is EV's signature "Posted by EV <version>", any version,
+    alone or after the state line ("_Now: running._ · Posted by EV <version>")."""
     if not isinstance(text, str):
         return False
     lines = [line.strip() for line in text.splitlines() if line.strip()]
@@ -160,11 +183,7 @@ class Channel:
         if stored is None:
             return False
         thread = str(stored["ref"])
-        last = f"Posted by EV {ev.version()}"
-        lines = str(text or "").rstrip().split("\n")
-        if lines[-1].strip() == last:
-            lines = lines[:-1]
-        sent = "\n".join(lines)[:MAX_POST] + "\n" + last
+        sent = _signed_body(text)
         key = (self.name, thread, str(kind), str(ask_id))
         with rows.locked():
             found, bad = rows.read_rows(paths.posts(), POST_NEED)

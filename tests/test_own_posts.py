@@ -137,12 +137,22 @@ class RealThread(EvCase):
 class Signature(EvCase):
     """The signature rule alone (no post row): any version, last line only, any author."""
 
+    def test_signed_body_edges(self) -> None:
+        v = ev.version()
+        self.assertEqual(base._signed_body("Now: running."), f"Now: running.\nPosted by EV {v}")
+        self.assertEqual(base._signed_body(f"x\nNow: done.\nPosted by EV {v}"), f"x\n_Now: done._ · Posted by EV {v}")
+        self.assertEqual(base._signed_body("x\ny"), f"x\ny\nPosted by EV {v}")
+        long = base._signed_body("a" * (base.MAX_POST + 50) + "\n" + base.now_line("done"))
+        self.assertTrue(long.endswith(f"\n_Now: done._ · Posted by EV {v}"))
+        self.assertEqual(len(long.split("\n")[0]), base.MAX_POST)
+        self.assertTrue(base.signed(long))
+
     def test_signed(self) -> None:
         for text in ("x\nPosted by EV 0.3.0", "x\nPosted by EV 0.2.0  ", "Posted by EV 12.0.1-rc1\n",
-                     "x\n  Posted by EV 0.1\n\n"):
+                     "x\n  Posted by EV 0.1\n\n", "x\n_Now: running._ · Posted by EV 0.4.2"):
             self.assertTrue(base.signed(text), text)
         for text in ("Posted by EV 0.3.0\naccept", "x\nPosted by EV", "x\nPosted by EV soon", "x\nposted by ev 0.3.0",
-                     "x\n> Posted by EV 0.3.0", "x\nPosted by EV 0.3.0 and more", "", None, 3):
+                     "x\n> Posted by EV 0.3.0", "x\nPosted by EV 0.3.0 and more", "x\n_Now: running._ Posted by EV 0.4.2", "", None, 3):
             self.assertFalse(base.signed(text), text)
 
 
@@ -182,7 +192,8 @@ class Loop(FollowCase):
         item = items.item_by_ref(NAME, THREAD)
         ask = self.question("intake", item_id=item["id"], by="runner")
         self.tick(fake, [channel])
-        self.assertTrue(channel.sent[-1][1].startswith(f"Question {ask['id']}: "))
+        self.assertTrue(channel.sent[-1][1].startswith("**Question for you:** "))
+        self.assertIn(f"Question {ask['id']}.", channel.sent[-1][1])
         self.echo(channel, upto)
         self.tick(fake, [channel])
         self.assertIsNone(self.end_of(ask["id"]))
@@ -207,7 +218,7 @@ class Loop(FollowCase):
         for _ in range(4):
             self.tick(fake, [channel])
             self.echo(channel, upto)
-        self.assertTrue(any(t.startswith("Agent reply:") for t in self.texts(channel)))
+        self.assertTrue(any(t.startswith("**Agent:**") for t in self.texts(channel)))
         self.assertIsNone(self.end_of(ask["id"]))
 
     def test_after_acceptance_own_posts_make_no_chat_and_no_pi_turn_across_ticks(self) -> None:
@@ -225,7 +236,7 @@ class Loop(FollowCase):
             self.echo(channel, upto)
         self.assertEqual([m["text"] for m in items.chat("p1") if m["from"] == "owner"], ["How is span 1?"])
         self.assertEqual(len([c for c in fake.calls if c["purpose"].startswith("chat:")]), 1)
-        self.assertEqual(len([t for t in self.texts(channel) if t.startswith("Agent reply:")]), 1)
+        self.assertEqual(len([t for t in self.texts(channel) if t.startswith("**Agent:**")]), 1)
         self.assertEqual(items.feedback(), [])
 
     def test_a_real_owner_reply_right_after_an_own_post_is_still_chat(self) -> None:

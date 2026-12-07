@@ -368,12 +368,17 @@ def budget_grant(project: str, usd) -> tuple[int, dict]:
     return spend.add({"project": project, "type": "grant", "usd": usd, "source": spend.OWNER_SAID, "by": "owner"})
 
 
+def choice(ask: dict, key: str) -> dict:
+    """The choice of the ask with this key; {} when there is none (or the row is bad)."""
+    return next((c for c in ask.get("choices", []) if isinstance(c, dict) and c.get("key") == key), {})
+
+
 def budget_choice_usd(ask: dict, key: str):
     """The grant a page answer to a `budget` ask gives: the usd of the chosen choice when it is a number above 0;
     else None (no grant)."""
     if not isinstance(ask, dict) or ask.get("kind") != "budget":
         return None
-    usd = next((c.get("usd") for c in ask.get("choices", []) if isinstance(c, dict) and c.get("key") == key), None)
+    usd = choice(ask, key).get("usd")
     return usd if _number(usd) and usd > 0 else None
 
 
@@ -845,8 +850,14 @@ def _end_event(ask: dict, row: dict, author: str) -> None:
             text = (f"Reply in {surface_name(surface)} from {person_name(author)}: recorded as the answer to "
                     f"{ask['id']}.")
     else:
-        text = f"Ask {ask['id']} was answered {where}{name}: {row.get('key', '')}."
+        text = f"Answered {where}{name}: {_choice_says(ask, row.get('key', ''))}. Ask {ask['id']}."
     add_event(item_id, project, "answered", text, surface, ask["id"])
+
+
+def _choice_says(ask: dict, key: str) -> str:
+    """A chosen key with its choice's text, so a reader sees what was chosen, not only an id."""
+    text = str(choice(ask, key).get("text", ""))
+    return f"{key} ({text.rstrip('.')})" if text else str(key)
 
 
 def _agent_end_event(ask: dict, row: dict, item_id: str, project: str) -> None:
@@ -859,9 +870,9 @@ def _agent_end_event(ask: dict, row: dict, item_id: str, project: str) -> None:
                       ask["id"])
         return
     if ask.get("kind") == asks.QUESTION:
-        text = f"The agent recorded the owner's reply as the answer to question {ask['id']}."
+        text = f"Recorded the owner's reply as the answer to question {ask['id']}."
     else:
-        text = f"The agent recorded the owner's reply as the answer to ask {ask['id']}: {row.get('key', '')}."
+        text = f"Recorded the owner's answer: {_choice_says(ask, row.get('key', ''))}. Ask {ask['id']}."
     add_event(item_id, project, "answered", text, AGENT, ask["id"])
 
 

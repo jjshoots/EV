@@ -909,7 +909,7 @@ def cmd_desk_forward(args) -> int:
     status, body = items.desk_forward(row["id"], args.reply)
     if status != 200:
         raise Refused(_why(body))
-    print("Forwarded to the PI. End with one short line; EV posts \"Sent to the PI.\" in the thread.")
+    print("Forwarded to the PI. End with one short line; EV posts that it passed the message to the agent.")
     return 0
 
 

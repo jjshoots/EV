@@ -1232,7 +1232,7 @@
   {
     "test": "tests.test_channels.PostOn.test_version_line_is_not_doubled",
     "file": "ev/channels/base.py",
-    "find": "if lines[-1].strip() == last:",
+    "find": "if lines[-1].strip() == signature:",
     "replace": "if False:"
   },
   {
@@ -2888,8 +2888,8 @@
   {
     "test": "tests.test_followups.FindingsAtClose.test_a_step_close_posts_the_claims_since_the_last_close_once",
     "file": "ev/runner.py",
-    "find": "(sure: {f['sure']})\" for f in findings_of_close(event)]",
-    "replace": "(sure: {f['sure']}) {f['source']}\" for f in findings_of_close(event)]"
+    "find": "_(sure: {f['sure']})_\" for f in findings_of_close(event)]",
+    "replace": "_(sure: {f['sure']})_ {f['source']}\" for f in findings_of_close(event)]"
   },
   {
     "test": "tests.test_followups.FindingsAtClose.test_a_step_close_posts_the_claims_since_the_last_close_once",
@@ -3470,8 +3470,8 @@
   {
     "test": "tests.test_rulings_041.PageBudget.test_no_grant_for_a_zero_choice_or_another_kind",
     "file": "ev/items.py",
-    "find": "    if not isinstance(ask, dict) or ask.get(\"kind\") != \"budget\":\n        return None\n    usd = next(",
-    "replace": "    if not isinstance(ask, dict):\n        return None\n    usd = next("
+    "find": "    if not isinstance(ask, dict) or ask.get(\"kind\") != \"budget\":\n        return None\n    usd = choice(",
+    "replace": "    if not isinstance(ask, dict):\n        return None\n    usd = choice("
   },
   {
     "test": "tests.test_rulings_041.StateToken.test_no_token_or_a_wrong_token_is_403",

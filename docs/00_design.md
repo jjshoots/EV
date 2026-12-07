@@ -592,3 +592,14 @@ review and the build brief are in the experiment folder `expts/e261203_rulings_r
   the frozen sha.
 - **Readers:** `items.picks()` is the one reader of `picks.jsonl` (first row per ask); the server's latest-row read
   of picks is gone.
+
+## 24. Text for people (2026-12-03, project p5)
+
+Owner request: make EV's text easier to read on the page and in Slack. Evidence: two cold reads by fresh readers on real posts and a real decision card (`expts/e261203_text_readability/` in this repo's working copy: 02, 04). Owner approval: ask p5-approve-1, "all".
+
+- **Slack posts lead with what the reader must do.** An ask: "**Decision needed:** <ask>", then each choice "- **key** (agent's pick): text $n", then "Reply here in your own words, or answer on the page (<url>). Ask <id>." A question: "**Question for you:** <ask>", "_Why:_ <why>", "Reply here. Question <id>." A close: "**<event text> What was found:**" then "- <finding> _(sure: x)_". The agent's reply: "**Agent:**". An answer the agent or the page recorded names the choice's text: "Recorded the owner's answer: <key> (<text>). Ask <id>."
+- **A finding is not posted while the project runs** (its one line told a reader nothing); its text is posted at the close, as before.
+- **One tail line.** A body that ends with the state line (`base.now_line`) gives it to the signature line: "_Now: running._ · Posted by EV <v>". `signed()` accepts that line and the bare signature; nothing else before " · ".
+- **Markdown.** Agents and EV write CommonMark bold; the bot-token path converts to Slack mrkdwn (`slack_api.mrkdwn`: `**x**` and `# x` to `*x*`, `*x*` to `_x_`, code left as is, `__x__` left as is). The connector path sends text as it is. The page renders bold, code, heading lines and list lines with the DOM (`md()` in queue.html), never markup from a string.
+- **The page.** The pick and its reason come before the choices; "So far" comes before the research question, which is one small line. The record hint is "Enter records"; the footer says "What it starts can be reversed later: yes|no". The two sure chips say "Answer sure" and "Pick sure".
+- **The prompts.** `pi.md` has a "Write for people" section (answer first, each thing once, plain words with a gloss for own codes, a number with its unit and what it compares to, bold and short lists allowed); `answer_so_far` at most three sentences; a finding about 40 words; a non-dollar cost in a choice's `note`; no question and ask on one matter. `talk.md` and `desk.md` got one line each.

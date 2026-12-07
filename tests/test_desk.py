@@ -79,7 +79,7 @@ class Flow(DeskCase):
         self.assertEqual(self.ran[0][0], 0, self.ran)
         self.assertEqual(self.owner_chat(), ["Stop the south pier work and read the north gauge."])
         self.assertTrue(any(t.startswith(desk.SENT) for t in self.texts(channel)))
-        self.assertFalse(any(t.startswith(desk.LABEL) for t in self.texts(channel)))
+        self.assertEqual([t.split("\n")[0] for t in self.texts(channel) if desk.LABEL in t], [desk.SENT])
         self.tick(fake, [channel])
         self.assertTrue(any(c["purpose"].startswith("chat:") for c in fake.calls))
         chat, = [m for m in items.chat("p1") if m["from"] == "owner"]

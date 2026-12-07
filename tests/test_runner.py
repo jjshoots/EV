@@ -675,9 +675,8 @@ class Channels(RunnerCase):
         texts = [text for _thread, text in channel.sent][1:]
         self.assertEqual(len(texts), 2)
         self.assertTrue(texts[0].startswith("Started in repo with a $5 budget. Project p1."))
-        self.assertIn(f"Ask {ask['id']}", texts[1])
-        self.assertIn("Continue: Read one more week. ($2.5)", texts[1])
-        self.assertIn("Agent pick: Continue", texts[1])
+        self.assertIn(f"Ask {ask['id']}.", texts[1])
+        self.assertIn("- **Continue** (agent's pick): Read one more week. $2.5", texts[1])
         self.assertIn(f"http://127.0.0.1:{self.cfg['port']}/", texts[1])
         for line in ("High tide at the north pier", "The gauge was read twice a day"):
             self.assertNotIn(line, texts[1])
@@ -694,7 +693,7 @@ class Channels(RunnerCase):
         items.end_ask(ask["id"], "answer", "Close", "", by="owner", via="page")
         self.tick(fake, [channel])
         self.tick(fake, [channel])
-        answered = [t for _thread, t in channel.sent if "answered on the page" in t]
+        answered = [t for _thread, t in channel.sent if "Answered on the page" in t]
         self.assertEqual(len(answered), 1)
 
     def accepted_channel(self, script=()) -> tuple[FakeChannel, FakeDriver]:
@@ -719,11 +718,11 @@ class Channels(RunnerCase):
                                   author="Kim", text="How is span 2?", at="")]
         self.tick(fake, [channel])
         self.tick(fake, [channel])
-        chat = [(thread, t) for thread, t in channel.sent if t.startswith("Agent reply:")]
+        chat = [(thread, t) for thread, t in channel.sent if t.startswith("**Agent:**")]
         self.assertEqual(len(chat), 1)
         self.assertEqual(chat[0][0], "1700.01")
         self.assertIn("Span 1 is within the limit.", chat[0][1])
-        self.assertTrue(chat[0][1].endswith(f"Posted by EV {ev.version()}"))
+        self.assertTrue(chat[0][1].endswith(f" · Posted by EV {ev.version()}"))
         prompts = [c["prompt"] for c in fake.calls if c["purpose"].startswith("chat:")]
         self.assertEqual(len(prompts), 1)
         self.assertIn("quote no source lines", prompts[0])

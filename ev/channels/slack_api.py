@@ -176,6 +176,28 @@ def unescape(text: str) -> str:
     return str(text or "").replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&")
 
 
+_FENCE = re.compile(r"(```.*?```|`[^`\n]+`)", re.S)
+_HEADING = re.compile(r"^#{1,6}\s+(.+?)\s*#*\s*$", re.M)
+_ITALIC = re.compile(r"(?<![*\w])\*(?![\s*])([^*\n]+?)(?<![\s*])\*(?![*\w])")
+_BOLD = re.compile(r"\*\*(?!\s)(.+?)(?<!\s)\*\*")  # not __x__: that would break paths such as ev/__init__.py
+
+
+def mrkdwn(text: str) -> str:
+    """Markdown as agents and EV write it, to Slack mrkdwn: `# heading` and `**bold**` become `*bold*` (`__x__`
+    is left as written), a single
+    `*italic*` becomes `_italic_`. Code spans and code blocks are left as they are. Lists, links and the rest
+    are left: Slack shows them as written."""
+    def plain(part: str) -> str:
+        part = _ITALIC.sub(r"_\1_", part)  # before bold: the bold pass writes *x*, which is not italic
+        part = _BOLD.sub(r"*\1*", part)
+        return _HEADING.sub(lambda m: f"*{m.group(1).strip('*')}*", part)
+    out = []
+    for i, piece in enumerate(_FENCE.split(str(text or ""))):
+        is_code = i % 2 == 1  # the split's capture group puts each code span at an odd index
+        out.append(piece if is_code else plain(piece))
+    return "".join(out)
+
+
 def escape(text: str) -> str:
     """Plain text for chat.postMessage: Slack's three escapes."""
     return str(text or "").replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
@@ -341,7 +363,7 @@ class SlackViaApi(Channel):
             return False
         try:
             data = self.api.call("chat.postMessage", {"channel": self.gate["channel"], "thread_ts": thread,
-                                                      "text": escape(text), "unfurl_links": False,
+                                                      "text": escape(mrkdwn(text)), "unfurl_links": False,
                                                       "unfurl_media": False}, post=True)
         except SlackError as error:
             log.error("%s: post to thread %s not sent: %s", self.name, thread, error)

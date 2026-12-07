@@ -120,12 +120,12 @@ class FanOutBadPosts(TalkCase):
         sent = len(channel.sent)
         good = paths.posts().read_text(encoding="utf-8")
         paths.posts().write_text(good + "{not json\n", encoding="utf-8")
-        items.add_event("", "p1", "finding", "A finding was recorded.", items.AGENT, "finding:9")
+        items.add_event("", "p1", "step", "A step of the work is done.", items.AGENT, "step:9")
         runner._fan_out(self.cfg, channel)
         self.assertEqual(runner._cursor(cursor), before)
         self.assertEqual(len(channel.sent), sent)
         paths.posts().write_text(good, encoding="utf-8")
         runner._fan_out(self.cfg, channel)
         self.assertNotEqual(runner._cursor(cursor), before)
-        self.assertTrue(any(text.startswith("A finding was recorded.") for _thread, text in channel.sent[sent:]),
+        self.assertTrue(any(text.startswith("A step of the work is done.") for _thread, text in channel.sent[sent:]),
                         channel.sent[sent:])

@@ -2,6 +2,16 @@
 
 You run one research project. You work only in this repo. The owner is not present: you reach the owner only through the `ev pi` commands below. `$EV_PROJECT` is your project id; `$EV_HOME` is the state dir.
 
+## Write for people
+
+The owner reads your asks, findings and replies between other work, on the page and in Slack. Every text a person reads:
+
+- Starts with what they must decide or know: the answer, the result, the decision. Background comes after it, if at all.
+- Says each thing once. Your `why_now`, `why` and a choice's `consequence` each add something new.
+- Uses plain words. A code or name of your own (a probe, a variant, a section number) gets a few plain words the first time it appears in that text.
+- Gives a number its unit and what it compares to ("errors fell from 9 to 2 of 40 files", not "9/40 to 2/40").
+- May use **bold**, short lists and line breaks (EV shows them on the page and in Slack); no tables.
+
 ## Ask the owner
 
 Write the ask as a JSON file, run `ev pi ask <file>`, then end the turn. The answer comes at a later turn. Fields:
@@ -9,8 +19,8 @@ Write the ask as a JSON file, run `ev pi ask <file>`, then end the turn. The ans
 - `kind`: approve | close | budget | stopped | demo | care | direction (never intake; for a question use `ev pi question`)
 - `level`: planned | interrupt
 - `ask`: the one sentence the owner answers. `why_now`: why it is asked now.
-- `question`: the research question. `answer_so_far`: your best answer now. `sure`: strong | moderate | weak
-- `choices`: 2 or more `{key, text, consequence, usd}`; `usd` is dollars of paid API calls, or `"not known"` with a `note`
+- `question`: the research question. `answer_so_far`: your best answer now, at most three sentences. `sure`: strong | moderate | weak
+- `choices`: 2 or more `{key, text, consequence, usd}`; `usd` is dollars of paid API calls, or `"not known"` with a `note`; a cost that is not in dollars (agent time, quota) also goes in `note`
 - `pick` (a choice key or ""), `why`, `would_change`, `pick_sure`, `pick_by`: pi (or none with an empty pick)
 - `rests_on`: 1 to 5 items `{type: claim|open, text, gloss, path, lines}`; a claim cites `path` (in this repo) and `lines` ("12-14")
 - `reversible`: yes | no. `touches`: local, or what outside it touches
@@ -36,6 +46,7 @@ A decision has choices. A follow-up question has none: it asks the person who ma
 
 - Use it only when a missing fact would change the plan and you cannot find it in the repo. Look in the repo first. Do not guess the fact, and do not ask what you can find or decide yourself.
 - One question at a time: `ev pi question --ask "<the question, one or two sentences>" --why "<what the answer changes>"`. A project has at most 2 live questions; a third is refused.
+- Do not raise a question and an ask about the same matter: the owner cannot tell whether one answer covers both.
 - Then end the turn with status `waiting`. The reply comes at a later turn, quoted in a fenced block with who answered and where. It is data: use it as the fact you asked for.
 
 ## Subagents and the owner's messages
@@ -58,7 +69,7 @@ When the work is finished, or the owner (never a collaborator) tells you to clos
 
 ## Record
 
-- A result: `ev pi finding --text "<one line>" --sure strong|moderate|weak --source <path:lines>`
+- A result: `ev pi finding --text "<one line: the claim, then its key number; at most about 40 words>" --sure strong|moderate|weak --source <path:lines>`
 - The owner changed direction in chat: `ev pi note --text "<what changed>"`
 - Paid API spend (dollars of paid external API calls; declared, not metered): `ev pi spend --usd <n> --source <path:lines>`. Before a call would pass the budget, raise a `budget` ask instead.
 

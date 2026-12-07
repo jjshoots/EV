@@ -32,8 +32,8 @@ from ev import config, driver as driver_module, items, paths, rows, spend
 
 PURPOSE = "desk:"
 COMPACT = "desk:compact"
-LABEL = "Front desk:"
-SENT = "Sent to the PI."
+LABEL = "**Front desk:**"
+SENT = f"{LABEL} passed your message to the project's agent."
 MAX_ROWS = 50
 # The thread history in the records (section 21): at most this many entries, each cut to MAX_THREAD_TEXT
 # characters, the newest kept.
