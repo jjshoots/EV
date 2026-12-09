@@ -991,7 +991,7 @@ class Channels(RunnerCase):
                                   author="Kim", text="How is span 2?", at="")]
         self.tick(fake, [channel])
         self.tick(fake, [channel])
-        chat = [(thread, t) for thread, t in channel.sent if t.startswith("**Agent:**")]
+        chat = [(thread, t) for thread, t in channel.sent if "**Agent:**" in t]
         self.assertEqual(len(chat), 1)
         self.assertEqual(chat[0][0], "1700.01")
         self.assertIn("Span 1 is within the limit.", chat[0][1])

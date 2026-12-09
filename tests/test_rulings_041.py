@@ -214,7 +214,7 @@ class AgentEnds(TalkCase):
         self.assertEqual([t.splitlines()[0] for _, t in channel.sent if t.startswith("Dropped")], [line])
         self.assertEqual([e["surface"] for e in items.events() if e["kind"] == "dropped"], [items.AGENT])
 
-    def test_an_agent_answer_to_a_question_is_posted_once(self) -> None:
+    def test_an_agent_answer_to_a_question_is_an_event_and_no_post(self) -> None:
         channel, fake = self.talking()
         start = f"{time.time() - 3600:.6f}"
         fake.script = [self.begin(start)] + [self.status_turn("waiting")] * 3
@@ -229,7 +229,9 @@ class AgentEnds(TalkCase):
             self.tick(fake, [channel])
         self.assertEqual(self.ran[-1][0], 0, self.ran[-1])
         line = f"Recorded the owner's reply as the answer to question {question['id']}."
-        self.assertEqual([t.splitlines()[0] for _, t in channel.sent if "Recorded" in t], [line])
+        # Owner ruling 2026-12-09: the agent's reply in the thread says it; the code-built line is an event only.
+        self.assertEqual([t for _, t in channel.sent if "Recorded" in t], [])
+        self.assertEqual([e["text"] for e in items.events() if e["kind"] == "answered"], [line])
 
 
 class PageBudget(ServerCase):

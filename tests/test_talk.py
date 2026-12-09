@@ -110,11 +110,13 @@ class Talk(TalkCase):
         self.assertIn(REQUEST, call["prompt"])
         self.assertIn('"budget_max_usd": 20', call["prompt"])
         texts = self.texts(channel)
-        self.assertEqual(texts[0], f"{runner.FIRST_SEEN}\n_Now: waits for acceptance._ · Posted by EV {ev.version()}")
-        self.assertEqual(texts[1], f"**Agent:**\n{FIRST}\n_Now: waits for acceptance._ · Posted by EV {ev.version()}")
+        # One pass tells a thread in one message (owner ruling 2026-12-09). In this test the agent's first reply
+        # is ready in the pass that sees the request, so both are in the one message.
+        self.assertEqual(texts, [f"{runner.FIRST_SEEN}\n\n**Agent:**\n{FIRST}\n_Now: waits for acceptance._ · "
+                                 f"Posted by EV {ev.version()}"])
         self.assertEqual(rows.read_all()[1], [])
 
-    def test_start_it_reaches_the_agent_and_its_begin_starts_the_project_with_the_code_built_line(self) -> None:
+    def test_start_it_reaches_the_agent_and_its_begin_starts_the_project_with_the_code_built_event(self) -> None:
         channel, fake = self.talking([self.begin("1700.30")])
         channel.replies.append(self.owner_reply("Start it, one dollar is fine.", "1700.30"))
         self.tick(fake, [channel])
@@ -138,8 +140,11 @@ class Talk(TalkCase):
         self.assertIn("You talked with the owner in this session before the start", start["prompt"])
         grants = [r for r in rows.read_rows(paths.spend(), spend.SPEND_NEED)[0] if r["type"] == "grant"]
         self.assertEqual([(r["usd"], r["by"], r["source"]) for r in grants], [(1, "owner", f"intake {end['ask_id']}")])
+        # Owner ruling 2026-12-09: the agent started it from a reply of this thread and its reply says so; the
+        # code-built line is an event (the page shows it) and no post.
         line = "Started in repo with a $1 budget. Project p1: Bridge loads."
-        self.assertIn(f"{line}\n_Now: running._ · Posted by EV {ev.version()}", self.texts(channel))
+        self.assertEqual([e["text"] for e in items.events() if e["kind"] == "accepted"], [line])
+        self.assertEqual([t for t in self.texts(channel) if line in t], [])
 
     def test_an_owner_accept_alone_starts_nothing_by_itself(self) -> None:
         channel, fake = self.talking([Turn(ok=True, text="Which repo, and what budget?")])

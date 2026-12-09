@@ -73,7 +73,7 @@ FIRST_SEEN_OTHER = "EV got this request. Only the owner can start it: in this th
 TALK_START = "talk:start"
 NOW_ROOM = 60
 MIRROR_KEY = "mirror:"
-# The events that close a milestone (a loop step) or the project; their post carries the findings' text.
+# The events that close a milestone (a loop step) or the project; their post carries each finding's first sentence.
 CLOSE_KINDS = ("step", "done", "stopped")
 READ_MARK = "read:"
 ACTIVE = ("start", "run")
@@ -1158,21 +1158,39 @@ def findings_of_close(event: dict) -> list[dict]:
     return [rows_of[n - 1] for n in sorted(set(places)) if 0 < n <= len(rows_of)]
 
 
+_SENTENCE_END = re.compile(r"""(?<=[.!?])\s+(?=[A-Z0-9"'(\[*_`])""")
+# A first sentence shorter than this tells too little ("N=1 check."): the next sentence is kept with it.
+FIRST_SENTENCE_MIN = 40
+
+
+def first_sentence(text: str) -> str:
+    """The text on one line, cut after its first sentence: at the first sentence end (., ! or ? before a space
+    and a capital, a digit or an opening mark) at or after FIRST_SENTENCE_MIN characters. A text with no such
+    end is kept whole. A number ("0.54") and a lower-case word after a full stop ("e.g. the") end no sentence."""
+    line = " ".join(str(text).split())
+    for end in _SENTENCE_END.finditer(line):
+        if end.start() >= FIRST_SENTENCE_MIN:
+            return line[:end.start()]
+    return line
+
+
 def _finding_post(finding: dict) -> tuple[str, str]:
-    """(its list line, its table block or ""). A finding that holds a table (design 3.3, T6): the claim (the text
-    before the table) in the list; the table with its line breaks, then how sure, go under the list."""
+    """(its list line, its table block or ""). The line is the finding's first sentence and how sure (owner
+    ruling 2026-12-09: a close post gives each finding's first sentence, not its whole text; the whole text is on
+    the page). A finding that holds a table (design 3.3, T6): the first sentence of the claim (the text before
+    the table) in the list; the table with its line breaks, then how sure, go under the list."""
     text, sure = str(finding["text"]), f"_(sure: {finding['sure']})_"
     if not items._has_table(text):
-        return f"- {' '.join(text.split())} {sure}", ""
+        return f"- {first_sentence(text)} {sure}", ""
     lines = text.strip().splitlines()
     start = next(n for n, line in enumerate(lines) if line.lstrip().startswith("|"))
-    claim = " ".join(" ".join(lines[:start]).split()) or "A table:"
+    claim = first_sentence(" ".join(lines[:start])) or "A table:"
     return f"- {claim}", "\n".join(line.rstrip() for line in lines[start:]).strip() + f"\n\n{sure}"
 
 
 def close_post(event: dict, port: int, room: int) -> str:
-    """The post of a close event: its sentence, then each finding of the step whole (claim and how sure, never
-    its source), as many as fit in `room`; the rest are counted in a last line that points to the page. A
+    """The post of a close event: its sentence, then the first sentence of each finding of the step and how sure
+    (never its source), as many as fit in `room`; the rest are counted in a last line that points to the page. A
     finding's table comes after a blank line under the list (Slack renders no table inside a list item)."""
     found = [_finding_post(f) for f in findings_of_close(event)]
     if not found:
@@ -1206,14 +1224,33 @@ def _mirror_due(channel, thread: str) -> bool:
     return time.time() - last >= CHAT_MIRROR_SECONDS
 
 
-def _event_post(cfg: dict, channel, item: dict, event: dict, live: dict) -> str | None:
+def _agent_says(channel, event: dict, ends: dict) -> bool:
+    """True when the agent's own reply in this thread already tells what this code-built event tells, so the
+    event gets no post of its own (owner ruling 2026-12-09: no notice beside a post that says the same):
+    - `collaborator`: the agent or the desk changed it for a thread message that it answers in the thread;
+    - `accepted` and `answered` by the agent: it read a reply of this thread (the end's `via` is this gate) and
+      its reply to that message says what it recorded.
+    An answer on the page, a start on the page or by the CLI, and a drop still get their post."""
+    if event.get("surface") != items.AGENT:
+        return False
+    if event["kind"] == "collaborator":
+        return True
+    if event["kind"] not in ("accepted", "answered"):
+        return False
+    end = ends.get(str(event.get("ref") or ""))
+    return end is not None and end.get("by") == "agent" and end.get("via") == channel.name
+
+
+def _event_post(cfg: dict, channel, item: dict, event: dict, live: dict, ends: dict | None = None) -> str | None:
     """The body of the post that tells a thread about one event, or None when the event is not for it.
     An ask and a question are built from their ask row while it is live (never source lines); the agent's
     answer to a reply of this thread is posted whole; page chat is posted as one line with no content.
     A finding is not posted: its one line told a reader nothing; its text is posted when its step closes. A
     `file` event is not posted: the file itself is in the thread.
-    A close (a step, done, stopped) carries the text of the findings
-    of that step (owner ruling 2026-12-03: no finding text unless a project or a milestone closed)."""
+    An event that the agent's own thread reply already tells is not posted (`_agent_says`).
+    A close (a step, done, stopped) carries the first sentence of each finding
+    of that step (owner rulings 2026-12-03: no finding text unless a project or a milestone closed; 2026-12-09:
+    the first sentence only)."""
     kind, ref = event["kind"], str(event.get("ref") or "")
     if kind == "ask":
         ask = live.get(ref)
@@ -1241,6 +1278,8 @@ def _event_post(cfg: dict, channel, item: dict, event: dict, live: dict) -> str 
         return None if ask is None or row is None or not row.get("points") else checkpoint.post(row, ask)
     if kind in ("finding", "file"):
         return None  # a sent file is already in the thread (design 3.5, F5)
+    if _agent_says(channel, event, ends or {}):
+        return None
     if kind in CLOSE_KINDS and event.get("project"):
         return close_post(event, cfg.get("port", 8765), channels_module.base.MAX_POST - NOW_ROOM)
     return event["text"]  # also `restarted`: its one line
@@ -1272,6 +1311,11 @@ def _with_now(body: str, state: str) -> str:
 
 
 def _desk_post(channel, item: dict, project: str, ref: str, body: str) -> None:
+    """The desk's post for one thread message. The forward line (desk.SENT) is sent alone, with no state line:
+    it only tells the writer that the agent has the message (owner ruling 2026-12-09: shorter, not dropped)."""
+    if body == desk.SENT:
+        channel.post(item, "answer", ref, body)
+        return
     now = items.now_state(str(item.get("id", "")), project)
     channel.post(item, "answer", ref, _with_now(body, now))
 
@@ -1295,7 +1339,7 @@ def _desk_fallback(channel, item: dict, row: dict, message: dict, why: str) -> N
 def _desk_job(cfg: dict, driver, channel, item: dict, project: str, message: dict):
     """One front-desk turn for one thread message (owner ruling 2026-12-03: "One front desk per PI"). The desk
     answers (posted "Front desk: ...") or forwards the owner's steer to the PI (`ev desk forward`; EV posts
-    desk.SENT: "Front desk: passed your message to the project's agent."). Its session is resumed for each later message of the project."""
+    desk.SENT: "Passed to the agent."). Its session is resumed for each later message of the project."""
     def job() -> None:
         thread = str(item.get("ref", ""))
         if _desk_used(channel.name, thread) >= int(cfg.get("front_desk_per_thread_per_hour", 20)):
@@ -1360,9 +1404,26 @@ def _desk(cfg: dict, driver, channel, pool) -> None:
                 _key(f"desk:{row['id']}"), _desk_in_flight)
 
 
+def _batches(parts: list[tuple[str, str, str, str]], room: int) -> list[list[tuple[str, str, str, str]]]:
+    """The posts of one thread in one pass, in order, packed into as few messages as fit: the bodies of one
+    message, joined by a blank line, stay within `room`. A body longer than `room` is a message alone."""
+    out: list[list[tuple[str, str, str, str]]] = []
+    size = 0
+    for part in parts:
+        need = len(part[2]) + 2
+        if out and size + need <= room:
+            out[-1].append(part)
+            size += need
+        else:
+            out.append([part])
+            size = len(part[2])
+    return out
+
+
 def _fan_out(cfg: dict, channel) -> None:
-    """Tell this channel the events it has not seen: each event of an item of this gate that did not come
-    from this gate becomes one post in the item's thread, ending with the state line. The cursor moves past
+    """Tell this channel the events it has not seen: the events of an item of this gate that did not come
+    from this gate become one message in the item's thread for this pass (owner ruling 2026-12-09: one pass
+    tells a thread once; more than one message only when the bodies do not fit), ending with the state line. The cursor moves past
     every event seen, also when posting is off, so that turning posting on later sends no old news. The
     intake ask of a channel item is an event from the runner, so its own thread gets it. The channel base
     still holds the post rules (post: true, an item of this gate that is not dropped, once per key)."""
@@ -1383,20 +1444,38 @@ def _fan_out(cfg: dict, channel) -> None:
                       bad_posts[0]["line"])
             return
         live = {a["id"]: a for a in rows.live_asks(all_asks, decisions)}
+        ends: dict = {}
+        for row in decisions:
+            ends.setdefault(row["ask_id"], row)
+        pending: dict[str, list[tuple[str, str, str, str]]] = {}
         for event in fresh:
             item = by_id.get(event.get("item_id"))
             if item is None or item.get("gate") != channel.name or event["surface"] == channel.name:
                 continue
             try:
-                body = _event_post(cfg, channel, item, event, live)
+                body = _event_post(cfg, channel, item, event, live, ends)
                 if body is None:
                     continue
-                now = items.now_state(item["id"], event.get("project") or "")
                 key = str(event.get("ref") or "") or (
                     f"{MIRROR_KEY}{event['id']}" if event["kind"] == "chat" else f"event:{event['id']}")
-                channel.post(item, event["kind"], key, _with_now(body, now))
+                if key.startswith(MIRROR_KEY) and any(k.startswith(MIRROR_KEY) for _kind, k, _body, _project
+                                                      in pending.get(item["id"], [])):
+                    continue  # one "talked on the page" line per thread in one pass (`_mirror_due` reads sent posts)
+                pending.setdefault(item["id"], []).append((event["kind"], key, body, event.get("project") or ""))
             except Exception:
                 log.exception("fan-out %s: event %s failed", channel.name, event["id"])
+        room = channels_module.base.MAX_POST - NOW_ROOM
+        for item_id, parts in pending.items():
+            for batch in _batches(parts, room):
+                try:
+                    now = items.now_state(item_id, batch[-1][3])
+                    if len(batch) == 1:
+                        kind, key, body, _project = batch[0]
+                        channel.post(by_id[item_id], kind, key, _with_now(body, now))
+                    else:
+                        channel.post_many(by_id[item_id], [part[:3] for part in batch], now)
+                except Exception:
+                    log.exception("fan-out %s: a post of item %s failed", channel.name, item_id)
     _set_cursor(name, str(fresh[-1]["id"]))
 
 

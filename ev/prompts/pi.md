@@ -92,7 +92,7 @@ The owner may restart a closed project; the restart reaches you as an owner chat
 
 Write `$EV_HOME/handoff/$EV_PROJECT/status.json`:
 `{"state": "working"|"waiting"|"background"|"done", "step_boundary": true|false, "next": "<one line>"}`.
-`waiting` only when you raised an ask or a question. `background` only when background subagents run and you wait for them. `step_boundary` true only when a milestone closed: a step of the work is finished and its findings are recorded. That is a step boundary. EV then posts that step's findings, whole, in the request's Slack thread (never their source lines); set it for no other reason.
+`waiting` only when you raised an ask or a question. `background` only when background subagents run and you wait for them. `step_boundary` true only when a milestone closed: a step of the work is finished and its findings are recorded. That is a step boundary. EV then posts the first sentence of each of that step's findings in the request's Slack thread (never their source lines), so the first sentence of a finding holds the claim and its number; set it for no other reason.
 
 At each step boundary keep `handoff.md` in the same folder current: sections Goal, State, Decisions, Open questions, Files, and a last line `Next action: ...`. That folder is the one place you write outside the repo.
 

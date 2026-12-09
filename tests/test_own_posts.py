@@ -218,7 +218,7 @@ class Loop(FollowCase):
         for _ in range(4):
             self.tick(fake, [channel])
             self.echo(channel, upto)
-        self.assertTrue(any(t.startswith("**Agent:**") for t in self.texts(channel)))
+        self.assertTrue(any("**Agent:**" in t for t in self.texts(channel)))
         self.assertIsNone(self.end_of(ask["id"]))
 
     def test_after_acceptance_own_posts_make_no_chat_and_no_pi_turn_across_ticks(self) -> None:
@@ -236,7 +236,7 @@ class Loop(FollowCase):
             self.echo(channel, upto)
         self.assertEqual([m["text"] for m in items.chat("p1") if m["from"] == "owner"], ["How is span 1?"])
         self.assertEqual(len([c for c in fake.calls if c["purpose"].startswith("chat:")]), 1)
-        self.assertEqual(len([t for t in self.texts(channel) if t.startswith("**Agent:**")]), 1)
+        self.assertEqual(len([t for t in self.texts(channel) if "**Agent:**" in t]), 1)
         self.assertEqual(items.feedback(), [])
 
     def test_a_real_owner_reply_right_after_an_own_post_is_still_chat(self) -> None:

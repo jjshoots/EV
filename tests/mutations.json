@@ -1208,8 +1208,8 @@
   {
     "test": "tests.test_channels.PostOn.test_same_post_key_is_sent_once_with_the_version_line",
     "file": "ev/channels/base.py",
-    "find": "if any((r[\"gate\"], r[\"thread\"], r[\"kind\"], r[\"ask_id\"]) == key for r in found):",
-    "replace": "if False:"
+    "find": "                if key in used:",
+    "replace": "                if False:"
   },
   {
     "test": "tests.test_channels.PostOn.test_post_for_an_item_of_another_gate_is_refused",
@@ -1226,7 +1226,7 @@
   {
     "test": "tests.test_channels.PostOn.test_failed_send_is_logged_and_recorded",
     "file": "ev/channels/base.py",
-    "find": "if not ok:\n            log.error(\"post not sent: gate %s, thread %s, kind %s, ask %s\", *key)",
+    "find": "if not ok:\n            log.error(\"post not sent: gate %s, thread %s, kind %s, ask %s\", *first)",
     "replace": "if False:\n            pass"
   },
   {
@@ -2864,8 +2864,8 @@
   {
     "test": "tests.test_followups.FanOut.test_a_post_is_sent_once_across_ticks_a_restart_and_a_lost_cursor",
     "file": "ev/channels/base.py",
-    "find": "            if any((r[\"gate\"], r[\"thread\"], r[\"kind\"], r[\"ask_id\"]) == key for r in found):",
-    "replace": "            if False:"
+    "find": "                if key in used:",
+    "replace": "                if False:"
   },
   {
     "test": "tests.test_channels.PostOn.test_after_a_drop_only_the_dropped_post_is_sent",
@@ -2888,8 +2888,8 @@
   {
     "test": "tests.test_followups.FindingsAtClose.test_a_step_close_posts_the_claims_since_the_last_close_once",
     "file": "ev/runner.py",
-    "find": "return f\"- {' '.join(text.split())} {sure}\", \"\"",
-    "replace": "return f\"- {' '.join(text.split())} {sure} {finding['source']}\", \"\""
+    "find": "return f\"- {first_sentence(text)} {sure}\", \"\"",
+    "replace": "return f\"- {first_sentence(text)} {sure} {finding['source']}\", \"\""
   },
   {
     "test": "tests.test_followups.FindingsAtClose.test_a_step_close_posts_the_claims_since_the_last_close_once",
@@ -3438,7 +3438,7 @@
     "replace": ""
   },
   {
-    "test": "tests.test_rulings_041.AgentEnds.test_an_agent_answer_to_a_question_is_posted_once",
+    "test": "tests.test_rulings_041.AgentEnds.test_an_agent_answer_to_a_question_is_an_event_and_no_post",
     "file": "ev/items.py",
     "find": "    if row.get(\"by\") == AGENT:\n        _agent_end_event(ask, row, item_id, project)\n        return\n",
     "replace": ""
@@ -4888,5 +4888,59 @@
     "file": "ev/runner.py",
     "find": "CLOSE_REPLY if channel.owner_words else CLOSE_ON_PAGE",
     "replace": "CLOSE_REPLY if True else CLOSE_ON_PAGE"
+  },
+  {
+    "test": "tests.test_followups.FanOut.test_a_part_sent_before_is_left_out_of_the_one_message",
+    "file": "ev/channels/base.py",
+    "find": "                if key in used:",
+    "replace": "                if False:"
+  },
+  {
+    "test": "tests.test_followups.FanOut.test_bodies_that_do_not_fit_one_message_go_in_the_next",
+    "file": "ev/runner.py",
+    "find": "        if out and size + need <= room:",
+    "replace": "        if out:"
+  },
+  {
+    "test": "tests.test_followups.FanOut.test_page_chat_is_mirrored_with_no_content_at_most_once_in_ten_minutes",
+    "file": "ev/runner.py",
+    "find": "                    continue  # one \"talked on the page\"",
+    "replace": "                    pass  # one \"talked on the page\""
+  },
+  {
+    "test": "tests.test_collaborators.CollabTalk.test_the_owner_names_a_collaborator_and_the_agents_reply_tells_the_thread",
+    "file": "ev/runner.py",
+    "find": "    if _agent_says(channel, event, ends or {}):\n        return None\n",
+    "replace": ""
+  },
+  {
+    "test": "tests.test_rulings_041.AgentEnds.test_an_agent_answer_to_a_question_is_an_event_and_no_post",
+    "file": "ev/runner.py",
+    "find": "    if _agent_says(channel, event, ends or {}):\n        return None\n",
+    "replace": ""
+  },
+  {
+    "test": "tests.test_talk.Talk.test_start_it_reaches_the_agent_and_its_begin_starts_the_project_with_the_code_built_event",
+    "file": "ev/runner.py",
+    "find": "    if _agent_says(channel, event, ends or {}):\n        return None\n",
+    "replace": ""
+  },
+  {
+    "test": "tests.test_desk.Flow.test_an_owner_steer_is_forwarded_to_the_pi",
+    "file": "ev/runner.py",
+    "find": "    if body == desk.SENT:\n        channel.post(item, \"answer\", ref, body)\n        return\n",
+    "replace": ""
+  },
+  {
+    "test": "tests.test_followups.FindingsAtClose.test_a_close_posts_the_first_sentence_of_each_finding",
+    "file": "ev/runner.py",
+    "find": "        if end.start() >= FIRST_SENTENCE_MIN:\n            return line[:end.start()]\n",
+    "replace": "        pass\n"
+  },
+  {
+    "test": "tests.test_followups.FanOut.test_posting_off_sends_no_merged_message",
+    "file": "ev/channels/base.py",
+    "find": "no part was sent.\"\"\"\n        if self.gate.get(\"post\") is not True:\n            return False",
+    "replace": "no part was sent.\"\"\"\n        if False:\n            return False"
   }
 ]

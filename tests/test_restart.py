@@ -236,9 +236,9 @@ class AfterRestart(RestartCase):
         done = [e for e in items.events(project="p1") if e["kind"] == "done"]
         self.assertEqual(len(done), 2)
         self.assertEqual(len({e["ref"] for e in done}), 2)
-        posts = [text for _thread, text in channel.sent if text.startswith("The project is done.")]
+        posts = [text for _thread, text in channel.sent if "The project is done." in text]
         self.assertEqual(len(posts), 2)
-        self.assertEqual(len([t for _thread, t in channel.sent if t.startswith(items.RESTARTED)]), 1)
+        self.assertEqual(len([t for _thread, t in channel.sent if items.RESTARTED in t]), 1)
 
     def test_a_restart_from_the_thread_is_posted_in_that_thread(self) -> None:
         channel = FakeChannel({**GATE, "post": True}, self.cfg, items=[channel_item(1)])
@@ -254,7 +254,7 @@ class AfterRestart(RestartCase):
         self.assertEqual(event["surface"], items.RUNNER)
         self.assertEqual([m["via"] for m in items.chat("p1")], ["slack:tides"])
         self.tick(fake, [channel])
-        posts = [(thread, t) for thread, t in channel.sent if t.startswith(items.RESTARTED)]
+        posts = [(thread, t) for thread, t in channel.sent if items.RESTARTED in t]
         self.assertEqual([thread for thread, _t in posts], ["1700.01"])
 
 

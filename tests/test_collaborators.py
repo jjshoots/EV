@@ -41,15 +41,17 @@ class CollabTalk(TalkCase):
         self.tick(fake, [channel])
         return channel, fake
 
-    def test_the_owner_names_a_collaborator_and_the_thread_gets_one_line(self) -> None:
+    def test_the_owner_names_a_collaborator_and_the_agents_reply_tells_the_thread(self) -> None:
+        # Owner ruling 2026-12-09: no code-built notice beside the agent's reply that says the same. The event
+        # is still written (the page shows it); the thread gets the agent's reply only.
         channel, fake = self.grant()
         self.assertEqual(self.ran[0][0], 0, self.ran)
         self.assertEqual(items.collaborators(self.project()), [WILSON])
-        lines = [t for t in self.texts(channel) if "can now steer project p1" in t]
-        self.assertEqual(len(lines), 1)
-        self.assertTrue(lines[0].startswith(f"Slack user {WILSON} can now steer project p1. The owner keeps"))
+        line, = [e["text"] for e in items.events() if e["kind"] == "collaborator"]
+        self.assertTrue(line.startswith(f"Slack user {WILSON} can now steer project p1. The owner keeps"))
         self.tick(fake, [channel])
-        self.assertEqual(len([t for t in self.texts(channel) if "can now steer" in t]), 1)
+        self.assertEqual([t for t in self.texts(channel) if "can now steer project p1" in t], [])
+        self.assertEqual(len([t for t in self.texts(channel) if "Wilson can steer this now." in t]), 1)
 
     def test_a_grant_whose_message_does_not_mention_the_person_is_refused(self) -> None:
         self.grant(text="Wilson can steer this")

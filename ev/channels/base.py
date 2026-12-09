@@ -250,34 +250,67 @@ class Channel:
         nothing was sent."""
         if self.gate.get("post") is not True:
             return False
-        stored = self._open(item, str(kind))
-        if stored is None:
+        return self._send(item, [(kind, ask_id, text)], None)
+
+    def post_many(self, item: dict, parts: list[tuple[str, str, str]], state: str) -> bool:
+        """Send several posts of one thread as one message: one pass of the runner tells a thread once (design
+        section 26). `parts` are (kind, ask_id, body) in order; the bodies are joined by a blank line and the
+        state line (`now_line`) ends the message. A part that `post` would refuse (its key was sent before, or
+        the item is not open for its kind) is left out. Each part sent has its own rows in posts.jsonl (its key
+        and its own body; the `ok` row holds the one message's `ref`), so it is still sent once per key. The
+        caller keeps the bodies within MAX_POST. False when no part was sent."""
+        if self.gate.get("post") is not True:
             return False
-        thread = str(stored["ref"])
-        sent = _signed_body(text)
-        key = (self.name, thread, str(kind), str(ask_id))
+        return self._send(item, parts, str(state))
+
+    def _send(self, item: dict, parts: list[tuple[str, str, str]], state: str | None) -> bool:
+        """One message for these parts (`post`: one part, sent as its text, and `state` None; `post_many`: the
+        bodies and the state line). The one place that keeps "once per key" and writes posts.jsonl."""
+        opened = [(self._open(item, str(kind)), str(kind), str(ask_id), str(body)) for kind, ask_id, body in parts]
+        opened = [part for part in opened if part[0] is not None]
+        if not opened:
+            return False
+        thread = str(opened[0][0]["ref"])
+        keep: list[tuple[tuple[str, str, str, str], str]] = []
         with rows.locked():
             found, bad = rows.read_rows(paths.posts(), POST_NEED)
             if bad:
                 log.error("post refused: %s line %s is bad (%s)", bad[0]["file"], bad[0]["line"], bad[0]["why"])
                 return False
-            if any((r["gate"], r["thread"], r["kind"], r["ask_id"]) == key for r in found):
+            used = {(r["gate"], r["thread"], r["kind"], r["ask_id"]) for r in found}
+            for _stored, kind, ask_id, body in opened:
+                key = (self.name, thread, kind, ask_id)
+                if key in used:
+                    continue
+                used.add(key)
+                keep.append((key, body))
+            if not keep:
                 return False
-            rows.append(paths.posts(), {"gate": key[0], "thread": thread, "kind": key[2], "ask_id": key[3],
-                                        "text": sent, "at": rows.now(), "ok": None})
+            if state is None:
+                sent = _signed_body(keep[0][1])
+                keep = [(keep[0][0], sent)]
+            else:
+                joined = "\n\n".join(body.strip("\n") for _key, body in keep)
+                last = joined.rsplit("\n", 1)[-1].lstrip()
+                sent = _signed_body(joined + ("\n\n" if last.startswith("|") else "\n") + now_line(state))
+            for key, body in keep:
+                rows.append(paths.posts(), {"gate": key[0], "thread": thread, "kind": key[2], "ask_id": key[3],
+                                            "text": body, "at": rows.now(), "ok": None})
+        first = keep[0][0]
         try:
             result = self._post(thread, sent)
         except Exception as error:
-            log.error("post raised %s: gate %s, thread %s, kind %s, ask %s", type(error).__name__, *key)
+            log.error("post raised %s: gate %s, thread %s, kind %s, ask %s", type(error).__name__, *first)
             result = False
         ok = bool(result)
         if not ok:
-            log.error("post not sent: gate %s, thread %s, kind %s, ask %s", *key)
-        row = {"gate": key[0], "thread": thread, "kind": key[2], "ask_id": key[3], "text": sent, "at": rows.now(),
-               "ok": ok}
-        if ok and isinstance(result, str):
-            row["ref"] = result
-        rows.append(paths.posts(), row)
+            log.error("post not sent: gate %s, thread %s, kind %s, ask %s", *first)
+        for key, body in keep:
+            row = {"gate": key[0], "thread": thread, "kind": key[2], "ask_id": key[3], "text": body,
+                   "at": rows.now(), "ok": ok}
+            if ok and isinstance(result, str):
+                row["ref"] = result
+            rows.append(paths.posts(), row)
         return ok
 
     def scope_post(self, item: dict, need: str, why: str) -> None:
