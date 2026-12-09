@@ -182,7 +182,7 @@ class PostOn(ChannelCase):
         self.assertEqual(len(self.channel.sent), 1)
         thread, text = self.channel.sent[0]
         self.assertEqual(thread, PARENT_TS)
-        self.assertEqual(ev.version(), "0.4.4")
+        self.assertEqual(ev.version(), "0.4.5")
         self.assertEqual(text.splitlines()[-1], f"Posted by EV {ev.version()}")
         self.assertEqual(text.splitlines()[0], "Started.")
         found = self.posts()
@@ -526,21 +526,21 @@ class SlackChannel(ChannelCase):
         with self.assertLogs("ev.slack", "ERROR"):
             self.assertEqual(channel.read_replies([PARENT_TS], "{}"), ([], "{}"))
 
-    def send(self, text: str = "Started.\nPosted by EV 0.4.4", is_error: bool = False, **changes) -> dict:
+    def send(self, text: str = "Started.\nPosted by EV 0.4.5", is_error: bool = False, **changes) -> dict:
         tool_input = {"channel_id": CHANNEL, "thread_ts": PARENT_TS, "message": text, **changes}
         return {"type": "tool_result", "tool_name": SEND, "is_error": is_error, "tool_input": tool_input,
                 "content": "sent"}
 
     def posted(self, *results, ok: bool = True) -> tuple[bool, FakeDriver]:
         channel, driver = self.slack(Turn(ok=ok, tool_results=list(results)))
-        return channel._post(PARENT_TS, "Started.\nPosted by EV 0.4.4"), driver
+        return channel._post(PARENT_TS, "Started.\nPosted by EV 0.4.5"), driver
 
     def test_post_uses_the_post_set_and_holds_only_the_given_text(self) -> None:
         sent, driver = self.posted(self.send())
         self.assertTrue(sent)
         call = driver.calls[0]
         self.assertEqual(tuple(call["opts"].allowed_tools), (SEND,))
-        self.assertIn("Started.\nPosted by EV 0.4.4", call["prompt"])
+        self.assertIn("Started.\nPosted by EV 0.4.5", call["prompt"])
         self.assertIn(PARENT_TS, call["prompt"])
 
     def test_post_is_false_when_the_send_result_is_an_error(self) -> None:
@@ -563,7 +563,7 @@ class SlackChannel(ChannelCase):
 
     def test_post_is_false_when_the_text_was_reworded(self) -> None:
         with self.assertLogs("ev.slack", "ERROR"):
-            self.assertFalse(self.posted(self.send("Started!\nPosted by EV 0.4.4"))[0])
+            self.assertFalse(self.posted(self.send("Started!\nPosted by EV 0.4.5"))[0])
 
     def test_post_is_false_for_two_sends(self) -> None:
         with self.assertLogs("ev.slack", "ERROR"):

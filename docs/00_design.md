@@ -624,7 +624,7 @@ Owner asks (2026-12-08): EV must not be able to close a research project; a clos
 
 **Known limits.** Owner words act only on bot-token gates; on a connector gate the page and `ev restart` stay. It is not shown whether the talk guard hook also runs for the scout subagent's tool calls; the scout is limited by its tool list either way. Later: a restart button and tables on the page; EV's own table blocks if the `markdown` block ever stops rendering tables.
 
-## 26. Quieter Slack (owner rulings 2026-12-09)
+## 26. Quieter Slack (owner rulings 2026-12-09, EV 0.4.5)
 
 Feedback: EV is too chatty in Slack. A root-cause run over `posts.jsonl` (296 posts, 2026-12-03 to 2026-12-08: 3.6 EV posts per human message; 53% of posts are code-built notices) gave a list of levers. The owner approved these five. They change sections 11, 12, 20 and 21 where those say otherwise.
 
