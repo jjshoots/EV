@@ -6,10 +6,10 @@ Every write goes through the row writers; this module builds no state path of it
 Owner commands: init, run, serve, start, stop, status, doctor, item add, ask add|withdraw|check,
 spend add|check, finding add, restart (restart and ask withdraw refuse an EV agent: EV_TOKEN or EV_DESK_TOKEN set), ledger (the answered asks: pick vs answer, the owner's reason, the checkpoint
 review; read only), mcp (the MCP server over stdio; see ev/mcp.py). PI commands:
-pi ask|question|finding|note|spend|compact|title|upload, and pi begin|answer (record the owner's thread reply as the
+pi ask|question|finding|note|spend|compact|title|upload|update, and pi begin|answer (record the owner's thread reply as the
 agent read it; the only two a talk-mode agent may run), all checked against EV_PROJECT and EV_TOKEN; and pi guard
 (the PreToolUse hook of a PI, a front desk (--desk), a checkpoint review (--checkpoint) or a Slack session;
-it needs no token).
+it needs no token). selfupdate (the detached self-update that `ev pi update` starts; see ev/selfupdate.py).
 """
 import argparse
 import hmac
@@ -28,7 +28,8 @@ from pathlib import Path
 
 import ev
 
-from ev import asks, care, channels, config, desk, driver, guard, items, pause, paths, rows, server, spend, titles
+from ev import asks, care, channels, config, desk, driver, guard, items, pause, paths, rows, selfupdate, server, spend
+from ev import titles
 from ev.channels import slack as slack_channel
 from ev.channels import slack_api
 from ev.items import CLOSE_KEY
@@ -845,6 +846,54 @@ def cmd_pi_answer(args) -> int:
     return 0
 
 
+def spawn_selfupdate(ask_id: str) -> int:
+    """Start `ev selfupdate --ask <id>` detached, in its own session (an `ev stop` of the runner and the turns does
+    not reach it), with no agent token; its output goes to its log file. Returns its pid."""
+    argv, env = launch("selfupdate")
+    env = {k: v for k, v in env.items() if k not in ("EV_PROJECT", "EV_TOKEN", "EV_DESK_TOKEN")}
+    with open(paths.private(paths.log_file("selfupdate")), "ab") as log:
+        proc = subprocess.Popen(argv + ["--ask", ask_id], start_new_session=True, stdin=subprocess.DEVNULL,
+                                stdout=log, stderr=log, env=env, cwd=str(paths.home()))
+    return proc.pid
+
+
+def cmd_pi_update(args) -> int:
+    """The PI starts the self-update the owner approved (design section 27): under the lock, refused unless the ask
+    is this project's, carries `self_update`, was answered `update` by the owner less than 24 h ago, was never used,
+    and the version is not installed yet. The gate event is written under the lock (single use); then the
+    detached `ev selfupdate` does the merge, the update and the restart."""
+    row = _pi_row()
+    with rows.locked():
+        ask, why = selfupdate.approval(args.ask, row["id"], time.time())
+        if why:
+            raise Refused(why)
+        if selfupdate.used(args.ask):
+            raise Refused(f"--ask: the self-update of {args.ask} was started already; an approval is used once")
+        version = ask[asks.SELF_UPDATE]["version"]
+        folder = selfupdate.cache_folder(version)
+        if folder.exists():
+            raise Refused(f"version: {version} is installed already ({folder}); a self-update installs a new version")
+        items.add_event("", row["id"], selfupdate.EVENT, f"The owner approved the self-update to {version} "
+                        f"(PR #{ask[asks.SELF_UPDATE]['pr']}); EV starts it.", items.RUNNER,
+                        selfupdate.gate_ref(args.ask))
+    try:
+        spawn_selfupdate(args.ask)
+    except OSError as error:
+        print(f"The self-update could not start ({error.strerror or error}); the approval is used: raise a new ask.",
+              file=sys.stderr)
+        return 1
+    print(f"Self-update to {version} started; EV posts each step in the thread and restarts itself. End your turn.")
+    return 0
+
+
+def cmd_selfupdate(args) -> int:
+    """The detached self-update (`ev pi update` starts it). Refused for an EV agent: it runs only as EV's own
+    process, and only after `ev pi update` wrote the gate event."""
+    _owner_only("ev selfupdate")
+    _log_setup()
+    return selfupdate.run(args.ask)
+
+
 def cmd_pi_reply(args) -> int:
     """The agent answers one of the owner's chat messages by its id: the answer is posted where the message came
     from (a Slack thread, or the page), and the message is `answered`. For a message that reached the agent in the
@@ -1155,6 +1204,9 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("--source", required=True)
     p.set_defaults(func=cmd_finding_add)
 
+    p = sub.add_parser("selfupdate", help="the detached self-update that ev pi update starts (EV's own process)")
+    p.add_argument("--ask", required=True, metavar="ID")
+    p.set_defaults(func=cmd_selfupdate)
     p = sub.add_parser("restart", help="restart a done or stopped project (same id, thread and session)")
     p.add_argument("project")
     p.add_argument("--text", default="", help="what is next; the agent gets it as owner chat")
@@ -1219,6 +1271,10 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("--file", required=True, metavar="PATH")
     p.add_argument("--text", default="", help="one line sent with the file")
     p.set_defaults(func=cmd_pi_upload)
+    p = pi.add_parser("update", help="start the self-update of EV the owner approved (an approve ask with "
+                                     "self_update, answered update)")
+    p.add_argument("--ask", required=True, metavar="ID")
+    p.set_defaults(func=cmd_pi_update)
     p = pi.add_parser("title", help="set the project's short title")
     p.add_argument("--text", required=True)
     p.set_defaults(func=cmd_pi_title)

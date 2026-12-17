@@ -9,10 +9,12 @@ add_once    add, unless a live ask with the same project and kind exists (one lo
 runner_ask  a valid ask raised by the runner (no pick).
 question_ask  a valid ask of kind `question`: a free-text follow-up question, no choices, no pick.
 check       bad lines, and each claim of a live ask whose source changed since it was copied.
+is_ev_repo  True when a repo is EV itself (its `.claude-plugin/plugin.json` has the name `ev`).
 
 Nothing here opens or stats a path under a blocked folder (config `blocked_parts`).
 """
 import hashlib
+import json
 import math
 import re
 from pathlib import Path, PurePath
@@ -39,6 +41,14 @@ INTAKE_KEYS = ("accept", "drop")
 EV_KEYS = ("stop", "close_project")
 REQUEST_FIELDS = ("author", "author_id", "link")
 UNTRUSTED = ("id", "at", "replaces")
+# A self-update (design section 27, batch 3): an approve ask of EV's own repo carries `self_update` with the pull
+# request, its approved head and the version it installs; the owner's answer `update` lets `ev pi update` run it.
+SELF_UPDATE = "self_update"
+SELF_UPDATE_KEY = "update"
+SELF_UPDATE_FIELDS = ("pr", "head", "version")
+_HEAD = re.compile(r"[0-9a-f]{40}")
+_VERSION = re.compile(r"\d{1,4}\.\d{1,4}\.\d{1,4}")
+_PR_LINK = re.compile(r"https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/pull/(\d+)")
 
 
 def _blocked() -> set[str]:
@@ -221,6 +231,43 @@ def _question_refusals(ask: dict, blocked: set[str]) -> list[str]:
     return why + _rests_refusals(ask, 0, blocked)
 
 
+def _self_update_refusals(ask: dict, keys: list[str]) -> list[str]:
+    """The refusals of an ask that carries `self_update`: an approve ask, not reversible, its link the pull
+    request, a choice `update`; `self_update` holds the PR number, the 40-hex head sha and the version."""
+    update = ask[SELF_UPDATE]
+    why = []
+    if ask.get("kind") != "approve":
+        why.append(f"{SELF_UPDATE}: only an approve ask carries a self-update")
+    if not isinstance(update, dict) or sorted(update) != sorted(SELF_UPDATE_FIELDS):
+        return why + [f"{SELF_UPDATE}: must be an object with exactly {', '.join(SELF_UPDATE_FIELDS)}"]
+    pr = update["pr"]
+    if isinstance(pr, bool) or not isinstance(pr, int) or pr < 1:
+        why.append(f"{SELF_UPDATE}.pr: must be the pull request's number")
+    if not isinstance(update["head"], str) or not _HEAD.fullmatch(update["head"]):
+        why.append(f"{SELF_UPDATE}.head: must be the full 40-character sha of the approved head commit")
+    if not isinstance(update["version"], str) or not _VERSION.fullmatch(update["version"]):
+        why.append(f"{SELF_UPDATE}.version: must be the version the PR installs, like 0.4.7")
+    if ask.get("reversible") != "no":
+        why.append("reversible: a self-update is not reversible (the merge stays on main); write no")
+    hit = _PR_LINK.fullmatch(str(ask.get("link", "")))
+    if not hit or hit.group(1) != str(pr):
+        why.append(f"link: a self-update links its pull request, https://github.com/<owner>/<repo>/pull/{pr}")
+    if SELF_UPDATE_KEY not in keys:
+        why.append(f"choices: a self-update has the choice key {SELF_UPDATE_KEY}")
+    return why
+
+
+def is_ev_repo(repo: Path | None) -> bool:
+    """True when the repo is EV itself: its `.claude-plugin/plugin.json` has the name `ev`."""
+    if repo is None:
+        return False
+    try:
+        data = json.loads((Path(repo) / ".claude-plugin" / "plugin.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    return isinstance(data, dict) and data.get("name") == "ev"
+
+
 def refusals(ask: dict) -> list[str]:
     """Every reason to refuse this ask. An empty list means the ask can be written."""
     if not isinstance(ask, dict):
@@ -271,6 +318,8 @@ def refusals(ask: dict) -> list[str]:
     for field in ("demo", "link"):
         if field in ask and bad_link(ask[field], blocked):
             why.append(f"{field}: the link is not http(s) or a local path outside the blocked folders")
+    if SELF_UPDATE in ask:
+        why += _self_update_refusals(ask, keys)
     return why
 
 
@@ -280,6 +329,9 @@ def prepare(ask: dict, repo: Path | None) -> tuple[dict | None, list[str]]:
     why = refusals(ask)
     if why:
         return None, why
+    if SELF_UPDATE in ask and not is_ev_repo(repo):
+        return None, [f"{SELF_UPDATE}: the project's repo is not EV (its .claude-plugin/plugin.json names no ev); "
+                      "only EV's own project may ask to update EV"]
     row = {k: v for k, v in ask.items() if k not in UNTRUSTED and k != "usd"}
     if row.get("pick"):
         row["usd"] = next(c for c in row["choices"] if c["key"] == row["pick"]).get("usd")

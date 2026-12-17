@@ -65,7 +65,7 @@ MAX_FINDING_TABLE = 1500
 MAX_CHAT = 8000
 EVENT_NEED = ("id", "kind", "text", "surface", "at")
 EVENT_KINDS = ("accepted", "dropped", "question", "answered", "ask", "finding", "step", "chat", "stopped", "done",
-               "collaborator", "paused", "resumed", "checkpoint", "restarted", "file")
+               "collaborator", "paused", "resumed", "checkpoint", "restarted", "file", "self_update")
 MAX_EVENT_TEXT = 200
 MIN_NAMED = 12  # an event text names its object only when at least this many characters are left for it
 FILE_SENT = "The agent sent a file: "  # a `file` event's text starts so; the file's name and "." follow

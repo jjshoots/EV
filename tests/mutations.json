@@ -4930,5 +4930,119 @@
     "file": "ev/channels/base.py",
     "find": "no part was sent.\"\"\"\n        if self.gate.get(\"post\") is not True:\n            return False",
     "replace": "no part was sent.\"\"\"\n        if False:\n            return False"
+  },
+  {
+    "test": "tests.test_selfupdate.AskTest.test_only_an_approve_ask_carries_it",
+    "file": "ev/asks.py",
+    "find": "    if ask.get(\"kind\") != \"approve\":\n",
+    "replace": "    if False:\n"
+  },
+  {
+    "test": "tests.test_selfupdate.AskTest.test_it_is_not_reversible",
+    "file": "ev/asks.py",
+    "find": "if ask.get(\"reversible\") != \"no\":",
+    "replace": "if False:"
+  },
+  {
+    "test": "tests.test_selfupdate.AskTest.test_its_link_is_the_pull_request",
+    "file": "ev/asks.py",
+    "find": "if not hit or hit.group(1) != str(pr):",
+    "replace": "if not hit:"
+  },
+  {
+    "test": "tests.test_selfupdate.AskTest.test_its_head_is_a_full_sha",
+    "file": "ev/asks.py",
+    "find": "if not isinstance(update[\"head\"], str) or not _HEAD.fullmatch(update[\"head\"]):",
+    "replace": "if False:"
+  },
+  {
+    "test": "tests.test_selfupdate.AskTest.test_it_has_the_choice_update",
+    "file": "ev/asks.py",
+    "find": "if SELF_UPDATE_KEY not in keys:",
+    "replace": "if False:"
+  },
+  {
+    "test": "tests.test_selfupdate.AskTest.test_only_evs_own_repo_may_ask",
+    "file": "ev/asks.py",
+    "find": "if SELF_UPDATE in ask and not is_ev_repo(repo):",
+    "replace": "if False:"
+  },
+  {
+    "test": "tests.test_selfupdate.PiUpdateTest.test_an_ask_of_another_project_is_refused",
+    "file": "ev/selfupdate.py",
+    "find": "if ask.get(\"project\") != project:",
+    "replace": "if False:"
+  },
+  {
+    "test": "tests.test_selfupdate.PiUpdateTest.test_another_answer_is_refused",
+    "file": "ev/selfupdate.py",
+    "find": "if first.get(\"end\") != \"answer\" or first.get(\"key\") != asks.SELF_UPDATE_KEY:",
+    "replace": "if first.get(\"end\") != \"answer\":"
+  },
+  {
+    "test": "tests.test_selfupdate.PiUpdateTest.test_an_answer_the_agent_recorded_is_refused",
+    "file": "ev/selfupdate.py",
+    "find": "if first.get(\"by\") != \"owner\":",
+    "replace": "if False:"
+  },
+  {
+    "test": "tests.test_selfupdate.PiUpdateTest.test_an_answer_older_than_24_hours_is_refused",
+    "file": "ev/selfupdate.py",
+    "find": "if now - rows.epoch(first.get(\"at\")) >= MAX_AGE_SECONDS:",
+    "replace": "if False:"
+  },
+  {
+    "test": "tests.test_selfupdate.PiUpdateTest.test_an_ask_with_no_self_update_is_refused",
+    "file": "ev/selfupdate.py",
+    "find": "if not isinstance(ask.get(asks.SELF_UPDATE), dict):",
+    "replace": "if False:"
+  },
+  {
+    "test": "tests.test_selfupdate.PiUpdateTest.test_the_owners_answer_starts_it_once",
+    "file": "ev/cli.py",
+    "find": "if selfupdate.used(args.ask):",
+    "replace": "if False:"
+  },
+  {
+    "test": "tests.test_selfupdate.PiUpdateTest.test_an_installed_version_is_refused",
+    "file": "ev/cli.py",
+    "find": "        if folder.exists():\n",
+    "replace": "        if False:\n"
+  },
+  {
+    "test": "tests.test_selfupdate.PiUpdateTest.test_an_agent_cannot_run_ev_selfupdate",
+    "file": "ev/cli.py",
+    "find": "    _owner_only(\"ev selfupdate\")\n",
+    "replace": "    pass\n"
+  },
+  {
+    "test": "tests.test_selfupdate.RunTest.test_it_runs_only_after_ev_pi_update",
+    "file": "ev/selfupdate.py",
+    "find": "if not why and not used(ask_id):",
+    "replace": "if False:"
+  },
+  {
+    "test": "tests.test_selfupdate.RunTest.test_the_happy_path_runs_the_six_steps_in_order",
+    "file": "ev/selfupdate.py",
+    "find": "if not why and any(e.get(\"ref\") == f\"{gate_ref(ask_id)}:start\" for e in items.events()):",
+    "replace": "if False:"
+  },
+  {
+    "test": "tests.test_selfupdate.RunTest.test_a_head_that_moved_stops_before_the_merge",
+    "file": "ev/selfupdate.py",
+    "find": "if head != self.head:",
+    "replace": "if False:"
+  },
+  {
+    "test": "tests.test_selfupdate.RunTest.test_a_base_other_than_main_stops_before_the_merge",
+    "file": "ev/selfupdate.py",
+    "find": "if base != \"main\" or state != \"OPEN\":",
+    "replace": "if False:"
+  },
+  {
+    "test": "tests.test_selfupdate.RunTest.test_a_failed_self_test_rolls_back_to_the_old_folder",
+    "file": "ev/selfupdate.py",
+    "find": "            if not self.tools.daemons_ours():\n",
+    "replace": "            if False:\n"
   }
 ]

@@ -49,7 +49,7 @@ To try it from a clone without installing: `claude --plugin-dir .`
 
 The last read time of each gate is in `cursors.json` (`read:ingest:<gate>`, `read:replies:<gate>`), so a restart does not read at once. Everything else in a tick (accept, decide, agent turns, posts) still runs every tick. Each Slack call (ingest, replies read, posts) runs in the runner's pool, one of each kind per gate at a time, so a slow Slack call never holds the tick or makes the page say "runner off" (owner ruling 2026-12-03); its cursor moves when the call ends. So a reply in a thread (an answer, or chat to the agent) now reaches EV up to `slack_replies_seconds` after it was written (`slack_replies_waiting_seconds` right after an ask), and reaches the agent at the end of the agent's current turn after that.
 
-`bin/ev` is the program. Other commands: `ev doctor`, `ev restart <project> [--text "..."]`, `ev ask add|withdraw|check`, `ev spend add|check`, `ev finding add`, `ev ledger`, `ev run`, `ev serve`, `ev mcp`. `ev restart` and `ev ask withdraw` are the owner's: they refuse when `EV_TOKEN` or `EV_DESK_TOKEN` is set (an EV agent runs them). The `ev pi ...` commands (`ask`, `question [--scope]`, `answer`, `reply`, `finding`, `note`, `spend`, `compact`, `folder`, `title`, `upload`, and in talk mode only `begin`, `answer`, `collaborator`, `skip`) are for the agents only; `ev desk forward|compact` are for the front desks only.
+`bin/ev` is the program. Other commands: `ev doctor`, `ev restart <project> [--text "..."]`, `ev ask add|withdraw|check`, `ev spend add|check`, `ev finding add`, `ev ledger`, `ev run`, `ev serve`, `ev mcp`, `ev selfupdate --ask <id>` (EV's own detached process, started by `ev pi update`). `ev restart`, `ev ask withdraw` and `ev selfupdate` are the owner's: they refuse when `EV_TOKEN` or `EV_DESK_TOKEN` is set (an EV agent runs them). The `ev pi ...` commands (`ask`, `question [--scope]`, `answer`, `reply`, `finding`, `note`, `spend`, `compact`, `folder`, `title`, `upload`, `update --ask <id>` (the self-update the owner approved: an approve ask with `self_update`, answered `update` on the page within 24 hours, used once; see design section 27), and in talk mode only `begin`, `answer`, `collaborator`, `skip`) are for the agents only; `ev desk forward|compact` are for the front desks only.
 
 ## The two control panels
 
@@ -132,7 +132,7 @@ Planned: standing rules; grouping of asks; a daily refresh of the decision skill
 ```
 ev/           paths, rows, asks, spend, config, items, driver, live (one process per PI), guard, floor, care, desk,
               checkpoint (the advisory review), ledger (the answered asks, read only),
-              runner, server, mcp, cli
+              runner, server, mcp, cli, selfupdate (the gated self-update)
 ev/channels/  base (the promises), slack (the connector), slack_api (the bot token)
 ev/prompts/   pi.md (the agent's contract), talk.md (talk mode), scope.md (the scout's brief), desk.md (the front desk), checkpoint.md (the frozen review prompt), proxy.md, intake_question.md, slack_*.md
 ev/web/       queue.html, tokens.css
