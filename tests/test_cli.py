@@ -629,13 +629,6 @@ class OpsTest(CliCase):
             setup.assert_called_once_with(level=cli.logging.INFO,
                                           format="%(asctime)s %(levelname)s %(name)s %(message)s")
 
-    def test_is_ours_is_false_for_pid_0_and_1(self):
-        with mock.patch.object(daemons.os, "kill"), \
-                mock.patch.object(daemons, "command_of", return_value="python3 -m ev run"):
-            self.assertTrue(daemons.is_ours(4242))
-            self.assertFalse(daemons.is_ours(0))
-            self.assertFalse(daemons.is_ours(1))
-
     def test_stop_kills_a_turn_pid_only_when_it_is_a_turn_process(self):
         rows.append(paths.turns(), {"turn_id": "t1", "project": "p1", "session_id": "s", "purpose": "x", "pid": 4242,
                                     "started": rows.now()})

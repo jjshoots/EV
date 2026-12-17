@@ -16,7 +16,7 @@ run         the six steps, in a detached `ev selfupdate --ask <id>`; each step w
             5. wait up to 15 minutes for the live turns to end, `<old>/bin/ev stop`, `<new>/bin/ev start`;
             6. self-test (the run and serve pids are EV's, a heartbeat of the new version after the start, the page
                answers 200); on a failure `<new>/bin/ev stop`, `<old>/bin/ev start`, the same test of the old
-               version, and the event "Rolled back", or that the owner must run `ev start` by hand.
+               version, and the event "Rolled back", or how the owner starts the old one by hand.
             Not rolled back: the merge on main (a revert needs its own ask) and the CLI's install record, which may
             point at the new version (PI ruling 2: EV says so; the owner reinstalls by hand).
 Tools       every outside act (commands, the page check, sleep, clock, live turns, pids, heartbeat); tests pass a
@@ -33,7 +33,7 @@ import urllib.request
 from pathlib import Path
 
 import ev
-from ev import asks, config, daemons, driver, items, paths, rows
+from ev import asks, config, daemons, driver, items, paths, rows, titles
 
 log = logging.getLogger("ev.selfupdate")
 
@@ -242,8 +242,8 @@ class _Update:
     def install(self) -> int:
         self.old, why = config.resolve_plugin(PLUGIN)
         if self.old is None:
-            return self.stop("install", f"cannot find the installed EV ({_line(why)[:80]}); PR #{self.pr} is merged; "
-                                        "EV runs as before.")
+            return self.stop("install", f"cannot find the installed EV ({titles.cut(_line(why), 80)}); "
+                                        f"PR #{self.pr} is merged; EV runs as before.")
         for argv in (["claude", "plugin", "marketplace", "update", MARKET], ["claude", "plugin", "update", PLUGIN]):
             code, out, err = self.tools.run(argv)
             if code != 0:
@@ -252,8 +252,8 @@ class _Update:
         self.new, why = config.resolve_plugin(PLUGIN)
         if self.new is None or self.new == self.old:
             why = why or "the install record did not move"
-            return self.stop("install", f"the update installed nothing new ({_line(why)[:80]}); PR #{self.pr} is "
-                                        "merged; EV runs as before.")
+            return self.stop("install", f"the update installed nothing new ({titles.cut(_line(why), 80)}); "
+                                        f"PR #{self.pr} is merged; EV runs as before.")
         self.say("install", f"Self-update: the plugin is updated to {self.version}.")
         return 0
 
@@ -279,8 +279,8 @@ class _Update:
         return 0
 
     def restart(self) -> int:
-        since = self.tools.clock()
-        while self.tools.live_turns() and self.tools.clock() - since < WAIT_TURNS_SECONDS:
+        waiting_since = self.tools.clock()
+        while self.tools.live_turns() and self.tools.clock() - waiting_since < WAIT_TURNS_SECONDS:
             self.tools.sleep(WAIT_STEP_SECONDS)
         left = self.tools.live_turns()
         self.say("restart", f"Self-update: EV restarts on {self.version}"
@@ -289,7 +289,7 @@ class _Update:
         since = self.tools.clock()
         code, out, err = self.ev(self.new, "start")
         if code != 0:
-            return self.rollback(f"its ev start failed ({_line(err or out)[:60]})")
+            return self.rollback(f"its ev start failed ({titles.cut(_line(err or out), 60)})")
         why = self.self_test(self.version, since)
         if why:
             return self.rollback(f"the self-test failed ({why})")
@@ -327,8 +327,10 @@ class _Update:
         failed = f"its ev start failed: {_line(err or out)}" if code != 0 else self.self_test(old, since)
         if failed:
             log.error("self-update %s: the rollback to %s failed: %s", self.ask["id"], old, failed)
-            self.say("rollback", f"The rollback to {old} failed ({failed[:60]}): run `ev start` by hand. {self.version}: "
-                                 f"{why[:70]}. PR #{self.pr} stays merged.")
+            self.say("failed", f"{self.version} failed: {titles.cut(why, 70)}. The rollback to {old} failed: "
+                               f"{titles.cut(failed, 60)}. PR #{self.pr} stays merged.")
+            # The plain `ev` may now be the new version, and it may still run: name the old one, and stop first.
+            self.say("rollback", f"EV may be down. By hand, run `stop`, then `start`, with {self.old}/bin/ev.")
             return 1
         self.say("rollback", f"Rolled back from {self.version}: {why}. EV runs {old} again; PR #{self.pr} "
                              f"stays merged; the install record may point at {self.version}: reinstall "

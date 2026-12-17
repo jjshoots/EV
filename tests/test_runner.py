@@ -449,6 +449,22 @@ class CloseAsk(RunnerCase):
         self.assertEqual(done["text"], "The project is done. Answer so far: All three spans are within the limit at "
                                        "the new load. Last file sent: spans_report.md.")
 
+    def test_a_close_ask_with_an_unknown_sure_says_weak(self) -> None:
+        fake = self.started([self.status_turn("done")])
+        with mock.patch.object(items, "latest_claim", return_value=("Span 2 is over the limit.", "certain")):
+            self.tick(fake)
+        ask = self.close_ask()
+        self.assertEqual((ask["answer_so_far"], ask["sure"]), ("Span 2 is over the limit.", "weak"))
+
+    def test_a_bar_at_a_line_start_is_not_a_table(self) -> None:
+        self.started([])
+        text = "|r| between load and sag is 0.8 on all spans."
+        items.add_finding("p1", text, "weak", "notes.md", "pi")
+        self.assertEqual(items.latest_claim("p1"), (text, "weak"))
+        self.assertEqual(runner._finding_post(items.findings()[-1]), (f"- {text} _(sure: weak)_", ""))
+        table = "|r| is 0.8.\n\n| a | b |\n|---|---|\n| 1 | 2 |"
+        self.assertEqual(items.split_table(table), ("|r| is 0.8.\n\n", "| a | b |\n|---|---|\n| 1 | 2 |"))
+
     def test_the_answer_so_far_is_cut_at_a_word_and_keeps_the_file(self) -> None:
         self.started([])
         self.assertEqual(items.so_far("p1", 200), "")

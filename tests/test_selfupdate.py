@@ -180,6 +180,10 @@ class AskTest(SelfUpdateCase):
         self.refused("the pull request is not in EV's own repo, jjshoots/EV",
                      link="https://github.com/someone/EV/pull/12")
 
+    def test_the_repo_match_ignores_case(self):
+        code, _out, err = self.raise_update(link="https://github.com/JJShoots/ev/pull/12")
+        self.assertEqual(code, 0, err)
+
     def test_an_unknown_origin_is_refused(self):
         for urls in ((), ("https://example.org/jjshoots/EV.git",), ("git@github.com:jjshoots/EV.git",) * 2):
             with self.subTest(urls=urls):
@@ -552,19 +556,20 @@ class RunTest(SelfUpdateCase):
         ask_id = self.started()
         code, _tools = self.run_with(ask_id, ours=False, results={(OLD, "start"): (1, "", "no port")})
         self.assertEqual(code, 1)
-        last = self.update_events()[-1]
-        self.assertTrue(last.startswith("The rollback to 0.4.6 failed (its ev start failed: no port): run `ev start` "
-                                        "by hand."), last)
-        self.assertLessEqual(len(last), items.MAX_EVENT_TEXT)
+        # The plain `ev` may be 0.4.7 by now, so the event names the old one.
+        self.assertEqual(self.update_events()[-2:], [
+            "0.4.7 failed: the self-test failed (the runner or the page server is not up). The rollback to 0.4.6 "
+            "failed: its ev start failed: no port. PR #12 stays merged.",
+            f"EV may be down. By hand, run `stop`, then `start`, with {self.old}/bin/ev."])
 
     def test_a_rollback_where_the_new_ev_still_runs_says_so(self):
         # The new EV did not stop, so the old folder's `ev start` found "already running" and exited 0.
         ask_id = self.started()
         code, _tools = self.run_with(ask_id, page=500, old_runs=False)
         self.assertEqual(code, 1)
-        last = self.update_events()[-1]
-        self.assertTrue(last.startswith("The rollback to 0.4.6 failed (the heartbeat is not of 0.4.6)"), last)
-        self.assertTrue(last.endswith("PR #12 stays merged."), last)
+        why, by_hand = self.update_events()[-2:]
+        self.assertIn("The rollback to 0.4.6 failed: the heartbeat is not of 0.4.6.", why)
+        self.assertEqual(by_hand, f"EV may be down. By hand, run `stop`, then `start`, with {self.old}/bin/ev.")
 
     def test_a_failed_self_test_rolls_back_to_the_old_folder(self):
         ask_id = self.started()
@@ -620,6 +625,12 @@ class ToolsTest(SelfUpdateCase):
         stamp = rows.now()
         rows.write_json(paths.heartbeat(), {"at": stamp, "version": OLD})
         self.assertEqual(selfupdate.Tools().heartbeat(), (rows.epoch(stamp), OLD))
+
+    def test_a_corrupt_heartbeat_reads_as_none(self):
+        for text in ("not json", "[]"):
+            with self.subTest(text=text):
+                paths.heartbeat().write_text(text)
+                self.assertEqual(selfupdate.Tools().heartbeat(), (0.0, ""))
 
     def test_the_daemons_are_ours_only_when_both_are(self):
         paths.pid_file("run").write_text("4242\n")

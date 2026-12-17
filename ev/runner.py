@@ -1182,12 +1182,11 @@ def _finding_post(finding: dict) -> tuple[str, str]:
     the page). A finding that holds a table (design 3.3, T6): the first sentence of the claim (the text before
     the table) in the list; the table with its line breaks, then how sure, go under the list."""
     text, sure = str(finding["text"]), f"_(sure: {finding['sure']})_"
-    if not items._has_table(text):
-        return f"- {titles.first_sentence(text)} {sure}", ""
-    lines = text.strip().splitlines()
-    start = next(n for n, line in enumerate(lines) if line.lstrip().startswith("|"))
-    claim = titles.first_sentence(" ".join(lines[:start])) or "A table:"
-    return f"- {claim}", "\n".join(line.rstrip() for line in lines[start:]).strip() + f"\n\n{sure}"
+    claim, table = items.split_table(text)
+    if not table:
+        return f"- {titles.first_sentence(claim)} {sure}", ""
+    rows_of = "\n".join(line.rstrip() for line in table.splitlines())
+    return f"- {titles.first_sentence(claim) or 'A table:'}", f"{rows_of}\n\n{sure}"
 
 
 def _close_parts(text: str) -> tuple[str, str]:

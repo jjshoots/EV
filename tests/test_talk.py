@@ -389,6 +389,16 @@ class Answers(TalkCase):
         self.assertIn(f"was written before ask {ask['id']} was raised", err)
         self.assertIsNone(self.end_of(ask["id"]))
 
+    def test_a_reply_with_no_readable_time_is_refused(self) -> None:
+        for reply, when in (({}, None), ({"sent_at": True}, None), ({"sent_at": 5}, 5.0), ({"at": "soon"}, None)):
+            with self.subTest(reply=reply):
+                self.assertEqual(items.reply_time(reply), when)
+        reply = {"from": "owner", "at": "soon"}
+        ask = {"id": "p1-approve-1", "kind": "approve", "at": rows.now()}
+        with mock.patch.object(items, "thread_reply", return_value=reply), \
+                self.assertRaisesRegex(cli.Refused, "was written before ask p1-approve-1"):
+            cli._owner_reply({"id": "p1", "gate": "fake"}, "1.0", ask)
+
     def test_a_budget_answer_of_500_is_granted_no_cap(self) -> None:
         channel, fake = self.running()
         status, ask = items.raise_ask({**self.pi_ask_body(), "kind": "budget"}, items.AGENT)

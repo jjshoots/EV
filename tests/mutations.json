@@ -2268,7 +2268,7 @@
     "replace": "    pass"
   },
   {
-    "test": "tests.test_cli.OpsTest.test_is_ours_is_false_for_pid_0_and_1",
+    "test": "tests.test_daemons.DaemonsTest.test_is_ours_is_false_for_pid_0_and_1",
     "file": "ev/daemons.py",
     "find": "    if not isinstance(pid, int) or pid <= 1:",
     "replace": "    if not isinstance(pid, int):"
@@ -2888,8 +2888,8 @@
   {
     "test": "tests.test_followups.FindingsAtClose.test_a_step_close_posts_the_claims_since_the_last_close_once",
     "file": "ev/runner.py",
-    "find": "return f\"- {titles.first_sentence(text)} {sure}\", \"\"",
-    "replace": "return f\"- {titles.first_sentence(text)} {sure} {finding['source']}\", \"\""
+    "find": "return f\"- {titles.first_sentence(claim)} {sure}\", \"\"",
+    "replace": "return f\"- {titles.first_sentence(claim)} {sure} {finding['source']}\", \"\""
   },
   {
     "test": "tests.test_followups.FindingsAtClose.test_a_step_close_posts_the_claims_since_the_last_close_once",
@@ -5210,8 +5210,8 @@
   {
     "test": "tests.test_runner.CloseAsk.test_the_latest_claim_is_a_whole_sentence_with_no_table_row",
     "file": "ev/items.py",
-    "find": "\" \".join(lines[:table])",
-    "replace": "\" \".join(lines)"
+    "find": "split_table(found[-1].get(\"text\", \"\"))[0]",
+    "replace": "\" \".join(split_table(found[-1].get(\"text\", \"\")))"
   },
   {
     "test": "tests.test_runner.CloseAsk.test_the_close_ask_and_the_done_event_give_the_answer_so_far_and_the_last_file",
@@ -5224,5 +5224,47 @@
     "file": "ev/items.py",
     "find": "        text = \"The project stopped.\"\n",
     "replace": "        text = \"The project stopped.\" + so_far(project, 100)\n"
+  },
+  {
+    "test": "tests.test_selfupdate.ToolsTest.test_a_corrupt_heartbeat_reads_as_none",
+    "file": "ev/selfupdate.py",
+    "find": "        if not isinstance(beat, dict):\n",
+    "replace": "        if False:\n"
+  },
+  {
+    "test": "tests.test_selfupdate.RunTest.test_a_rollback_whose_old_start_fails_says_so",
+    "file": "ev/selfupdate.py",
+    "find": "with {self.old}/bin/ev.",
+    "replace": "with ev."
+  },
+  {
+    "test": "tests.test_talk.Answers.test_a_reply_with_no_readable_time_is_refused",
+    "file": "ev/cli.py",
+    "find": "        if when is None or when < ",
+    "replace": "        if when is not None and when < "
+  },
+  {
+    "test": "tests.test_runner.CloseAsk.test_a_close_ask_with_an_unknown_sure_says_weak",
+    "file": "ev/runner.py",
+    "find": "sure if sure in asks.SURE else \"weak\"",
+    "replace": "sure"
+  },
+  {
+    "test": "tests.test_runner.CloseAsk.test_a_bar_at_a_line_start_is_not_a_table",
+    "file": "ev/items.py",
+    "find": "    table = _TABLE.search(text)\n",
+    "replace": "    table = re.search(r\"^\\|\", text, re.MULTILINE)\n"
+  },
+  {
+    "test": "tests.test_selfupdate.AskTest.test_the_repo_match_ignores_case",
+    "file": "ev/asks.py",
+    "find": "[0].lower() != origin.lower()",
+    "replace": "[0] != origin"
+  },
+  {
+    "test": "tests.test_daemons.DaemonsTest.test_the_recorded_pid_is_0_when_it_cannot_be_read",
+    "file": "ev/daemons.py",
+    "find": "    return int(text) if text.isdigit() else 0\n",
+    "replace": "    return int(text or 0)\n"
   }
 ]

@@ -19,6 +19,7 @@ change_collaborator   add or remove a collaborator of a project (design section 
 add_event             one row of events.jsonl: what happened to an item, on which surface. The one writer.
 raise_ask, end_ask    asks.add and rows.end_ask, each with its event, under one lock.
 close_project         a project closes (done or stopped): its event, its state row, its live asks withdrawn.
+split_table           a finding's text as (its claim, its table).
 latest_claim          (the first sentence of the claim of a project's latest finding, its sure), or ("", "").
 so_far                what a close says the project has: " Answer so far: <claim>." and " Last file sent: <name>.".
 restart               the owner restarts a done or stopped project: same id, thread, session and findings.
@@ -428,6 +429,13 @@ def project_by_token(project: str, token: str) -> dict | None:
 def _has_table(text: str) -> bool:
     """True when the text holds a Markdown table: a line that starts with `|`, then a delimiter line `|---`."""
     return bool(_TABLE.search(str(text or "")))
+
+
+def split_table(text: str) -> tuple[str, str]:
+    """A finding's text as (its claim, its Markdown table and what follows); (the whole text, "") without a table."""
+    text = str(text or "").strip()
+    table = _TABLE.search(text)
+    return (text[:table.start()], text[table.start():]) if table else (text, "")
 
 
 def finding_cap(text: str) -> int:
@@ -1001,9 +1009,7 @@ def latest_claim(project: str) -> tuple[str, str]:
     found = [f for f in findings() if f.get("project") == project]
     if not found:
         return "", ""
-    lines = str(found[-1].get("text", "")).strip().splitlines()
-    table = next((n for n, line in enumerate(lines) if line.lstrip().startswith("|")), len(lines))
-    claim = titles.first_sentence(" ".join(lines[:table]))
+    claim = titles.first_sentence(split_table(found[-1].get("text", ""))[0])
     return (claim, str(found[-1].get("sure", ""))) if claim else ("", "")
 
 
