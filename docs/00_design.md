@@ -639,3 +639,11 @@ Feedback: EV is too chatty in Slack. A root-cause run over `posts.jsonl` (296 po
 **Not changed.** The finding one-liners were removed in section 24. Owner-only posts stay in the shared thread. No post is cut by length, and no prompt has a length rule: a paid replay (2026-12-09, $7.65) showed that "at most 600 characters" in `pi.md` cuts a reply by 61% and "four sentences and 400 characters" in `desk.md` cuts a desk answer by 64%, but 3 of 4 and 2 of 6 of the shorter replies lost content a reader needed.
 
 **Known limits.** Ruling 3 trusts the agent's reply to say what it recorded (15 of 15 answers, 5 of 5 collaborator changes and 8 of 10 starts in the log); if the agent runs `ev pi skip` for that message, the thread is not told. In a merged message an ask can stand under a long step post.
+
+## 27. Bars and a named wait in Slack (project p16, EV 0.4.6)
+
+Evidence: `expts/e261216_slack_visuals/01_results.md` (18 cold readers, 4 real posts; weak: 1 post per kind). The owner approved both.
+
+**1. A bar block for a comparison.** `pi.md`, `desk.md` and `talk.md`: when a result compares three or more settings or systems on one number, the text also gets a short bar block in a code block, baseline row first, the value at the end of each row, which way is better in its title line. On the post that compares several settings on one rate, 3 of 6 readers got the main point with text only and 6 of 6 with bars; 0 misreads. A chart (PNG) did no better in that round and needs an upload path: not built.
+
+**2. A close post that waits names the wait.** `runner._named_wait`: when a message of `_fan_out` holds a close post (step, done, stopped) and the state is "waits for a decision" or "waits for a reply", the state line names the newest live ask of the project of that kind, its first sentence from the ask row: "Now: waits for a decision: <ask> (answer on the page or in this thread)." With no such ask, or when the ask's own post is in the same message, the state line is as before. 17 of 18 readers could not tell what to decide from "Now: waits for a decision." alone.

@@ -1310,6 +1310,24 @@ def _with_now(body: str, state: str) -> str:
     return cut + ("\n\n" if last.startswith("|") else "\n") + channels_module.base.now_line(state)
 
 
+def _named_wait(state: str, batch: list[tuple[str, str, str, str]], live: dict) -> str:
+    """The state of a message that holds a close post (a step, done, stopped) and waits on the owner, with the
+    open ask it waits on named: "waits for a decision: <its first sentence> (answer on the page or in this
+    thread)" (p16: 17 of 18 cold readers could not tell what to decide). The newest live ask of the project of
+    the kind the state names (a question for "waits for a reply"); the state as it is when the message carries
+    that ask's own post, or when there is no close post or no such ask."""
+    project = batch[-1][3]
+    if state not in (items.NOW[2], items.NOW[3]) or not project \
+            or not any(kind in CLOSE_KINDS for kind, _key, _body, _project in batch):
+        return state
+    question = state == items.NOW[3]
+    open_asks = [a for a in live.values() if a.get("project") == project and a.get("kind") != asks.INTAKE
+                 and (a.get("kind") == asks.QUESTION) == question]
+    if not open_asks or any(key == open_asks[-1]["id"] for _kind, key, _body, _project in batch):
+        return state
+    return f"{state}: {first_sentence(open_asks[-1].get('ask', ''))} (answer on the page or in this thread)"
+
+
 def _desk_post(channel, item: dict, project: str, ref: str, body: str) -> None:
     """The desk's post for one thread message. The forward line (desk.SENT) is sent alone, with no state line:
     it only tells the writer that the agent has the message (owner ruling 2026-12-09: shorter, not dropped)."""
@@ -1468,7 +1486,7 @@ def _fan_out(cfg: dict, channel) -> None:
         for item_id, parts in pending.items():
             for batch in _batches(parts, room):
                 try:
-                    now = items.now_state(item_id, batch[-1][3])
+                    now = _named_wait(items.now_state(item_id, batch[-1][3]), batch, live)
                     if len(batch) == 1:
                         kind, key, body, _project = batch[0]
                         channel.post(by_id[item_id], kind, key, _with_now(body, now))

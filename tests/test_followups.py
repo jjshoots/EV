@@ -957,6 +957,40 @@ class FindingsAtClose(FollowCase):
             self.assertNotIn(self.SOURCE, text)
             self.assertNotIn("notes/findings.md", text)
 
+    def test_a_step_post_that_waits_names_the_open_ask(self) -> None:
+        # p16: a step post that ends "waits for a decision" names the decision (its ask's first sentence).
+        channel, fake = self.channel_project()
+        self.find("The tide is late at the north pier.")
+        now = int(time.time())
+        self.step(fake, channel, now + 10)
+        first, = self.closes(channel, STEP)
+        self.assertTrue(first.endswith(tail("waits for a decision")))  # its ask's own post is in the message
+        live = [a for a in rows.live_asks(*rows.read_all()[:2]) if a.get("project") == "p1"]
+        self.assertEqual(len(live), 1)
+        self.find("Span 1 is within the limit.")
+        self.step(fake, channel, now + 20)
+        second = self.closes(channel, STEP)[1]
+        self.assertNotIn("Decision needed", second)
+        self.assertTrue(second.endswith(tail(f"waits for a decision: {runner.first_sentence(live[0]['ask'])} "
+                                             "(answer on the page or in this thread)")), second)
+
+    def test_the_named_wait_uses_only_an_open_ask_of_the_state_kind(self) -> None:
+        step = [("step", "event:1", "body", "p1")]
+        ask = {"id": "a1", "project": "p1", "kind": "direction", "ask": "Run the 7B model on all 40 files next, or stop here? It costs $3."}
+        question = {"id": "a2", "project": "p1", "kind": asks.QUESTION, "ask": "Which year?"}
+        self.assertEqual(runner._named_wait("waits for a decision", step, {"a1": ask}),
+                         "waits for a decision: Run the 7B model on all 40 files next, or stop here? "
+                         "(answer on the page or in this thread)")
+        self.assertEqual(runner._named_wait("waits for a reply", step, {"a1": ask, "a2": question}),
+                         "waits for a reply: Which year? (answer on the page or in this thread)")
+        self.assertEqual(runner._named_wait("waits for a decision", step, {}), "waits for a decision")
+        self.assertEqual(runner._named_wait("waits for a decision", step, {"a2": question}), "waits for a decision")
+        self.assertEqual(runner._named_wait("running", step, {"a1": ask}), "running")
+        self.assertEqual(runner._named_wait("waits for a decision", [("chat", "m1", "body", "p1")], {"a1": ask}),
+                         "waits for a decision")
+        self.assertEqual(runner._named_wait("waits for a decision", step + [("ask", "a1", "body", "p1")],
+                                            {"a1": ask}), "waits for a decision")
+
     def test_done_posts_the_findings_since_the_last_step(self) -> None:
         channel, fake = self.channel_project()
         self.find("The tide is late at the north pier.")

@@ -10,7 +10,14 @@ The owner reads your asks, findings and replies between other work, on the page 
 - Says each thing once. Your `why_now`, `why` and a choice's `consequence` each add something new.
 - Uses plain words. A code or name of your own (a probe, a variant, a section number) gets a few plain words the first time it appears in that text.
 - Gives a number its unit and what it compares to ("errors fell from 9 to 2 of 40 files", not "9/40 to 2/40").
-- May use **bold**, short lists and line breaks (EV shows them on the page and in Slack). A Markdown table is fine for results (at most 8 columns): each row starts and ends with `|`; put a blank line before and after it.
+- May use **bold**, short lists and line breaks (EV shows them on the page and in Slack). A Markdown table is fine for results (at most 8 columns): each row starts and ends with `|`; put a blank line before and after it. When a result compares three or more settings or systems on one number, also add a short bar block in a code block: the baseline row first, one row per setting, the value at the end of each row, and which way is better in its title line:
+
+  ```
+  Empty sections, of 40 files (lower is better)
+  Flash (baseline)  ████████░░  8
+  Haiku             ████░░░░░░  4
+  Haiku + check     █░░░░░░░░░  1
+  ```
 
 ## Ask the owner
 
