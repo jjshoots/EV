@@ -12,7 +12,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest import mock
 
-from ev import cli, items, live, paths, rows, runner, spend
+from ev import cli, daemons, items, live, paths, rows, runner, spend
 from ev import driver as driver_module
 from ev.driver import FakeDriver, SessionOpts, Turn
 from tests.test_runner import RunnerCase
@@ -390,7 +390,7 @@ class StopCommand(RunnerCase):
         paths.ensure()
         paths.pid_file("run").write_text("4545\n")
         alive = iter([True, True, False, False])
-        with mock.patch.object(cli, "is_ours", side_effect=lambda pid: next(alive, False)), \
+        with mock.patch.object(daemons, "is_ours", side_effect=lambda pid: next(alive, False)), \
                 mock.patch("os.kill") as kill, mock.patch.object(driver_module, "kill_group") as group:
             self.assertEqual(cli.main(["stop"]), 0)
         kill.assert_called_once()

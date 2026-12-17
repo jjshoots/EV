@@ -107,7 +107,7 @@ def file_line(data: bytes) -> str:
         text = head[:error.start].decode("utf-8")  # a character cut by FILE_READ
     lines = [" ".join(line.split()) for line in text.splitlines()]
     heading = next((line.lstrip("#").strip() for line in lines if re.match(r"#{1,6} \S", line)), "")
-    return titles.cut(heading or next((line for line in lines if line), ""), FILE_LINE)
+    return titles.clean(heading or next((line for line in lines if line), ""), FILE_LINE)
 
 
 def now_line(state: str) -> str:

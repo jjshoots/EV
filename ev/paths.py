@@ -9,6 +9,8 @@ import re
 from pathlib import Path
 
 _SAFE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,99}")
+# The env names that make a process an EV agent: its project and its tokens. A process of EV's own never gets them.
+AGENT_ENV = ("EV_PROJECT", "EV_TOKEN", "EV_DESK_TOKEN")
 _FOLDERS = ("chat", "handoff", "sessions", "run", "desk")
 
 

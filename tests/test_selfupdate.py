@@ -2,12 +2,13 @@
 ev/selfupdate.py with a fake for every outside act (no test runs gh, claude or a bin/ev)."""
 import json
 import os
+import sys
 import time
 from datetime import datetime, timedelta
 from pathlib import Path
 from unittest import mock
 
-from ev import asks, cli, config, guard, items, paths, rows, selfupdate
+from ev import asks, cli, config, daemons, guard, items, paths, rows, selfupdate
 from tests.fakes import good_ask
 from tests.test_cli import CliCase
 
@@ -32,17 +33,20 @@ def update_ask(**changes) -> dict:
 
 class FakeTools:
     """Every outside act of a self-update, scripted. `results` maps a command's first words to (code, out, err);
-    `claude plugin update` makes the new version's folder (like the CLI), unless `makes_new` is False."""
+    `claude plugin update` makes the new version's folder and moves the install record to it (like the CLI), unless
+    `makes_new` is False. `ours`, `beat`, `page` and `version` script the new EV; after the old folder's `ev start`
+    the old version runs, unless `old_runs` is False."""
 
     def __init__(self, new: Path, results: dict | None = None, makes_new: bool = True, live: list | None = None,
-                 ours: bool = True, beat: bool = True, page: int = 200, version: str = NEW) -> None:
+                 ours: bool = True, beat: bool = True, page: int = 200, version: str = NEW,
+                 old_runs: bool = True) -> None:
         self.new, self.makes_new, self.live = new, makes_new, list(live or [0])
-        self.ours, self.beat, self.page, self.version = ours, beat, page, version
+        self.ours, self.beat, self.page, self.version, self.old_runs = ours, beat, page, version, old_runs
         self.results = {("gh", "pr", "view"): (0, json.dumps({"headRefOid": HEAD, "baseRefName": "main",
                                                                "state": "OPEN"}), ""),
                         **(results or {})}
         self.calls: list[list[str]] = []
-        self.now = 1_000_000.0
+        self.now = time.time()
         self.slept = 0.0
 
     def run(self, argv, cwd=None):
@@ -50,8 +54,12 @@ class FakeTools:
         if argv[:3] == ["claude", "plugin", "update"] and self.makes_new:
             (self.new / ".claude-plugin").mkdir(parents=True, exist_ok=True)
             (self.new / ".claude-plugin" / "plugin.json").write_text(json.dumps({"name": "ev", "version": NEW}))
+            config.installed_plugins_file().write_text(json.dumps({"plugins": {"ev@ev-market": [
+                {"scope": "user", "installPath": str(self.new), "version": NEW, "lastUpdated": "2026-12-18"}]}}))
+        if Path(argv[0]).parent.parent.name == OLD and argv[1] == "start" and self.old_runs:
+            self.ours, self.beat, self.page, self.version = True, True, 200, OLD
         for size in (4, 3, 2):
-            key = tuple(argv[:size]) if size > 1 else ()
+            key = tuple(argv[:size])
             if key in self.results:
                 return self.results[key]
         if argv[0].endswith("/bin/ev") and (Path(argv[0]).parent.parent.name, argv[1]) in self.results:
@@ -74,11 +82,8 @@ class FakeTools:
     def daemons_ours(self):
         return self.ours
 
-    def heartbeat_at(self):
-        return self.now + 1 if self.beat else 0.0
-
-    def heartbeat_version(self):
-        return self.version
+    def heartbeat(self):
+        return (float(int(self.now)) if self.beat else 0.0), self.version  # whole seconds, as rows.now() writes
 
 
 class SelfUpdateCase(CliCase):
@@ -86,6 +91,7 @@ class SelfUpdateCase(CliCase):
         super().setUp()
         (self.repo / ".claude-plugin").mkdir()
         (self.repo / ".claude-plugin" / "plugin.json").write_text(json.dumps({"name": "ev", "version": OLD}))
+        self.set_origin("git@github.com:jjshoots/EV.git")
         claude = self.tmp / "claude"
         old = os.environ.get("CLAUDE_CONFIG_DIR")
         self.addCleanup(lambda: os.environ.pop("CLAUDE_CONFIG_DIR", None) if old is None
@@ -99,6 +105,14 @@ class SelfUpdateCase(CliCase):
             {"scope": "user", "installPath": str(self.old), "version": OLD, "lastUpdated": "2026-12-17"}]}}))
         self.new = self.cache / NEW
         self.project = self.make_project("Update EV?")
+
+    def set_origin(self, *urls: str) -> None:
+        """Write the repo's `origin` remote with these urls (none: no origin)."""
+        file = self.repo / ".git" / "config"
+        text = file.read_text(encoding="utf-8").split('[remote "origin"]')[0]
+        if urls:
+            text += '[remote "origin"]\n' + "".join(f"\turl = {url}\n" for url in urls)
+        file.write_text(text, encoding="utf-8")
 
     def raise_update(self, project: dict | None = None, **changes) -> tuple[int, str, str]:
         self.as_pi(project or self.project)
@@ -161,6 +175,54 @@ class AskTest(SelfUpdateCase):
     def test_only_evs_own_repo_may_ask(self):
         (self.repo / ".claude-plugin" / "plugin.json").write_text(json.dumps({"name": "tides"}))
         self.refused("the project's repo is not EV")
+
+    def test_the_pull_request_is_in_evs_own_github_repo(self):
+        self.refused("the pull request is not in EV's own repo, jjshoots/EV",
+                     link="https://github.com/someone/EV/pull/12")
+
+    def test_an_unknown_origin_is_refused(self):
+        for urls in ((), ("https://example.org/jjshoots/EV.git",), ("git@github.com:jjshoots/EV.git",) * 2):
+            with self.subTest(urls=urls):
+                self.set_origin(*urls)
+                self.refused("cannot tell EV's GitHub repo")
+
+    def test_the_origin_is_read_from_each_url_form_and_a_work_tree(self):
+        for url in ("https://github.com/jjshoots/EV", "https://github.com/jjshoots/EV.git",
+                    "git@github.com:jjshoots/EV.git", "ssh://git@github.com/jjshoots/EV.git"):
+            with self.subTest(url=url):
+                self.set_origin(url)
+                self.assertEqual(asks.origin_repo(self.repo), "jjshoots/EV")
+        tree, folder = self.tmp / "tree", self.repo / ".git" / "worktrees" / "tree"
+        tree.mkdir()
+        folder.mkdir(parents=True)
+        (folder / "commondir").write_text("../..\n")
+        (tree / ".git").write_text(f"gitdir: {folder}\n")
+        self.assertEqual(asks.origin_repo(tree), "jjshoots/EV")
+
+    def test_its_pr_version_and_link_are_exact(self):
+        for pr in (True, 0, "12"):
+            with self.subTest(pr=pr):
+                self.refused("self_update.pr", self_update={"pr": pr, "head": HEAD, "version": NEW})
+        for version in ("0.4", "../0.4.7"):
+            with self.subTest(version=version):
+                self.refused("self_update.version", self_update={"pr": 12, "head": HEAD, "version": version})
+        self.refused("a self-update links its pull request", link=LINK.replace("https", "http"))
+
+    def test_a_question_cannot_carry_it(self):
+        question = asks.question_ask("p1", "Which year?", "A fact is missing.", by="pi")
+        self.assertEqual(asks.refusals(question), [])
+        self.assertEqual(asks.refusals({**question, "self_update": {"pr": 12}}),
+                         ["self_update: only an approve ask carries a self-update"])
+
+    def test_is_ev_repo_fails_closed(self):
+        manifest = self.repo / ".claude-plugin" / "plugin.json"
+        self.assertTrue(asks.is_ev_repo(self.repo))
+        self.assertFalse(asks.is_ev_repo(None))
+        for text in ("not json", "[]", "{}"):
+            manifest.write_text(text)
+            self.assertFalse(asks.is_ev_repo(self.repo), text)
+        manifest.unlink()
+        self.assertFalse(asks.is_ev_repo(self.repo))
 
 
 class PiUpdateTest(SelfUpdateCase):
@@ -227,6 +289,35 @@ class PiUpdateTest(SelfUpdateCase):
         self.assertEqual(rows.end_ask(ask_id, "answer", "update", by="agent", via=self.project["gate"],
                                       reply_ref="1700.7")[0], 200)
         self.refused(ask_id, "does not rest on a thread reply of the owner")
+
+    def recorded(self, sent_at: float, via: str = "", asked: str | None = None) -> str:
+        """An update ask (raised at `asked`) the agent answered from an owner reply written at `sent_at` via `via`."""
+        with mock.patch.object(rows, "now", return_value=asked or rows.now()):
+            code, out, err = self.raise_update()
+        self.assertEqual(code, 0, err)
+        ask_id = out.split("Ask: ", 1)[1].strip()
+        items.add_chat(self.project["id"], "owner", "update", via=via or self.project["gate"], ref="1700.6",
+                       sent_at=sent_at)
+        self.assertEqual(rows.end_ask(ask_id, "answer", "update", by="agent", via=self.project["gate"],
+                                      reply_ref="1700.6")[0], 200)
+        return ask_id
+
+    def test_an_old_owner_reply_recorded_now_is_refused(self):
+        # The agent may record the answer long after the owner wrote it: the age counts from the reply.
+        asked = (datetime.now().astimezone() - timedelta(hours=30)).isoformat(timespec="seconds")
+        self.refused(self.recorded(time.time() - 25 * 3600, asked=asked), "older than 24 hours")
+
+    def test_an_owner_reply_from_another_surface_is_refused(self):
+        self.refused(self.recorded(time.time() + 1, via="page"), "does not rest on a thread reply of the owner")
+
+    def test_a_spawn_that_fails_says_the_approval_is_used(self):
+        ask_id = self.approved()
+        self.as_pi(self.project)
+        with mock.patch.object(cli, "spawn_selfupdate", side_effect=OSError(13, "Permission denied")):
+            code, _out, err = self.ev("pi", "update", "--ask", ask_id)
+        self.assertEqual(code, 1)
+        self.assertIn("could not start (Permission denied); the approval is used", err)
+        self.assertTrue(selfupdate.used(ask_id))
 
     def test_an_answer_by_the_runner_is_refused(self):
         self.refused(self.approved(by="runner"), "only the owner's own answer")
@@ -326,7 +417,9 @@ class RunTest(SelfUpdateCase):
         said = self.update_events()
         self.assertEqual(len(said), 8, said)
         self.assertEqual(said[-1], "EV is updated to 0.4.7 and running (PR #12).")
-        self.assertEqual(selfupdate.run(ask_id, FakeTools(self.new)), 1)  # once only
+        again = FakeTools(self.new)
+        self.assertEqual(selfupdate.run(ask_id, again), 1)  # once only
+        self.assertEqual(again.calls, [])
 
     def test_it_runs_only_after_ev_pi_update(self):
         code, tools = self.run_with(self.approved())
@@ -406,7 +499,72 @@ class RunTest(SelfUpdateCase):
         code, tools = self.run_with(ask_id, makes_new=False)
         self.assertEqual(code, 1)
         self.assertEqual(self.ev_calls(tools), [])
+        self.assertIn("installed nothing new (the install record did not move)", self.update_events()[-1])
+
+    def test_a_new_folder_of_another_version_stops_before_the_doctor(self):
+        ask_id = self.started()
+        with mock.patch.object(selfupdate.ev, "version", return_value="0.4.8"):
+            code, tools = self.run_with(ask_id)
+        self.assertEqual((code, self.ev_calls(tools)), (1, []))
         self.assertIn("does not hold version 0.4.7", self.update_events()[-1])
+
+    def test_a_pull_request_that_is_not_open_or_not_readable_stops_before_the_merge(self):
+        merged = json.dumps({"headRefOid": HEAD, "baseRefName": "main", "state": "MERGED"})
+        for result, why in (((0, merged, ""), "is MERGED into main, not open"),
+                            ((1, "", "no such PR"), "view failed (no such PR)"),
+                            ((0, "not json", ""), "not the approved")):
+            with self.subTest(why=why):
+                ask_id = self.started()
+                code, tools = self.run_with(ask_id, results={("gh", "pr", "view"): result})
+                self.assertEqual((code, len(tools.calls)), (1, 1))
+                self.assertIn(why, self.update_events()[-1])
+                self.assertIn("nothing was merged", self.update_events()[-1])
+
+    def test_no_installed_plugin_stops_after_the_merge(self):
+        ask_id = self.started()
+        config.installed_plugins_file().write_text(json.dumps({"plugins": {}}))
+        code, tools = self.run_with(ask_id)
+        self.assertEqual((code, len(tools.calls)), (1, 2))
+        self.assertIn("cannot find the installed EV (ev@ev-market is not installed at user scope); PR #12 is merged",
+                      self.update_events()[-1])
+
+    def test_a_failed_marketplace_update_stops_before_the_plugin_update(self):
+        ask_id = self.started()
+        code, tools = self.run_with(ask_id, results={("claude", "plugin", "marketplace"): (1, "", "no network")})
+        self.assertEqual((code, len(tools.calls)), (1, 3))
+        self.assertIn("`claude plugin marketplace update ev-market` failed (no network)", self.update_events()[-1])
+
+    def test_a_new_start_that_fails_rolls_back(self):
+        ask_id = self.started()
+        code, tools = self.run_with(ask_id, results={(NEW, "start"): (1, "", "no port")})
+        self.assertEqual(code, 1)
+        self.assertEqual(self.ev_calls(tools)[-3:], [(NEW, "start"), (NEW, "stop"), (OLD, "start")])
+        self.assertIn("Rolled back from 0.4.7: its ev start failed (no port). EV runs 0.4.6 again",
+                      self.update_events()[-1])
+
+    def test_no_heartbeat_since_the_start_rolls_back(self):
+        ask_id = self.started()
+        code, tools = self.run_with(ask_id, beat=False)
+        self.assertEqual((code, self.ev_calls(tools)[-1]), (1, (OLD, "start")))
+        self.assertIn("no heartbeat since the start", self.update_events()[-1])
+
+    def test_a_rollback_whose_old_start_fails_says_so(self):
+        ask_id = self.started()
+        code, _tools = self.run_with(ask_id, ours=False, results={(OLD, "start"): (1, "", "no port")})
+        self.assertEqual(code, 1)
+        last = self.update_events()[-1]
+        self.assertTrue(last.startswith("The rollback to 0.4.6 failed (its ev start failed: no port): run `ev start` "
+                                        "by hand."), last)
+        self.assertLessEqual(len(last), items.MAX_EVENT_TEXT)
+
+    def test_a_rollback_where_the_new_ev_still_runs_says_so(self):
+        # The new EV did not stop, so the old folder's `ev start` found "already running" and exited 0.
+        ask_id = self.started()
+        code, _tools = self.run_with(ask_id, page=500, old_runs=False)
+        self.assertEqual(code, 1)
+        last = self.update_events()[-1]
+        self.assertTrue(last.startswith("The rollback to 0.4.6 failed (the heartbeat is not of 0.4.6)"), last)
+        self.assertTrue(last.endswith("PR #12 stays merged."), last)
 
     def test_a_failed_self_test_rolls_back_to_the_old_folder(self):
         ask_id = self.started()
@@ -441,3 +599,31 @@ class RunTest(SelfUpdateCase):
             self.assertLessEqual(len(text), items.MAX_EVENT_TEXT)
             self.assertTrue(text.endswith("."), text)
         self.assertEqual(asks.SELF_UPDATE_KEY, "update")
+
+
+class ToolsTest(SelfUpdateCase):
+    def test_a_command_gets_no_agent_token_and_no_pythonpath(self):
+        names = ("EV_PROJECT", "EV_TOKEN", "EV_DESK_TOKEN", "PYTHONPATH")
+        with mock.patch.dict(os.environ, {name: "x" for name in names}):
+            code, out, _err = selfupdate.Tools().run([sys.executable, "-c", "import os; print(*os.environ)"])
+        self.assertEqual(code, 0)
+        self.assertEqual(set(names) & set(out.split()), set())
+        self.assertIn("EV_HOME", out.split())
+
+    def test_a_missing_command_is_127(self):
+        code, out, err = selfupdate.Tools().run([str(self.tmp / "no-such-command")])
+        self.assertEqual((code, out), (127, ""))
+        self.assertIn("FileNotFoundError", err)
+
+    def test_the_heartbeat_gives_its_time_and_version(self):
+        self.assertEqual(selfupdate.Tools().heartbeat(), (0.0, ""))
+        stamp = rows.now()
+        rows.write_json(paths.heartbeat(), {"at": stamp, "version": OLD})
+        self.assertEqual(selfupdate.Tools().heartbeat(), (rows.epoch(stamp), OLD))
+
+    def test_the_daemons_are_ours_only_when_both_are(self):
+        paths.pid_file("run").write_text("4242\n")
+        with mock.patch.object(daemons, "is_ours", side_effect=lambda pid: pid == 4242):
+            self.assertFalse(selfupdate.Tools().daemons_ours())
+            paths.pid_file("serve").write_text("4242\n")
+            self.assertTrue(selfupdate.Tools().daemons_ours())

@@ -426,7 +426,14 @@ class ChoiceSays(EvCase):
         self.assertLessEqual(len(text), items.MAX_EVENT_TEXT)
         self.assertTrue(text.endswith("more…). Ask p11-approve-12."), text)
         self.assertTrue(text.startswith("Recorded the owner's answer: go (Run the full set and more"), text)
-        self.assertEqual(items._answered("x" * 180, ask, "go"), "x" * 180 + "go. Ask p11-approve-12.")
+        long = items._answered("x" * 180, ask, "go")
+        self.assertLessEqual(len(long), items.MAX_EVENT_TEXT)
+        self.assertTrue(long.endswith("x…. Ask p11-approve-12."), long)
+
+    def test_a_drop_with_nothing_to_name_keeps_its_bare_line(self) -> None:
+        self.assertEqual(items._named("Dropped on the page: ", "", "."), "Dropped on the page.")
+        self.assertEqual(items._named("Dropped on the page: ", None, "."), "Dropped on the page.")
+        self.assertEqual(items._named("D" * 190 + ": ", "Check the pier.", "."), "D" * 190 + ".")
 
     def test_the_pick_is_marked_on_its_choice_only(self) -> None:
         ask = {"id": "p1-close-1", "ask": "Close?", "pick": "a",

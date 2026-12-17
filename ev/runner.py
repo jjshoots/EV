@@ -51,6 +51,7 @@ import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from typing import NamedTuple
 
 import ev
 
@@ -98,6 +99,7 @@ CLOSE_CHOICES = [
 ]
 # The close ask's last line on a gate where EV reads the owner's words (`owner_words`); elsewhere CLOSE_ON_PAGE.
 CLOSE_REPLY = "Reply `close` to close it, or say what to do next."
+CLOSE_QUESTION = "Is the project's work finished?"
 CLOSE_ON_PAGE = "Answer on the page: http://127.0.0.1:{port}/"
 # Keys that close a project on a runner ask: never delivered to the agent as an answer.
 CLOSING_KEYS = ("stop", CLOSE_KEY)
@@ -1047,11 +1049,18 @@ def _ask_close(project: str, status: dict) -> None:
     """The PI wrote status `done`: one live runner close ask of the project (C3), never a second. It closes
     nothing; the owner's answer `close_project` does (_plan). Planned, not an interrupt: the owner answers it
     with no reason. Not asks.add_once: a PI close ask of the same kind must not stand in for it. Its sentence
-    gives the answer so far and the last file sent, when the project has them (items.so_far)."""
+    gives the answer so far and the last file sent, when the project has them (items.so_far); its answer-so-far
+    field is the latest finding's claim and its `sure` that finding's (items.latest_claim), so the card agrees
+    with its sentence."""
     why = " ".join(str(status.get("next") or "").split()) or "The agent wrote status done."
     found = items.so_far(project, CLOSE_SO_FAR)
     sentence = f"Project {project}: the agent says the work is finished.{found} Close it?"
-    ask = asks.runner_ask(project, "close", sentence, why, choices=CLOSE_CHOICES, level="planned")
+    ask = asks.runner_ask(project, "close", sentence, why, question=CLOSE_QUESTION, choices=CLOSE_CHOICES,
+                          level="planned")
+    claim, sure = items.latest_claim(project)
+    if claim:
+        ask["answer_so_far"] = claim
+        ask["sure"] = sure if sure in asks.SURE else "weak"
     with rows.locked():
         found, decisions, bad = rows.read_all()
         if bad:
@@ -1163,22 +1172,8 @@ def findings_of_close(event: dict) -> list[dict]:
     return [rows_of[n - 1] for n in sorted(set(places)) if 0 < n <= len(rows_of)]
 
 
-_SENTENCE_END = re.compile(r"""(?<=[.!?])\s+(?=[A-Z0-9"'(\[*_`])""")
-# A first sentence shorter than this tells too little ("N=1 check."): the next sentence is kept with it.
-FIRST_SENTENCE_MIN = 40
 CLOSE_SO_FAR = 400  # the most characters of the answer so far and the last file in the close ask (_ask_close)
 NAMED_WAIT = 160  # the most characters of an ask named in a state line (_named_wait)
-
-
-def first_sentence(text: str) -> str:
-    """The text on one line, cut after its first sentence: at the first sentence end (., ! or ? before a space
-    and a capital, a digit or an opening mark) at or after FIRST_SENTENCE_MIN characters. A text with no such
-    end is kept whole. A number ("0.54") and a lower-case word after a full stop ("e.g. the") end no sentence."""
-    line = " ".join(str(text).split())
-    for end in _SENTENCE_END.finditer(line):
-        if end.start() >= FIRST_SENTENCE_MIN:
-            return line[:end.start()]
-    return line
 
 
 def _finding_post(finding: dict) -> tuple[str, str]:
@@ -1188,18 +1183,19 @@ def _finding_post(finding: dict) -> tuple[str, str]:
     the table) in the list; the table with its line breaks, then how sure, go under the list."""
     text, sure = str(finding["text"]), f"_(sure: {finding['sure']})_"
     if not items._has_table(text):
-        return f"- {first_sentence(text)} {sure}", ""
+        return f"- {titles.first_sentence(text)} {sure}", ""
     lines = text.strip().splitlines()
     start = next(n for n, line in enumerate(lines) if line.lstrip().startswith("|"))
-    claim = first_sentence(" ".join(lines[:start])) or "A table:"
+    claim = titles.first_sentence(" ".join(lines[:start])) or "A table:"
     return f"- {claim}", "\n".join(line.rstrip() for line in lines[start:]).strip() + f"\n\n{sure}"
 
 
 def _close_parts(text: str) -> tuple[str, str]:
     """A close event's text as (head, "Last file sent: <name>." or ""): `items.so_far`'s parts taken off."""
     head, mark, name = text.rpartition(items.LAST_FILE)
-    head, file = (head, f"{mark.strip()} {name}") if mark else (text, "")
-    return head.split(items.ANSWER_SO_FAR, 1)[0], file
+    if not mark:
+        return text.split(items.ANSWER_SO_FAR, 1)[0], ""
+    return head.split(items.ANSWER_SO_FAR, 1)[0], f"{mark.strip()} {name}"
 
 
 def close_post(event: dict, port: int, room: int) -> str:
@@ -1292,7 +1288,9 @@ def _event_post(cfg: dict, channel, item: dict, event: dict, live: dict, ends: d
         return event["text"] if event["text"] == items.CHAT_MIRROR and _mirror_due(channel, str(item["ref"])) else None
     if kind == "checkpoint":
         ask, row = live.get(ref), items.checkpoints().get(ref)
-        return None if ask is None or row is None or not row.get("points") else checkpoint.post(row, ask)
+        if ask is None or row is None or not row.get("points"):
+            return None
+        return checkpoint.post(row, ask, cfg)
     if kind in ("finding", "file"):
         return None  # a sent file is already in the thread (design 3.5, F5)
     if _agent_says(channel, event, ends or {}):
@@ -1327,33 +1325,44 @@ def _with_now(body: str, state: str) -> str:
     return cut + ("\n\n" if last.startswith("|") else "\n") + channels_module.base.now_line(state)
 
 
-def _named_wait(state: str, batch: list[tuple[str, str, str, str]], live: dict) -> str:
+class Part(NamedTuple):
+    """One body of a thread's message in a fan-out pass: its event kind, its post key, its body and its project."""
+    kind: str
+    key: str
+    body: str
+    project: str
+
+
+def _named_wait(state: str, batch: list[Part], live: dict) -> str:
     """The state of a message that holds a close post (a step, done, stopped) and waits on the owner, with the
     open ask it waits on named: "waits for a decision: <its first sentence> (answer on the page or in this
     thread)" (p16: 17 of 18 cold readers could not tell what to decide). The newest live ask of the project of
     the kind the state names (a question for "waits for a reply"); the state as it is when the message carries
     that ask's own post, or when there is no close post or no such ask. The ask is cut at NAMED_WAIT characters
     (at a word), with no `_` or `*`: the state line is set in italics."""
-    project = batch[-1][3]
-    if state not in (items.NOW[2], items.NOW[3]) or not project \
-            or not any(kind in CLOSE_KINDS for kind, _key, _body, _project in batch):
+    project = batch[-1].project
+    if state not in (items.NOW[2], items.NOW[3]) or not project:
         return state
-    question = state == items.NOW[3]
-    open_asks = [a for a in live.values() if a.get("project") == project and a.get("kind") != asks.INTAKE
-                 and (a.get("kind") == asks.QUESTION) == question]
-    if not open_asks or any(key == open_asks[-1]["id"] for _kind, key, _body, _project in batch):
+    if not any(part.kind in CLOSE_KINDS for part in batch):
         return state
-    named = " ".join(first_sentence(open_asks[-1].get("ask", "")).replace("_", " ").replace("*", "").split())
+    if state == items.NOW[3]:
+        kinds = (asks.QUESTION,)
+    else:
+        kinds = tuple(kind for kind in asks.KINDS if kind not in (asks.QUESTION, asks.INTAKE))
+    open_asks = [a for a in live.values() if a.get("project") == project and a.get("kind") in kinds]
+    if not open_asks:
+        return state
+    newest = open_asks[-1]
+    if any(part.key == newest["id"] for part in batch):
+        return state
+    named = " ".join(titles.first_sentence(newest.get("ask", "")).replace("_", " ").replace("*", "").split())
     return f"{state}: {titles.cut(named, NAMED_WAIT)} (answer on the page or in this thread)"
 
 
-def _desk_post(channel, item: dict, project: str, ref: str, body: str, said: str = "") -> None:
-    """The desk's post for one thread message. The forward line (desk.SENT, naming the message `said`) is sent
-    alone, with no state line: it only tells the writer that the agent has the message (owner ruling 2026-12-09:
-    shorter, not dropped)."""
-    if body == desk.SENT:
-        channel.post(item, "answer", ref, desk.sent(said))
-        return
+def _desk_post(channel, item: dict, project: str, ref: str, body: str) -> None:
+    """The desk's answer to one thread message, with the state line. (The forward line, desk.sent, is posted
+    alone by its callers, with no state line: it only tells the writer that the agent has the message; owner
+    ruling 2026-12-09: shorter, not dropped.)"""
     now = items.now_state(str(item.get("id", "")), project)
     channel.post(item, "answer", ref, _with_now(body, now))
 
@@ -1368,7 +1377,7 @@ def _desk_fallback(channel, item: dict, row: dict, message: dict, why: str) -> N
         status, _body = items.desk_forward(project, message["ref"])
         log.warning("front desk of %s: %s; the steering message %s went to the PI", project, why, message["ref"])
         if status == 200:
-            _desk_post(channel, item, project, message["ref"], desk.SENT, message.get("text", ""))
+            channel.post(item, "answer", message["ref"], desk.sent(message.get("text", "")))
     else:
         items.set_desk(project, message["id"], "skipped")
         log.warning("front desk of %s: %s; message %s is feedback only", project, why, message["ref"])
@@ -1400,7 +1409,7 @@ def _desk_job(cfg: dict, driver, channel, item: dict, project: str, message: dic
         if after.get("state") == "skipped":
             pass  # the desk read it as meant for another person (`ev desk skip`): nothing is posted
         elif after.get("state") == "forwarded":
-            _desk_post(channel, item, project, message["ref"], desk.SENT, message.get("text", ""))
+            channel.post(item, "answer", message["ref"], desk.sent(message.get("text", "")))
         elif turn.ok and str(turn.text or "").strip():
             items.set_desk(project, message["id"], "answered")
             _desk_post(channel, item, project, message["ref"], f"{desk.LABEL}\n{str(turn.text).strip()}")
@@ -1442,19 +1451,19 @@ def _desk(cfg: dict, driver, channel, pool) -> None:
                 _key(f"desk:{row['id']}"), _desk_in_flight)
 
 
-def _batches(parts: list[tuple[str, str, str, str]], room: int) -> list[list[tuple[str, str, str, str]]]:
+def _batches(parts: list[Part], room: int) -> list[list[Part]]:
     """The posts of one thread in one pass, in order, packed into as few messages as fit: the bodies of one
     message, joined by a blank line, stay within `room`. A body longer than `room` is a message alone."""
-    out: list[list[tuple[str, str, str, str]]] = []
+    out: list[list[Part]] = []
     size = 0
     for part in parts:
-        need = len(part[2]) + 2
+        need = len(part.body) + 2
         if out and size + need <= room:
             out[-1].append(part)
             size += need
         else:
             out.append([part])
-            size = len(part[2])
+            size = len(part.body)
     return out
 
 
@@ -1485,7 +1494,7 @@ def _fan_out(cfg: dict, channel) -> None:
         ends: dict = {}
         for row in decisions:
             ends.setdefault(row["ask_id"], row)
-        pending: dict[str, list[tuple[str, str, str, str]]] = {}
+        pending: dict[str, list[Part]] = {}
         for event in fresh:
             item = by_id.get(event.get("item_id"))
             if item is None or item.get("gate") != channel.name or event["surface"] == channel.name:
@@ -1496,22 +1505,22 @@ def _fan_out(cfg: dict, channel) -> None:
                     continue
                 key = str(event.get("ref") or "") or (
                     f"{MIRROR_KEY}{event['id']}" if event["kind"] == "chat" else f"event:{event['id']}")
-                if key.startswith(MIRROR_KEY) and any(k.startswith(MIRROR_KEY) for _kind, k, _body, _project
-                                                      in pending.get(item["id"], [])):
+                if key.startswith(MIRROR_KEY) and any(part.key.startswith(MIRROR_KEY)
+                                                      for part in pending.get(item["id"], [])):
                     continue  # one "talked on the page" line per thread in one pass (`_mirror_due` reads sent posts)
-                pending.setdefault(item["id"], []).append((event["kind"], key, body, event.get("project") or ""))
+                pending.setdefault(item["id"], []).append(Part(event["kind"], key, body, event.get("project") or ""))
             except Exception:
                 log.exception("fan-out %s: event %s failed", channel.name, event["id"])
         room = channels_module.base.MAX_POST - NOW_ROOM
         for item_id, parts in pending.items():
             for batch in _batches(parts, room):
                 try:
-                    now = _named_wait(items.now_state(item_id, batch[-1][3]), batch, live)
+                    now = _named_wait(items.now_state(item_id, batch[-1].project), batch, live)
                     if len(batch) == 1:
-                        kind, key, body, _project = batch[0]
-                        channel.post(by_id[item_id], kind, key, _with_now(body, now))
+                        part = batch[0]
+                        channel.post(by_id[item_id], part.kind, part.key, _with_now(part.body, now))
                     else:
-                        channel.post_many(by_id[item_id], [part[:3] for part in batch], now)
+                        channel.post_many(by_id[item_id], [(p.kind, p.key, p.body) for p in batch], now)
                 except Exception:
                     log.exception("fan-out %s: a post of item %s failed", channel.name, item_id)
     _set_cursor(name, str(fresh[-1]["id"]))

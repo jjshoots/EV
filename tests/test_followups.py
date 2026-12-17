@@ -12,7 +12,7 @@ from pathlib import Path
 from unittest import mock
 
 import ev
-from ev import asks, cli, config, floor, items, mcp, paths, rows, runner, server
+from ev import asks, cli, config, floor, items, mcp, paths, rows, runner, server, titles
 from ev import driver as driver_module
 from ev.channels import FakeChannel, Reply, base, handle_reply
 from ev.driver import FakeDriver, Turn
@@ -703,10 +703,10 @@ class FanOut(FollowCase):
         self.assertNotIn("One.", paths.posts().read_text(encoding="utf-8"))
 
     def test_bodies_that_do_not_fit_one_message_go_in_the_next(self) -> None:
-        parts = [("answered", f"a{n}", "x" * 400, "p1") for n in range(5)]
+        parts = [runner.Part("answered", f"a{n}", "x" * 400, "p1") for n in range(5)]
         self.assertEqual([[p[1] for p in batch] for batch in runner._batches(parts, 1000)],
                          [["a0", "a1"], ["a2", "a3"], ["a4"]])
-        long = [("step", "s1", "x" * 5000, "p1"), ("ask", "a1", "y", "p1")]
+        long = [runner.Part("step", "s1", "x" * 5000, "p1"), runner.Part("ask", "a1", "y", "p1")]
         self.assertEqual([[p[1] for p in batch] for batch in runner._batches(long, 1000)], [["s1"], ["a1"]])
 
     def test_each_event_is_posted_once_with_the_state_line_and_the_version_last(self) -> None:
@@ -972,11 +972,11 @@ class FindingsAtClose(FollowCase):
         self.step(fake, channel, now + 20)
         second = self.closes(channel, STEP)[1]
         self.assertNotIn("Decision needed", second)
-        self.assertTrue(second.endswith(tail(f"waits for a decision: {runner.first_sentence(live[0]['ask'])} "
+        self.assertTrue(second.endswith(tail(f"waits for a decision: {titles.first_sentence(live[0]['ask'])} "
                                              "(answer on the page or in this thread)")), second)
 
     def test_the_named_wait_uses_only_an_open_ask_of_the_state_kind(self) -> None:
-        step = [("step", "event:1", "body", "p1")]
+        step = [runner.Part("step", "event:1", "body", "p1")]
         ask = {"id": "a1", "project": "p1", "kind": "direction", "ask": "Run the 7B model on all 40 files next, or stop here? It costs $3."}
         question = {"id": "a2", "project": "p1", "kind": asks.QUESTION, "ask": "Which year?"}
         self.assertEqual(runner._named_wait("waits for a decision", step, {"a1": ask}),
@@ -987,13 +987,21 @@ class FindingsAtClose(FollowCase):
         self.assertEqual(runner._named_wait("waits for a decision", step, {}), "waits for a decision")
         self.assertEqual(runner._named_wait("waits for a decision", step, {"a2": question}), "waits for a decision")
         self.assertEqual(runner._named_wait("running", step, {"a1": ask}), "running")
-        self.assertEqual(runner._named_wait("waits for a decision", [("chat", "m1", "body", "p1")], {"a1": ask}),
+        self.assertEqual(runner._named_wait("waits for a decision", [runner.Part("chat", "m1", "body", "p1")], {"a1": ask}),
                          "waits for a decision")
-        self.assertEqual(runner._named_wait("waits for a decision", step + [("ask", "a1", "body", "p1")],
+        self.assertEqual(runner._named_wait("waits for a decision", step + [runner.Part("ask", "a1", "body", "p1")],
                                             {"a1": ask}), "waits for a decision")
 
+    def test_the_named_wait_skips_an_intake_and_names_the_newest_ask(self) -> None:
+        step = [runner.Part("step", "event:1", "body", "p1")]
+        intake = {"id": "a0", "project": "p1", "kind": asks.INTAKE, "ask": "Start?"}
+        first = {"id": "a1", "project": "p1", "kind": "direction", "ask": "Span 1 next?"}
+        second = {"id": "a2", "project": "p1", "kind": "direction", "ask": "Span 2 next?"}
+        self.assertEqual(runner._named_wait("waits for a decision", step, {"a0": intake}), "waits for a decision")
+        self.assertIn("Span 2 next?", runner._named_wait("waits for a decision", step, {"a1": first, "a2": second}))
+
     def test_the_named_wait_is_cut_at_a_word_and_breaks_no_italics(self) -> None:
-        step = [("step", "event:1", "body", "p1")]
+        step = [runner.Part("step", "event:1", "body", "p1")]
         ask = {"id": "a1", "project": "p1", "kind": "direction",
                "ask": "Run *all* of run_v2_final on " + "every file " * 30 + "now?"}
         state = runner._named_wait("waits for a decision", step, {"a1": ask})

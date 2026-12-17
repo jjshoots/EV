@@ -441,6 +441,8 @@ class CloseAsk(RunnerCase):
         ask = self.close_ask()
         self.assertEqual(ask["ask"], "Project p1: the agent says the work is finished. Answer so far: All three spans "
                                      "are within the limit at the new load. Last file sent: spans_report.md. Close it?")
+        self.assertEqual((ask["answer_so_far"], ask["sure"], ask["question"]),
+                         ("All three spans are within the limit at the new load.", "strong", runner.CLOSE_QUESTION))
         self.assertEqual(items.end_ask(ask["id"], "answer", runner.CLOSE_KEY, by="owner", via="page")[0], 200)
         self.tick(fake)
         done, = [e for e in items.events(project="p1") if e["kind"] == "done"]
@@ -624,6 +626,36 @@ class CloseAsk(RunnerCase):
         self.assertEqual(runner._close_parts("The project is done. Answer so far: All three."),
                          ("The project is done.", ""))
         self.assertEqual(runner._close_parts("A step closed."), ("A step closed.", ""))
+
+    def test_close_post_room_counts_the_last_file(self) -> None:
+        self.started([self.status_turn("waiting")])
+        items.add_finding("p1", "All three spans are within the limit.", "strong", "notes.md", "pi")
+        items.add_finding("p1", "Span 3 was read twice, by two people.", "weak", "notes.md", "pi")
+        items.add_event("", "p1", "file", f"{items.FILE_SENT}spans_report.md.", items.AGENT, "file:b")
+        text = "The project is done." + items.so_far("p1", 180)
+        event = items.add_event("", "p1", "done", text, items.RUNNER, "close:t")
+        whole = len(runner.close_post(event, 8765, 3000))
+        for room in (whole, whole - 1, 180):
+            post = runner.close_post(event, 8765, room)
+            self.assertLessEqual(len(post), room)
+            self.assertIn("Last file sent: spans_report.md.", post)
+
+    def test_a_stopped_event_gives_no_answer_so_far(self) -> None:
+        self.started([self.status_turn("waiting")])
+        items.add_finding("p1", "All three spans are within the limit.", "strong", "notes.md", "pi")
+        items.add_event("", "p1", "file", f"{items.FILE_SENT}spans_report.md.", items.AGENT, "file:b")
+        items.close_project("p1", "stopped", "close:t")
+        self.assertEqual([e["text"] for e in items.events(project="p1") if e["kind"] == "stopped"],
+                         ["The project stopped."])
+
+    def test_the_latest_claim_is_a_whole_sentence_with_no_table_row(self) -> None:
+        self.started([self.status_turn("waiting")])
+        self.assertEqual(items.latest_claim("p1"), ("", ""))
+        claim = "N=1 check. The load, e.g. the peak, is 40 t on span 1."
+        items.add_finding("p1", claim + "\n| span | load |\n|---|---|\n| 1 | 40 |", "moderate", "a", "pi")
+        self.assertEqual(items.latest_claim("p1"), (claim, "moderate"))
+        items.add_finding("p1", "| span | load |\n|---|---|\n| 1 | 40 |", "strong", "a", "pi")
+        self.assertEqual(items.latest_claim("p1"), ("", ""))
 
     def test_close_post_room_counts_the_table(self) -> None:
         self.started([self.status_turn("waiting")])

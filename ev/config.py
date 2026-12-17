@@ -3,6 +3,7 @@
 load      DEFAULTS overlaid with config.json (the `slack` dict merged key by key).
 validate  every problem, one line each, each naming its field.
 save      validate, then write; with any problem it writes nothing.
+page_address  the address of the page.
 """
 import copy
 import json
@@ -13,6 +14,7 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
+import ev
 from ev import paths, rows
 
 GATE_KINDS = ("slack",)
@@ -257,6 +259,11 @@ def find_gate(cfg: dict, kind: str, channel: str) -> dict | None:
     return None
 
 
+def page_address(cfg: dict) -> str:
+    """The address of the page, on the configured port."""
+    return f"http://127.0.0.1:{cfg.get('port', DEFAULTS['port'])}/"
+
+
 def installed_plugins_file() -> Path:
     """The CLI's record of installed plugins (`CLAUDE_CONFIG_DIR`, else ~/.claude)."""
     return paths.claude_dir() / "plugins" / "installed_plugins.json"
@@ -306,10 +313,7 @@ def plugin_dirs(cfg: dict) -> list[tuple[str, Path]]:
 
 def plugin_name(entry: str, folder: Path) -> str:
     """The prefix of a plugin's skills: the name in its manifest, else the id's name, else the folder name."""
-    try:
-        name = json.loads((Path(folder) / ".claude-plugin" / "plugin.json").read_text(encoding="utf-8")).get("name")
-    except (OSError, ValueError, AttributeError):
-        name = None
+    name = ev.manifest(folder).get("name")
     if isinstance(name, str) and name.strip():
         return name.strip()
     return entry.split("@", 1)[0] if _PLUGIN_ID.fullmatch(entry) else Path(folder).name

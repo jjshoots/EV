@@ -1526,13 +1526,13 @@
   {
     "test": "tests.test_cli.OpsTest.test_stop_does_not_kill_a_pid_that_is_not_ours",
     "file": "ev/cli.py",
-    "find": "        if pid > 1 and is_ours(pid):\n",
+    "find": "        if pid > 1 and daemons.is_ours(pid):\n",
     "replace": "        if pid > 1:\n"
   },
   {
     "test": "tests.test_cli.OpsTest.test_start_does_not_start_a_second_one",
     "file": "ev/cli.py",
-    "find": "        if running and is_ours(running):\n",
+    "find": "        if running and daemons.is_ours(running):\n",
     "replace": "        if False:\n"
   },
   {
@@ -2269,7 +2269,7 @@
   },
   {
     "test": "tests.test_cli.OpsTest.test_is_ours_is_false_for_pid_0_and_1",
-    "file": "ev/cli.py",
+    "file": "ev/daemons.py",
     "find": "    if not isinstance(pid, int) or pid <= 1:",
     "replace": "    if not isinstance(pid, int):"
   },
@@ -2277,7 +2277,7 @@
     "test": "tests.test_cli.OpsTest.test_stop_kills_a_turn_pid_only_when_it_is_a_turn_process",
     "file": "ev/cli.py",
     "find": "        if driver.is_turn_process(pid):",
-    "replace": "        if isinstance(pid, int) and pid > 0 and \"claude\" in command_of(pid):"
+    "replace": "        if isinstance(pid, int) and pid > 0 and \"claude\" in daemons.command_of(pid):"
   },
   {
     "test": "tests.test_driver.OptionSets.test_proxy_set_never_holds_a_bare_read_rule",
@@ -2888,8 +2888,8 @@
   {
     "test": "tests.test_followups.FindingsAtClose.test_a_step_close_posts_the_claims_since_the_last_close_once",
     "file": "ev/runner.py",
-    "find": "return f\"- {first_sentence(text)} {sure}\", \"\"",
-    "replace": "return f\"- {first_sentence(text)} {sure} {finding['source']}\", \"\""
+    "find": "return f\"- {titles.first_sentence(text)} {sure}\", \"\"",
+    "replace": "return f\"- {titles.first_sentence(text)} {sure} {finding['source']}\", \"\""
   },
   {
     "test": "tests.test_followups.FindingsAtClose.test_a_step_close_posts_the_claims_since_the_last_close_once",
@@ -3031,20 +3031,20 @@
   },
   {
     "test": "tests.test_talk.Refusals.test_begin_with_an_unknown_ref_is_refused",
-    "file": "ev/cli.py",
-    "find": "if not ref or not found or not row.get(\"gate\"):",
-    "replace": "if not ref:"
+    "file": "ev/items.py",
+    "find": "m.get(\"ref\") == ref and m.get(\"via\") == via]",
+    "replace": "m.get(\"via\") == via]"
   },
   {
     "test": "tests.test_talk.Refusals.test_begin_with_the_ref_of_another_persons_reply_is_refused",
-    "file": "ev/cli.py",
-    "find": "m.get(\"from\") in items.STEER_FROM and m.get(\"ref\") == ref",
-    "replace": "m.get(\"ref\") == ref or True"
+    "file": "ev/items.py",
+    "find": "return found[-1] if found else None",
+    "replace": "return found[-1] if found else {\"ref\": ref, \"from\": \"owner\", \"at\": rows.now()}"
   },
   {
     "test": "tests.test_talk.Answers.test_a_reply_older_than_the_ask_is_refused",
     "file": "ev/cli.py",
-    "find": "if when < rows.epoch(ask.get(\"at\")):",
+    "find": "if when is None or when < rows.epoch(ask.get(\"at\")):",
     "replace": "if False:"
   },
   {
@@ -4322,8 +4322,8 @@
   {
     "test": "tests.test_checkpoint.Post.test_a_review_without_points_has_no_event_and_no_post",
     "file": "ev/runner.py",
-    "find": "None if ask is None or row is None or not row.get(\"points\") else",
-    "replace": "None if ask is None or row is None else"
+    "find": "if ask is None or row is None or not row.get(\"points\"):",
+    "replace": "if ask is None or row is None:"
   },
   {
     "test": "tests.test_ledger.Build.test_a_thread_answer_takes_the_owners_words_not_the_agents_note",
@@ -4916,12 +4916,12 @@
   {
     "test": "tests.test_desk.Flow.test_an_owner_steer_is_forwarded_to_the_pi",
     "file": "ev/runner.py",
-    "find": "    if body == desk.SENT:\n        channel.post(item, \"answer\", ref, desk.sent(said))\n        return\n",
-    "replace": ""
+    "find": "        elif after.get(\"state\") == \"forwarded\":\n            channel.post(item, \"answer\", message[\"ref\"], desk.sent(message.get(\"text\", \"\")))",
+    "replace": "        elif after.get(\"state\") == \"forwarded\":\n            _desk_post(channel, item, project, message[\"ref\"], desk.SENT)"
   },
   {
     "test": "tests.test_followups.FindingsAtClose.test_a_close_posts_the_first_sentence_of_each_finding",
-    "file": "ev/runner.py",
+    "file": "ev/titles.py",
     "find": "        if end.start() >= FIRST_SENTENCE_MIN:\n            return line[:end.start()]\n",
     "replace": "        pass\n"
   },
@@ -4946,8 +4946,8 @@
   {
     "test": "tests.test_selfupdate.AskTest.test_its_link_is_the_pull_request",
     "file": "ev/asks.py",
-    "find": "if not hit or hit.group(1) != str(pr):",
-    "replace": "if not hit:"
+    "find": "if linked is None or linked[1] != str(pr):",
+    "replace": "if linked is None:"
   },
   {
     "test": "tests.test_selfupdate.AskTest.test_its_head_is_a_full_sha",
@@ -4964,8 +4964,8 @@
   {
     "test": "tests.test_selfupdate.AskTest.test_only_evs_own_repo_may_ask",
     "file": "ev/asks.py",
-    "find": "if SELF_UPDATE in ask and not is_ev_repo(repo):",
-    "replace": "if False:"
+    "find": "    if not is_ev_repo(repo):\n",
+    "replace": "    if False:\n"
   },
   {
     "test": "tests.test_selfupdate.PiUpdateTest.test_an_ask_of_another_project_is_refused",
@@ -4982,13 +4982,13 @@
   {
     "test": "tests.test_selfupdate.PiUpdateTest.test_an_answer_by_the_runner_is_refused",
     "file": "ev/selfupdate.py",
-    "find": "elif first.get(\"by\") != \"owner\":",
-    "replace": "elif False:"
+    "find": "if by not in (\"owner\", \"agent\"):",
+    "replace": "if False:"
   },
   {
     "test": "tests.test_selfupdate.PiUpdateTest.test_an_answer_older_than_24_hours_is_refused",
     "file": "ev/selfupdate.py",
-    "find": "if now - rows.epoch(first.get(\"at\")) >= MAX_AGE_SECONDS:",
+    "find": "if now - answered >= MAX_AGE_SECONDS:",
     "replace": "if False:"
   },
   {
@@ -4999,15 +4999,15 @@
   },
   {
     "test": "tests.test_selfupdate.PiUpdateTest.test_the_owners_answer_starts_it_once",
-    "file": "ev/cli.py",
-    "find": "if selfupdate.used(args.ask):",
-    "replace": "if False:"
+    "file": "ev/selfupdate.py",
+    "find": "    if used(ask_id):\n",
+    "replace": "    if False:\n"
   },
   {
     "test": "tests.test_selfupdate.PiUpdateTest.test_an_installed_version_is_refused",
-    "file": "ev/cli.py",
-    "find": "        if folder.exists():\n",
-    "replace": "        if False:\n"
+    "file": "ev/selfupdate.py",
+    "find": "    if folder.exists():\n",
+    "replace": "    if False:\n"
   },
   {
     "test": "tests.test_selfupdate.PiUpdateTest.test_an_agent_cannot_run_ev_selfupdate",
@@ -5018,14 +5018,14 @@
   {
     "test": "tests.test_selfupdate.RunTest.test_it_runs_only_after_ev_pi_update",
     "file": "ev/selfupdate.py",
-    "find": "if not why and not used(ask_id):",
-    "replace": "if False:"
+    "find": "    if not used(ask_id):\n",
+    "replace": "    if False:\n"
   },
   {
     "test": "tests.test_selfupdate.RunTest.test_the_happy_path_runs_the_six_steps_in_order",
     "file": "ev/selfupdate.py",
-    "find": "if not why and any(e.get(\"ref\") == f\"{gate_ref(ask_id)}:start\" for e in items.events()):",
-    "replace": "if False:"
+    "find": "    if started(ask_id):\n",
+    "replace": "    if False:\n"
   },
   {
     "test": "tests.test_selfupdate.RunTest.test_a_head_that_moved_stops_before_the_merge",
@@ -5048,20 +5048,20 @@
   {
     "test": "tests.test_selfupdate.PiUpdateTest.test_an_answer_the_agent_recorded_with_no_owner_reply_is_refused",
     "file": "ev/selfupdate.py",
-    "find": "if not _owner_replied(project, ask, first):",
-    "replace": "if False:"
+    "find": "_owner_reply_time(project, ask, first) if by == \"agent\" else rows.epoch(first.get(\"at\"))",
+    "replace": "rows.epoch(first.get(\"at\"))"
   },
   {
     "test": "tests.test_selfupdate.PiUpdateTest.test_a_collaborator_reply_the_pi_recorded_is_refused",
     "file": "ev/selfupdate.py",
-    "find": "found[-1].get(\"from\") != \"owner\"",
-    "replace": "False"
+    "find": "if reply is None or reply.get(\"from\") != \"owner\":",
+    "replace": "if reply is None:"
   },
   {
     "test": "tests.test_selfupdate.PiUpdateTest.test_an_owner_reply_written_before_the_ask_is_refused",
     "file": "ev/selfupdate.py",
-    "find": "return when >= rows.epoch(ask.get(\"at\"))",
-    "replace": "return True"
+    "find": "if when is None or when < rows.epoch(ask.get(\"at\")):",
+    "replace": "if when is None:"
   },
   {
     "test": "tests.test_selfupdate.RunTest.test_a_doctor_failure_only_the_new_install_has_stops",
@@ -5072,13 +5072,13 @@
   {
     "test": "tests.test_selfupdate.RunTest.test_a_doctor_that_fails_with_no_fail_line_stops",
     "file": "ev/selfupdate.py",
-    "find": "([] if _failures(out) else [err or out])",
-    "replace": "[]"
+    "find": "        if not failures:\n",
+    "replace": "        if False:\n"
   },
   {
     "test": "tests.test_selfupdate.RunTest.test_a_heartbeat_of_another_version_rolls_back",
     "file": "ev/selfupdate.py",
-    "find": "elif self.tools.heartbeat_version() != self.version:",
+    "find": "elif beat_version != version:",
     "replace": "elif False:"
   },
   {
@@ -5086,5 +5086,143 @@
     "file": "ev/runner.py",
     "find": ",\n                                         \"version\": ev.version()})",
     "replace": "})"
+  },
+  {
+    "test": "tests.test_selfupdate.AskTest.test_the_pull_request_is_in_evs_own_github_repo",
+    "file": "ev/asks.py",
+    "find": "if pull_request(ask[\"link\"])[0].lower() != origin.lower():",
+    "replace": "if False:"
+  },
+  {
+    "test": "tests.test_selfupdate.AskTest.test_an_unknown_origin_is_refused",
+    "file": "ev/asks.py",
+    "find": "    if not origin:\n",
+    "replace": "    if False:\n"
+  },
+  {
+    "test": "tests.test_selfupdate.AskTest.test_an_unknown_origin_is_refused",
+    "file": "ev/asks.py",
+    "find": "if len(urls) == 1 else None",
+    "replace": "if urls else None"
+  },
+  {
+    "test": "tests.test_selfupdate.AskTest.test_its_pr_version_and_link_are_exact",
+    "file": "ev/asks.py",
+    "find": "if isinstance(pr, bool) or not isinstance(pr, int) or pr < 1:",
+    "replace": "if not isinstance(pr, int) or pr < 1:"
+  },
+  {
+    "test": "tests.test_selfupdate.AskTest.test_its_pr_version_and_link_are_exact",
+    "file": "ev/asks.py",
+    "find": "not _VERSION.fullmatch(update[\"version\"])",
+    "replace": "not update[\"version\"]"
+  },
+  {
+    "test": "tests.test_selfupdate.AskTest.test_a_question_cannot_carry_it",
+    "file": "ev/asks.py",
+    "find": "    if SELF_UPDATE in ask:\n        why.append(",
+    "replace": "    if False:\n        why.append("
+  },
+  {
+    "test": "tests.test_selfupdate.AskTest.test_is_ev_repo_fails_closed",
+    "file": "ev/__init__.py",
+    "find": "return data if isinstance(data, dict) else {}",
+    "replace": "return data"
+  },
+  {
+    "test": "tests.test_selfupdate.PiUpdateTest.test_an_old_owner_reply_recorded_now_is_refused",
+    "file": "ev/selfupdate.py",
+    "find": "    return when\n",
+    "replace": "    return rows.epoch(decision.get(\"at\"))\n"
+  },
+  {
+    "test": "tests.test_selfupdate.PiUpdateTest.test_an_owner_reply_from_another_surface_is_refused",
+    "file": "ev/items.py",
+    "find": "m.get(\"ref\") == ref and m.get(\"via\") == via]",
+    "replace": "m.get(\"ref\") == ref]"
+  },
+  {
+    "test": "tests.test_selfupdate.RunTest.test_a_missing_new_folder_stops_before_the_doctor",
+    "file": "ev/selfupdate.py",
+    "find": "if self.new is None or self.new == self.old:",
+    "replace": "if self.new is None:"
+  },
+  {
+    "test": "tests.test_selfupdate.RunTest.test_a_new_folder_of_another_version_stops_before_the_doctor",
+    "file": "ev/selfupdate.py",
+    "find": "if ev.version(self.new) != self.version:",
+    "replace": "if False:"
+  },
+  {
+    "test": "tests.test_selfupdate.RunTest.test_no_heartbeat_since_the_start_rolls_back",
+    "file": "ev/selfupdate.py",
+    "find": "elif beat_at < math.floor(since):",
+    "replace": "elif False:"
+  },
+  {
+    "test": "tests.test_selfupdate.RunTest.test_the_happy_path_runs_the_six_steps_in_order",
+    "file": "ev/selfupdate.py",
+    "find": "elif beat_at < math.floor(since):",
+    "replace": "elif beat_at <= since:"
+  },
+  {
+    "test": "tests.test_selfupdate.RunTest.test_a_rollback_whose_old_start_fails_says_so",
+    "file": "ev/selfupdate.py",
+    "find": "failed = f\"its ev start failed: {_line(err or out)}\" if code != 0 else self.self_test(old, since)",
+    "replace": "failed = \"\""
+  },
+  {
+    "test": "tests.test_selfupdate.RunTest.test_a_rollback_where_the_new_ev_still_runs_says_so",
+    "file": "ev/selfupdate.py",
+    "find": "if code != 0 else self.self_test(old, since)",
+    "replace": "if code != 0 else \"\""
+  },
+  {
+    "test": "tests.test_selfupdate.ToolsTest.test_a_command_gets_no_agent_token_and_no_pythonpath",
+    "file": "ev/selfupdate.py",
+    "find": "if k not in DROPPED_ENV}",
+    "replace": "}"
+  },
+  {
+    "test": "tests.test_selfupdate.PiUpdateTest.test_the_spawned_process_gets_no_agent_token",
+    "file": "ev/cli.py",
+    "find": "if k not in drop_env}",
+    "replace": "}"
+  },
+  {
+    "test": "tests.test_checkpoint.Post.test_a_long_post_is_cut_at_a_sentence_end",
+    "file": "ev/checkpoint.py",
+    "find": "    return f\"{head}\\n{mark}\"\n",
+    "replace": "    return head\n"
+  },
+  {
+    "test": "tests.test_checkpoint.Post.test_a_long_post_is_cut_at_a_sentence_end",
+    "file": "ev/checkpoint.py",
+    "find": "left = room - len(mark) - 1",
+    "replace": "left = room"
+  },
+  {
+    "test": "tests.test_slack_api.ChoiceSays.test_a_long_choice_text_is_cut_and_the_ask_id_never",
+    "file": "ev/items.py",
+    "find": "return titles.cut(f\"{head}{_choice_says(ask, key, room - len(head))}\", room) + tail",
+    "replace": "return f\"{head}{_choice_says(ask, key, room - len(head))}\" + tail"
+  },
+  {
+    "test": "tests.test_runner.CloseAsk.test_the_latest_claim_is_a_whole_sentence_with_no_table_row",
+    "file": "ev/items.py",
+    "find": "\" \".join(lines[:table])",
+    "replace": "\" \".join(lines)"
+  },
+  {
+    "test": "tests.test_runner.CloseAsk.test_the_close_ask_and_the_done_event_give_the_answer_so_far_and_the_last_file",
+    "file": "ev/runner.py",
+    "find": "        ask[\"answer_so_far\"] = claim\n",
+    "replace": ""
+  },
+  {
+    "test": "tests.test_runner.CloseAsk.test_a_stopped_event_gives_no_answer_so_far",
+    "file": "ev/items.py",
+    "find": "        text = \"The project stopped.\"\n",
+    "replace": "        text = \"The project stopped.\" + so_far(project, 100)\n"
   }
 ]

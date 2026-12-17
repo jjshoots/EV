@@ -362,7 +362,7 @@ class Post(CheckpointCase):
         long = "x" * checkpoint.MAX_POINT
         row = {"ask_id": "p1-close-1", "points": [{"lens": "goal", "text": long, "cites": ["c" * 200] * 3}] * 5,
                "own_option": {"text": long, "why": long}, "open": [long] * 3}
-        body = checkpoint.post(row, {"id": "p1-close-1"})
+        body = checkpoint.post(row, {"id": "p1-close-1"}, {"port": 9999})
         self.assertLessEqual(len(body), checkpoint.MAX_POST)
         self.assertIn("p1-close-1", body.splitlines()[0])
 
@@ -370,12 +370,14 @@ class Post(CheckpointCase):
         # p16: 10 of 10 review posts were cut mid-word.
         point = "The gain rests on one seed. " * 14
         row = {"ask_id": "p1-close-1", "points": [{"lens": "numbers", "text": point.strip()}] * 9, "open": []}
-        body = checkpoint.post(row, {"id": "p1-close-1"})
+        body = checkpoint.post(row, {"id": "p1-close-1"}, {"port": 9999})
         self.assertLessEqual(len(body), checkpoint.MAX_POST)
-        self.assertTrue(body.endswith("one seed."), body[-40:])
-        self.assertEqual(checkpoint._fit("one two\nthree four", 12), "one two")
-        self.assertEqual(checkpoint._fit("one two three four", 12), "one two…")
-        self.assertEqual(checkpoint._fit("It is. More words here", 12), "It is.")
+        self.assertTrue(body.endswith("one seed.\n(Cut to fit. The whole review is on the page: "
+                                      "http://127.0.0.1:9999/)"), body[-120:])
+        self.assertEqual(checkpoint._fit("one two\nthree four", 14, "M"), "one two\nM")
+        self.assertEqual(checkpoint._fit("one two three four", 14, "M"), "one two…\nM")
+        self.assertEqual(checkpoint._fit("It is. More words here", 14, "M"), "It is.\nM")
+        self.assertEqual(checkpoint._fit("It is.", 6, "M"), "It is.")
 
 
 class GuardCommand(EvCase):

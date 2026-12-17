@@ -162,6 +162,15 @@ class Flow(DeskCase):
         self.assertEqual(oct((folder / "records" / "records.json").stat().st_mode & 0o777), "0o600")
 
 
+class Sent(DeskCase):
+    def test_the_forward_line_quotes_the_message_or_is_bare(self) -> None:
+        self.assertEqual(desk.sent(""), desk.SENT)
+        self.assertEqual(desk.sent(None), desk.SENT)
+        quote = desk.sent("read the north gauge " * 20).split(': "', 1)[1].removesuffix('"')
+        self.assertTrue(quote.endswith("…"), quote)
+        self.assertLessEqual(len(quote), desk.SENT_QUOTE)
+
+
 class Forward(DeskCase):
     def setUp(self) -> None:
         super().setUp()

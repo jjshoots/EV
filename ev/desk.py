@@ -20,6 +20,7 @@ snapshot        writes the records, and copies of the PI's status.json, handoff.
                 JSON file.
 prompt          the prompt of one message: the message in a fenced data block with its ref and whether the owner
                 or a collaborator wrote it, where to read, and EV's compact note when due.
+sent            the forward line EV posts, naming the message that was passed to the agent.
 hint            the compact suggestion for the desk, as for the PI (section 15): the desk's last turn ended above
                 `compact_at_tokens`; it may run `ev desk compact`.
 """
@@ -263,7 +264,7 @@ def prompt(row: dict, message: dict, folder: str, note: str = "") -> str:
 def sent(text: str) -> str:
     """The forward line, naming what was passed: the message's first SENT_QUOTE characters (cut at a word), quoted.
     SENT when the message has no text."""
-    said = titles.cut(" ".join(str(text or "").split()), SENT_QUOTE)
+    said = titles.clean(str(text or ""), SENT_QUOTE)
     return f'{SENT[:-1]}: "{said}"' if said else SENT
 
 

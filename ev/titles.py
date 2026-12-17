@@ -1,4 +1,13 @@
-"""Short titles of research projects and items, for the page. Built in code; no model call.
+"""Short titles of research projects and items, for the page, and the short lines EV builds from free text. Built
+in code; no model call.
+
+cut             at most `room` characters, a longer text cut at a word with an ellipsis.
+clean           one line, no control characters, cut to `room` (MAX by default); "" when nothing is left.
+first_sentence  the text on one line, cut after its first sentence of at least FIRST_SENTENCE_MIN characters.
+sentence_ends   where each sentence of a text ends (after its `.`, `!` or `?`, before white space).
+fallback        a title from the request text.
+mentions        the mention text of every gate in the config.
+title_of        the title of a project or an item; never "".
 
 A project row may carry `title` (written by the runner); clean() makes it safe to show. With no title,
 fallback() builds one from the request text: no gate mention, no Slack link markup, the first sentence of
@@ -13,6 +22,11 @@ CUT = "…"
 _LINK = re.compile(r"<([^<>|\s]+)(?:\|([^<>]*))?>")
 _BARE_URL = re.compile(r"\b(?:https?|ftp)://\S+|\bwww\.\S+", re.IGNORECASE)
 _SENTENCE_END = re.compile(r"(?<=[.!?])\s+")
+# A first sentence ends at ., ! or ? before white space and a capital, a digit or an opening mark: a number
+# ("0.54") and a lower-case word after a full stop ("e.g. the") end none.
+_FIRST_END = re.compile(r"""(?<=[.!?])\s+(?=[A-Z0-9"'(\[*_`])""")
+# A first sentence shorter than this tells too little ("N=1 check."): the next sentence is kept with it.
+FIRST_SENTENCE_MIN = 40
 _WORD = re.compile(r"\w")
 
 
@@ -35,9 +49,26 @@ def cut(text: str, room: int = MAX) -> str:
     return head.rstrip(" ,;:-–—([{") + CUT
 
 
-def clean(text) -> str:
-    """One line, stripped, at most MAX characters, no control characters; "" when nothing is left."""
-    return cut(_one_line(text))
+def clean(text, room: int = MAX) -> str:
+    """One line, stripped, at most `room` characters (cut at a word), no control characters; "" when nothing is
+    left."""
+    return cut(_one_line(text), room)
+
+
+def first_sentence(text) -> str:
+    """The text on one line, cut after its first sentence: at the first sentence end (., ! or ? before a space
+    and a capital, a digit or an opening mark) at or after FIRST_SENTENCE_MIN characters. A text with no such
+    end is kept whole. A number ("0.54") and a lower-case word after a full stop ("e.g. the") end no sentence."""
+    line = " ".join(str(text or "").split())
+    for end in _FIRST_END.finditer(line):
+        if end.start() >= FIRST_SENTENCE_MIN:
+            return line[:end.start()]
+    return line
+
+
+def sentence_ends(text: str) -> list[int]:
+    """The place right after each sentence end of the text: a `.`, `!` or `?` followed by white space."""
+    return [m.start() for m in _SENTENCE_END.finditer(str(text or ""))]
 
 
 def _link(match: re.Match) -> str:
