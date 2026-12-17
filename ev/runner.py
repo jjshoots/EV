@@ -643,7 +643,7 @@ def talk_prompt(row: dict, messages: list[dict], cfg: dict, first: bool) -> str:
     if first:
         data = {"request": {"text": item.get("text", ""), "author": item.get("author", "")},
                 "intake_ask": row.get("ask_id", ""), "repos": repos,
-                "budget_default_usd": cfg.get("budget_default_usd"), "budget_max_usd": cfg.get("budget_max_usd")}
+                "budget_default_usd": cfg.get("budget_default_usd")}
         lines += [
             f"You are the main agent of a new request (project id {project}), in talk mode: nothing has started. "
             "First read your talk contract (the appended system prompt).",
@@ -1192,20 +1192,30 @@ def _finding_post(finding: dict) -> tuple[str, str]:
     return f"- {claim}", "\n".join(line.rstrip() for line in lines[start:]).strip() + f"\n\n{sure}"
 
 
+def _close_parts(text: str) -> tuple[str, str]:
+    """A close event's text as (head, "Last file sent: <name>." or ""): `items.so_far`'s parts taken off."""
+    head, mark, name = text.rpartition(items.LAST_FILE)
+    head, file = (head, f"{mark.strip()} {name}") if mark else (text, "")
+    return head.split(items.ANSWER_SO_FAR, 1)[0], file
+
+
 def close_post(event: dict, port: int, room: int) -> str:
     """The post of a close event: its sentence, then the first sentence of each finding of the step and how sure
     (never its source), as many as fit in `room`; the rest are counted in a last line that points to the page. A
-    finding's table comes after a blank line under the list (Slack renders no table inside a list item)."""
+    finding's table comes after a blank line under the list (Slack renders no table inside a list item). With
+    findings listed, a done event's "Answer so far" is dropped (the list gives it) and its "Last file sent" comes
+    after the list, so the header stays "The project is done. What was found:"."""
     found = [_finding_post(f) for f in findings_of_close(event)]
     if not found:
         return event["text"]
-    lines, tables = [f"**{event['text']} What was found:**"], []
+    head, file = _close_parts(event["text"])
+    lines, tables = [f"**{head} What was found:**"], []
 
     def more(n: int) -> str:
         return f"{n} more on the page: http://127.0.0.1:{port}/"
 
     def body(left: int) -> str:
-        out = "\n".join(lines) + "".join(f"\n\n{block}" for block in tables)
+        out = "\n".join(lines) + (f"\n{file}" if file else "") + "".join(f"\n\n{block}" for block in tables)
         return out + (("\n\n" if tables else "\n") + more(left) if left else "")
 
     for place, (line, block) in enumerate(found):

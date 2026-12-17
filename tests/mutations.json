@@ -3054,16 +3054,10 @@
     "replace": "    if not hits:\n        hits = repos\n    if len(hits) < 1:\n"
   },
   {
-    "test": "tests.test_talk.Refusals.test_begin_above_the_budget_cap_is_refused",
+    "test": "tests.test_talk.Refusals.test_begin_with_a_budget_that_is_not_finite_is_refused",
     "file": "ev/items.py",
-    "find": "    cap = cfg.get(\"budget_max_usd\", 20)",
-    "replace": "    cap = 10 ** 9"
-  },
-  {
-    "test": "tests.test_talk.Answers.test_a_budget_answer_grants_up_to_the_cap_only",
-    "file": "ev/items.py",
-    "find": "    if had + usd > cap:",
-    "replace": "    if False:"
+    "find": "if not _number(usd) or usd <= 0:",
+    "replace": "if usd <= 0:"
   },
   {
     "test": "tests.test_talk.Refusals.test_talk_mode_cannot_run_the_other_pi_commands",
@@ -3160,12 +3154,6 @@
     "file": "ev/config.py",
     "find": "if not (_PLUGIN_ID.fullmatch(entry) or Path(entry).is_absolute()):",
     "replace": "if False:"
-  },
-  {
-    "test": "tests.test_config.Refusals.test_budget_max",
-    "file": "ev/config.py",
-    "find": "and cfg[\"budget_default_usd\"] > cfg[\"budget_max_usd\"]):",
-    "replace": "and False):"
   },
   {
     "test": "tests.test_titles.Fallback.test_real_item_4_skips_the_link_sentence",

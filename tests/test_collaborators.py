@@ -11,7 +11,7 @@ import time
 from contextlib import redirect_stdout
 from unittest import mock
 
-from ev import asks, cli, desk, guard, items, paths, rows, runner, server
+from ev import asks, cli, desk, guard, items, paths, rows, runner, server, spend
 from ev.driver import FakeDriver, Turn
 from tests.test_desk import OTHER, DeskCase, run_desk
 from tests.test_followups import NAME, THREAD, by_purpose
@@ -202,6 +202,18 @@ class CollabAnswers(TalkCase):
             self.assertEqual(code, 1, kind)
             self.assertIn("only the owner can answer", err)
             self.assertIsNone(self.end_of(row["id"]))
+
+    def test_a_collaborator_cannot_grant_500_with_no_cap(self) -> None:
+        ask = asks.runner_ask("p1", "stopped", "Spend more?", "The budget is spent.")
+        ask["kind"] = "budget"
+        row = self.raised(ask)
+        code, _out, err = self.as_agent("pi", "answer", "--ask", row["id"], "--key", "continue", "--reply",
+                                        self.collab_ref("Take 500."), "--budget", "500")
+        self.assertEqual(code, 1, err)
+        self.assertIn("only the owner can answer", err)
+        self.assertIsNone(self.end_of(row["id"]))
+        self.assertEqual([r for r in rows.read_rows(paths.spend(), spend.SPEND_NEED)[0]
+                          if r["type"] == "grant" and r["usd"] == 500], [])
 
     def test_a_removed_collaborators_reply_answers_nothing(self) -> None:
         ask = self.raised(direction_ask())

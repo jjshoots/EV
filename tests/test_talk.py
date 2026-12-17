@@ -108,13 +108,22 @@ class Talk(TalkCase):
         self.assertTrue(opts.system_prompt_file.endswith("talk.md"))
         self.assertIn("guard --talk", opts.settings_json)
         self.assertIn(REQUEST, call["prompt"])
-        self.assertIn('"budget_max_usd": 20', call["prompt"])
+        self.assertNotIn("budget_max_usd", call["prompt"])
         texts = self.texts(channel)
         # One pass tells a thread in one message (owner ruling 2026-12-09). In this test the agent's first reply
         # is ready in the pass that sees the request, so both are in the one message.
         self.assertEqual(texts, [f"{runner.FIRST_SEEN}\n\n**Agent:**\n{FIRST}\n_Now: waits for acceptance._ · "
                                  f"Posted by EV {ev.version()}"])
         self.assertEqual(rows.read_all()[1], [])
+
+    def test_a_begin_with_a_budget_of_500_starts_it_no_cap(self) -> None:
+        channel, fake = self.talking([self.begin("1700.30", budget="500")])
+        channel.replies.append(self.owner_reply("Start it, 500 dollars.", "1700.30"))
+        self.tick(fake, [channel])
+        self.assertEqual(self.ran[0][0], 0, self.ran[0])
+        self.assertEqual(self.end_of(self.project()["ask_id"])["budget_usd"], 500)
+        self.tick(fake, [channel])
+        self.assertEqual(self.grants(), [500])
 
     def test_start_it_reaches_the_agent_and_its_begin_starts_the_project_with_the_code_built_event(self) -> None:
         channel, fake = self.talking([self.begin("1700.30")])
@@ -280,9 +289,8 @@ class Refusals(TalkCase):
     def test_begin_with_an_unknown_repo_is_refused(self) -> None:
         self.assertIn("is not one of the configured repos (repo)", self.refused(*self.args(repo="eluve-nx")))
 
-    def test_begin_above_the_budget_cap_is_refused(self) -> None:
-        err = self.refused(*self.args(budget="25"))
-        self.assertIn("above the cap of $20 per project (config budget_max_usd)", err)
+    def test_begin_with_a_budget_that_is_not_finite_is_refused(self) -> None:
+        self.assertIn("budget: must be a number above 0.", self.refused(*self.args(budget="inf")))
 
     def test_begin_with_a_bad_title_is_refused(self) -> None:
         self.assertIn("--title", self.refused(*self.args(title="x" * 61)))
@@ -381,20 +389,19 @@ class Answers(TalkCase):
         self.assertIn(f"was written before ask {ask['id']} was raised", err)
         self.assertIsNone(self.end_of(ask["id"]))
 
-    def test_a_budget_answer_grants_up_to_the_cap_only(self) -> None:
+    def test_a_budget_answer_of_500_is_granted_no_cap(self) -> None:
         channel, fake = self.running()
         status, ask = items.raise_ask({**self.pi_ask_body(), "kind": "budget"}, items.AGENT)
         self.assertEqual(status, 200, ask)
         ref = f"{time.time() + 1:.6f}"
-        channel.replies.append(self.owner_reply("Take 25 more.", ref))
+        channel.replies.append(self.owner_reply("Take 500 more.", ref))
         fake.script = [self.agent("pi", "answer", "--ask", ask["id"], "--key", "Continue", "--reply", ref,
-                                  "--budget", "20")]
+                                  "--budget", "500")]
         self.tick(fake, [channel])
         code, _out, err = self.ran[-1]
-        self.assertEqual(code, 1)
-        self.assertIn("$1 granted plus $20 is above the cap of $20", err)
-        self.assertIsNone(self.end_of(ask["id"]))
-        self.assertEqual(spend.left("p1", rows.read_rows(paths.spend(), spend.SPEND_NEED)[0]), 1)
+        self.assertEqual(code, 0, err)
+        self.assertEqual(self.end_of(ask["id"])["key"], "Continue")
+        self.assertEqual(spend.left("p1", rows.read_rows(paths.spend(), spend.SPEND_NEED)[0]), 501)
 
     def test_an_agent_cannot_answer_an_ask_of_another_project(self) -> None:
         self.running()

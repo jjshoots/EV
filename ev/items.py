@@ -7,7 +7,7 @@ open_talk             the project row of an item in state `talk` (before accepta
                       talk in the thread, read only; no repo, no budget, no work yet.
 accept                an accepted intake ask becomes a project row (or moves the talk row on) and its grant row,
                       under one lock.
-grant_problem         why a grant of the agent would pass `budget_max_usd`, or "".
+grant_problem         why a grant of the agent is refused (not a finite number above 0), or "".
 set_project           appends the latest project row merged with new fields (latest row wins).
 add_finding           one result of a project, with its source.
 add_chat, set_chat    chat rows of one project (latest row per id wins); one per via + ref.
@@ -69,6 +69,8 @@ EVENT_KINDS = ("accepted", "dropped", "question", "answered", "ask", "finding", 
 MAX_EVENT_TEXT = 200
 MIN_NAMED = 12  # an event text names its object only when at least this many characters are left for it
 FILE_SENT = "The agent sent a file: "  # a `file` event's text starts so; the file's name and "." follow
+ANSWER_SO_FAR = " Answer so far: "  # so_far's parts; runner.close_post moves them when findings are listed
+LAST_FILE = " Last file sent: "
 MAX_NAME = 60
 PAGE = "page"
 AGENT = "agent"
@@ -357,21 +359,10 @@ def open_talk(item_id: str, cfg: dict) -> tuple[int, dict]:
 
 
 def grant_problem(project: str, usd, cfg: dict) -> str:
-    """Why a grant the agent records would be refused: not a number above 0, or above `budget_max_usd` alone or
-    with the project's other grants. "" when it fits."""
-    cap = cfg.get("budget_max_usd", 20)
+    """Why a grant the agent records would be refused: not a finite number above 0. "" when it fits. There is
+    no cap (owner 2026-12-17: any budget the owner signs off); only the owner's reply grants (the callers check)."""
     if not _number(usd) or usd <= 0:
         return "budget: must be a number above 0."
-    if usd > cap:
-        return f"budget: ${usd:g} is above the cap of ${cap:g} per project (config budget_max_usd)."
-    found, bad = rows.read_rows(paths.spend(), spend.SPEND_NEED)
-    if bad:
-        return "spend: bad lines; the grants cannot be counted."
-    had = sum(r["usd"] for r in found if r.get("project") == project and r.get("type") == "grant"
-              and _number(r.get("usd")))
-    if had + usd > cap:
-        return (f"budget: ${had:g} granted plus ${usd:g} is above the cap of ${cap:g} per project "
-                f"(config budget_max_usd).")
     return ""
 
 
@@ -978,15 +969,15 @@ def so_far(project: str, room: int) -> str:
     `room` characters; the answer is cut at a word. "" when the project has neither."""
     sent = [e for e in events(project=project) if e["kind"] == "file" and e["text"].startswith(FILE_SENT)]
     name = sent[-1]["text"][len(FILE_SENT):].removesuffix(".") if sent else ""
-    file = f" Last file sent: {name}." if name else ""
+    file = f"{LAST_FILE}{name}." if name else ""
     found = [f for f in findings() if f.get("project") == project]
     claim = " ".join(_first_sentence(str(found[-1].get("text", ""))).split()) if found else ""
     claim = "" if claim.startswith("|") else claim  # a finding that opens with a table: no sentence to give
-    left = room - len(file) - len(" Answer so far: ")
+    left = room - len(file) - len(ANSWER_SO_FAR)
     if not claim or left < MIN_NAMED:
         return file
     answer = titles.cut(claim, left)
-    return f" Answer so far: {answer}{'' if answer.endswith(('.', '!', '?', titles.CUT)) else '.'}{file}"
+    return f"{ANSWER_SO_FAR}{answer}{'' if answer.endswith(('.', '!', '?', titles.CUT)) else '.'}{file}"
 
 
 def restart(project: str, text: str, via: str, ref: str = "") -> tuple[int, dict]:

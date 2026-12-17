@@ -609,6 +609,22 @@ class CloseAsk(RunnerCase):
         short = runner.close_post(event, 8765, 80)
         self.assertEqual(short, "**The project is done. What was found:**\n2 more on the page: http://127.0.0.1:8765/")
 
+    def test_a_done_post_with_findings_keeps_a_short_header_and_puts_the_file_after_the_list(self) -> None:
+        # Batch 2 made the header "The project is done. Answer so far: ... Last file sent: .... What was found:"
+        # and the answer showed twice.
+        self.started([self.status_turn("waiting")])
+        items.add_finding("p1", "All three spans are within the limit.", "strong", "notes.md", "pi")
+        items.add_event("", "p1", "file", f"{items.FILE_SENT}spans_report.md.", items.AGENT, "file:b")
+        text = "The project is done." + items.so_far("p1", 200)
+        self.assertIn("Answer so far", text)
+        event = items.add_event("", "p1", "done", text, items.RUNNER, "close:t")
+        self.assertEqual(runner.close_post(event, 8765, 3000), "\n".join([
+            "**The project is done. What was found:**", "- All three spans are within the limit. _(sure: strong)_",
+            "Last file sent: spans_report.md."]))
+        self.assertEqual(runner._close_parts("The project is done. Answer so far: All three."),
+                         ("The project is done.", ""))
+        self.assertEqual(runner._close_parts("A step closed."), ("A step closed.", ""))
+
     def test_close_post_room_counts_the_table(self) -> None:
         self.started([self.status_turn("waiting")])
         items.add_finding("p1", "Span 3 was not read.", "weak", "notes.md", "pi")

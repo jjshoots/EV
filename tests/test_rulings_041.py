@@ -257,9 +257,6 @@ class PageBudget(ServerCase):
         self.assertEqual(self.grants(), before + [(2.5, spend.OWNER_SAID, "owner")])
 
     def test_the_page_grant_is_not_capped(self) -> None:
-        cfg = config.load()
-        cfg["budget_max_usd"] = 21
-        self.assertEqual(config.save(cfg), [])
         choices = [{"key": "More", "text": "Grant 50.", "consequence": "It runs on.", "usd": 50},
                    {"key": "Stop", "text": "Stop.", "consequence": "It stops.", "usd": 0}]
         status, ask = items.raise_ask(good_ask(project=self.project["id"], kind="budget", choices=choices,

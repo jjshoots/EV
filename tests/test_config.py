@@ -114,16 +114,23 @@ class Refusals(ConfigCase):
     def test_permission_mode_unknown(self):
         self.refused("pi_permission_mode", self.good(pi_permission_mode="auto"))
 
-    def test_budget_max(self):
-        self.refused("budget_max_usd", self.good(budget_max_usd=0))
-        self.refused("budget_default_usd", self.good(budget_default_usd=30, budget_max_usd=20))
+    def test_budget_default(self):
+        self.refused("budget_default_usd", self.good(budget_default_usd=0))
+        self.assertEqual([p for p in config.validate(self.good(budget_default_usd=30)) if "budget" in p], [])
+
+    def test_an_old_config_with_budget_max_usd_loads_and_drops_it(self):
+        paths.config().parent.mkdir(parents=True, exist_ok=True)
+        paths.config().write_text(json.dumps({"budget_max_usd": 20, "repos": []}), encoding="utf-8")
+        cfg = config.load()
+        self.assertNotIn("budget_max_usd", cfg)
+        self.assertEqual(config.validate(cfg), [])
 
     def test_an_old_config_with_channel_answerers_loads_and_drops_it(self):
         paths.config().parent.mkdir(parents=True, exist_ok=True)
         paths.config().write_text(json.dumps({"channel_answerers": "owner", "repos": []}), encoding="utf-8")
         cfg = config.load()
         self.assertNotIn("channel_answerers", cfg)
-        self.assertEqual(cfg["budget_max_usd"], 20)
+        self.assertEqual(cfg["budget_default_usd"], 5)
         self.assertNotIn("channel_answerers: not a known config field.", config.validate(cfg))
 
     def test_pi_plugins_shape(self):
