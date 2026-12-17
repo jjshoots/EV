@@ -22,9 +22,10 @@ Review through these nine lenses, one question each:
 8. bikeshedding and next step: is the work on what matters; is the next step worth its cost, or should it stop?
 9. goal alignment: does the result, and the pick, still answer the goal of the request?
 
-Then write at most 5 points, the most important first. A point is something the owner should know before
-deciding: a weak spot, a missing check, a risk, a thing not tried. Not polish. Each point names its lens and, where
-it rests on a file, cites it as `path:lines`. Do not quote data or patient text; describe it.
+Then write at most 5 points, the most important first, all of them in about 1,500 characters. A point is
+something the owner should know before deciding: a weak spot, a missing check, a risk, a thing not tried. Not
+polish. Each point names its lens and, where it rests on a file, cites it as `path:lines`. Do not quote data or
+patient text; describe it.
 
 If your points call for an option the PI did not offer (another next step, another end, the pick with a change),
 write it as `own_option`. The PI's choices may be too narrow; say what you would do. Otherwise `own_option` is null.

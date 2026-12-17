@@ -41,7 +41,7 @@ from pathlib import Path
 from typing import Any, NamedTuple
 
 import ev
-from ev import asks, items, paths, rows
+from ev import asks, items, paths, rows, titles
 
 MAX_POST = 3000
 HANDLED_CAP = 2000
@@ -58,6 +58,8 @@ WORD_MARKS = "`*_"
 # Files in a thread (design 3.5): the caps are constants, not config.
 MAX_FILE_BYTES = 20 * 1024 * 1024
 MAX_FILES = 10
+FILE_LINE = 100  # the most characters of a sent file's own first line (file_line)
+FILE_READ = 64 * 1024  # file_line reads at most this much of the file
 NEEDS_SCOPE = "missing_scope"
 SCOPE_POSTS = {"read": "EV cannot read files here: the Slack app needs the scope files:read.",
                "write": "EV cannot send files here: the Slack app needs the scope files:write."}
@@ -89,6 +91,23 @@ def cut_lines(text: str, room: int) -> str:
         return text
     end = text.rfind("\n", 0, room + 1)
     return text[:end] if end > 0 else text[:room]
+
+
+def file_line(data: bytes) -> str:
+    """One line on what a text file is: its first Markdown heading, else its first line that is not empty, at most
+    FILE_LINE characters (cut at a word). "" for a file that is not UTF-8 text."""
+    head = data[:FILE_READ]
+    if b"\0" in head:
+        return ""
+    try:
+        text = head.decode("utf-8")
+    except UnicodeDecodeError as error:
+        if error.start < len(head) - 3:
+            return ""
+        text = head[:error.start].decode("utf-8")  # a character cut by FILE_READ
+    lines = [" ".join(line.split()) for line in text.splitlines()]
+    heading = next((line.lstrip("#").strip() for line in lines if re.match(r"#{1,6} \S", line)), "")
+    return titles.clean(heading or next((line for line in lines if line), ""), FILE_LINE)
 
 
 def now_line(state: str) -> str:
@@ -345,7 +364,8 @@ class Channel:
     def upload(self, item: dict, path: Path, name: str, text: str) -> bool:
         """Send a file of the PI in the thread of a stored item of this gate (design 3.5, F4-F5). A `file` row in
         posts.jsonl (name, size, sha256) is written before the send, a second with `ok` after it; a sent file gets
-        an event of kind `file`. A missing scope gets the one scope post. False when nothing was sent."""
+        an event of kind `file`. A missing scope gets the one scope post. False when nothing was sent. With no
+        `text`, the file's own first line goes with it (`file_line`; p16: 17 of 17 file posts were a bare name)."""
         if not self.files:
             log.error("%s: upload of %s refused: %s", self.name, name, NO_SEND)
             return False
@@ -360,13 +380,14 @@ class Channel:
             log.error("%s: upload of %s: the file cannot be read (%s)", self.name, name, error.strerror)
             return False
         thread = str(stored["ref"])
+        text = str(text or "").strip() or file_line(data)
         row = {"gate": self.name, "thread": thread, "kind": "file", "ask_id": f"file:{secrets.token_hex(6)}",
-               "text": f"File: {name}", "name": str(name), "size": len(data),
+               "text": f"File: {name}" + (f": {text}" if text else ""), "name": str(name), "size": len(data),
                "sha256": hashlib.sha256(data).hexdigest()}
         with rows.locked():
             rows.append(paths.posts(), {**row, "at": rows.now(), "ok": None})
         try:
-            why = self._upload(thread, Path(path), str(name), str(text or ""))
+            why = self._upload(thread, Path(path), str(name), text)
         except Exception as error:
             why = f"upload raised {type(error).__name__}"
         ok = why == ""
@@ -378,7 +399,7 @@ class Channel:
             return False
         project = _project_of(stored)
         items.add_event(stored["id"], project["id"] if project else "", "file",
-                        f"The agent sent a file: {name}.", items.AGENT, row["ask_id"])
+                        f"{items.FILE_SENT}{name}.", items.AGENT, row["ask_id"])
         return True
 
     def _download(self, url: str, limit: int, html: bool = False) -> bytes | str:

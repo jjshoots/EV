@@ -7,16 +7,21 @@ open_talk             the project row of an item in state `talk` (before accepta
                       talk in the thread, read only; no repo, no budget, no work yet.
 accept                an accepted intake ask becomes a project row (or moves the talk row on) and its grant row,
                       under one lock.
-grant_problem         why a grant of the agent would pass `budget_max_usd`, or "".
+grant_problem         why a grant of the agent is refused (not a finite number above 0), or "".
 set_project           appends the latest project row merged with new fields (latest row wins).
 add_finding           one result of a project, with its source.
 add_chat, set_chat    chat rows of one project (latest row per id wins); one per via + ref.
+thread_reply          the newest thread message EV read from the owner or a collaborator with this ref and via.
+reply_time            when a thread reply was written: the channel's `sent_at`, else the time EV stored it.
 add_feedback          a reply by someone who is not the owner; one per gate + ref.
 change_collaborator   add or remove a collaborator of a project (design section 21): only as the effect of a thread
                       message EV read; an add from the owner or a collaborator, a removal only from the owner.
 add_event             one row of events.jsonl: what happened to an item, on which surface. The one writer.
 raise_ask, end_ask    asks.add and rows.end_ask, each with its event, under one lock.
 close_project         a project closes (done or stopped): its event, its state row, its live asks withdrawn.
+split_table           a finding's text as (its claim, its table).
+latest_claim          (the first sentence of the claim of a project's latest finding, its sure), or ("", "").
+so_far                what a close says the project has: " Answer so far: <claim>." and " Last file sent: <name>.".
 restart               the owner restarts a done or stopped project: same id, thread, session and findings.
 now_state             where an item stands, as the words of the state line of a post.
 set_item              appends the latest item row merged with new fields (latest row wins).
@@ -36,7 +41,7 @@ import secrets
 import uuid
 from pathlib import Path, PurePath
 
-from ev import asks, config, paths, rows, spend
+from ev import asks, config, paths, rows, spend, titles
 
 log = logging.getLogger("ev.items")
 
@@ -65,8 +70,12 @@ MAX_FINDING_TABLE = 1500
 MAX_CHAT = 8000
 EVENT_NEED = ("id", "kind", "text", "surface", "at")
 EVENT_KINDS = ("accepted", "dropped", "question", "answered", "ask", "finding", "step", "chat", "stopped", "done",
-               "collaborator", "paused", "resumed", "checkpoint", "restarted", "file")
+               "collaborator", "paused", "resumed", "checkpoint", "restarted", "file", "self_update")
 MAX_EVENT_TEXT = 200
+MIN_NAMED = 12  # an event text names its object only when at least this many characters are left for it
+FILE_SENT = "The agent sent a file: "  # a `file` event's text starts so; the file's name and "." follow
+ANSWER_SO_FAR = " Answer so far: "  # so_far's parts; runner.close_post moves them when findings are listed
+LAST_FILE = " Last file sent: "
 MAX_NAME = 60
 PAGE = "page"
 AGENT = "agent"
@@ -83,7 +92,7 @@ RESTARTED = "The owner restarted the project."
 # The answer key of the runner's close ask (design 3.1, C2): only the owner's answer with it closes the project.
 CLOSE_KEY = "close_project"
 # A table row line, then its delimiter line (`|---`, `| :--`): a GitHub Markdown table.
-_TABLE = re.compile(r"^\|.*\n\s*\|\s*:?-{3,}", re.MULTILINE)
+_TABLE = re.compile(r"^[ \t]*\|.*\n[ \t]*\|[ \t]*:?-+:?[ \t]*(?:\||$)", re.MULTILINE)
 
 
 def _text(value) -> str:
@@ -354,22 +363,11 @@ def open_talk(item_id: str, cfg: dict) -> tuple[int, dict]:
         return 200, project
 
 
-def grant_problem(project: str, usd, cfg: dict) -> str:
-    """Why a grant the agent records would be refused: not a number above 0, or above `budget_max_usd` alone or
-    with the project's other grants. "" when it fits."""
-    cap = cfg.get("budget_max_usd", 20)
+def grant_problem(usd) -> str:
+    """Why a grant the agent records would be refused: not a finite number above 0. "" when it fits. There is
+    no cap (owner 2026-12-17: any budget the owner signs off); only the owner's reply grants (the callers check)."""
     if not _number(usd) or usd <= 0:
         return "budget: must be a number above 0."
-    if usd > cap:
-        return f"budget: ${usd:g} is above the cap of ${cap:g} per project (config budget_max_usd)."
-    found, bad = rows.read_rows(paths.spend(), spend.SPEND_NEED)
-    if bad:
-        return "spend: bad lines; the grants cannot be counted."
-    had = sum(r["usd"] for r in found if r.get("project") == project and r.get("type") == "grant"
-              and _number(r.get("usd")))
-    if had + usd > cap:
-        return (f"budget: ${had:g} granted plus ${usd:g} is above the cap of ${cap:g} per project "
-                f"(config budget_max_usd).")
     return ""
 
 
@@ -429,8 +427,15 @@ def project_by_token(project: str, token: str) -> dict | None:
 
 
 def _has_table(text: str) -> bool:
-    """True when the text holds a Markdown table: a line that starts with `|`, then a delimiter line `|---`."""
+    """True when the text holds a Markdown table: a line that starts with `|`, then a delimiter line `|---|`."""
     return bool(_TABLE.search(str(text or "")))
+
+
+def split_table(text: str) -> tuple[str, str]:
+    """A finding's text as (its claim, its Markdown table and what follows); (the whole text, "") without a table."""
+    text = str(text or "").strip()
+    table = _TABLE.search(text)
+    return (text[:table.start()], text[table.start():]) if table else (text, "")
 
 
 def finding_cap(text: str) -> int:
@@ -571,6 +576,25 @@ def set_chat(project: str, id: str, state: str) -> dict | None:
 def chat(project: str) -> list:
     """The chat of a project: latest row per id, in first-seen order."""
     return _fold(rows.read_rows(paths.chat(project), ("id",))[0])
+
+
+def thread_reply(project: str, ref: str, via: str) -> dict | None:
+    """The newest chat row of the project with this `ref` and `via` from the owner or a collaborator (STEER_FROM):
+    a thread message EV read. None when there is none, or when `ref` or `via` is empty. The caller checks who
+    wrote it."""
+    if not ref or not via:
+        return None
+    found = [m for m in chat(project) if m.get("from") in STEER_FROM and m.get("ref") == ref and m.get("via") == via]
+    return found[-1] if found else None
+
+
+def reply_time(reply: dict) -> float | None:
+    """When a thread reply was written, in epoch seconds: its `sent_at` (the channel's time) when that is a
+    number, else the time EV stored it (`at`); None when neither can be read."""
+    sent = reply.get("sent_at")
+    if isinstance(sent, (int, float)) and not isinstance(sent, bool):
+        return float(sent)
+    return rows.epoch(reply.get("at"), None)
 
 
 DESK_STATES = ("queued", "answered", "forwarded", "skipped")
@@ -878,7 +902,8 @@ def _end_event(ask: dict, row: dict, author: str) -> None:
     name = f" by {person_name(author)}" if author and surface not in (PAGE, CLAUDE) else ""
     if ask.get("kind") == asks.INTAKE:
         if row.get("key") == "drop":
-            add_event(item_id, "", "dropped", f"Dropped {where}{name}.", surface, ask["id"])
+            add_event(item_id, "", "dropped", _named(f"Dropped {where}{name}: ", ask.get("question"), "."),
+                      surface, ask["id"])
         return
     if ask.get("kind") == asks.QUESTION:
         if surface == PAGE:
@@ -889,14 +914,38 @@ def _end_event(ask: dict, row: dict, author: str) -> None:
             text = (f"Reply in {surface_name(surface)} from {person_name(author)}: recorded as the answer to "
                     f"{ask['id']}.")
     else:
-        text = f"Answered {where}{name}: {_choice_says(ask, row.get('key', ''))}. Ask {ask['id']}."
+        text = _answered(f"Answered {where}{name}: ", ask, row.get("key", ""))
     add_event(item_id, project, "answered", text, surface, ask["id"])
 
 
-def _choice_says(ask: dict, key: str) -> str:
-    """A chosen key with its choice's text, so a reader sees what was chosen, not only an id."""
-    text = str(choice(ask, key).get("text", ""))
-    return f"{key} ({text.rstrip('.')})" if text else str(key)
+def _choice_says(ask: dict, key: str, room: int = MAX_EVENT_TEXT) -> str:
+    """A chosen key with its choice's text, so a reader sees what was chosen, not only an id. The text is cut at
+    a word to fit `room`, and left out when too little room is left."""
+    room -= len(str(key)) + len(" ()")
+    if room < MIN_NAMED:
+        return str(key)
+    text = titles.clean(str(choice(ask, key).get("text", "")).strip().rstrip("."), room)
+    return f"{key} ({text})" if text else str(key)
+
+
+def _answered(head: str, ask: dict, key: str) -> str:
+    """"<head><key> (<choice text>). Ask <id>." within MAX_EVENT_TEXT: the choice text is cut first, then the
+    head (a long name), never the ask id (p16: "Ask p11-approve-" was cut)."""
+    tail = f". Ask {ask['id']}."
+    room = MAX_EVENT_TEXT - len(tail)
+    return titles.cut(f"{head}{_choice_says(ask, key, room - len(head))}", room) + tail
+
+
+def _named(head: str, what, end: str) -> str:
+    """"<head>"<the first sentence of `what`>"<end>" within MAX_EVENT_TEXT, the quoted text cut at a word (p16:
+    "Dropped on the page." named nothing); with no text, the head without its colon, then `end`."""
+    said = titles.first_sentence(what)
+    # 'Dropped on the page: "Check the pier."', not '"Check the pier.".'
+    tail = end[1:] if said.endswith((".", "!", "?")) and end.startswith(".") else end
+    room = MAX_EVENT_TEXT - len(head) - len('""') - len(tail)
+    if not said or room < MIN_NAMED:
+        return head.rstrip(": ") + end
+    return f'{head}"{titles.clean(said, room)}"{tail}'
 
 
 def _agent_end_event(ask: dict, row: dict, item_id: str, project: str) -> None:
@@ -905,13 +954,14 @@ def _agent_end_event(ask: dict, row: dict, item_id: str, project: str) -> None:
     accept has none here (the runner's `accepted` event tells it)."""
     if ask.get("kind") == asks.INTAKE:
         if row.get("key") == "drop":
-            add_event(item_id, "", "dropped", "Dropped: the agent read the owner's reply as a drop.", AGENT,
-                      ask["id"])
+            add_event(item_id, "", "dropped", _named("Dropped: ", ask.get("question"),
+                                                     ". The agent read the owner's reply as a drop."),
+                      AGENT, ask["id"])
         return
     if ask.get("kind") == asks.QUESTION:
         text = f"Recorded the owner's reply as the answer to question {ask['id']}."
     else:
-        text = f"Recorded the owner's answer: {_choice_says(ask, row.get('key', ''))}. Ask {ask['id']}."
+        text = _answered("Recorded the owner's answer: ", ask, row.get("key", ""))
     add_event(item_id, project, "answered", text, AGENT, ask["id"])
 
 
@@ -932,10 +982,15 @@ def close_project(project: str, kind: str, ref: str) -> None:
     """Close a project: `done` or `stopped`. The caller has proved the owner's act (design 3.1, C1). The event
     first, keyed by `ref` (one per close: `close:<ask id>` or `word:<reply ref>`), then the state row: after a kill
     between the two, the next call writes only the state row. Then every live ask of the project is withdrawn
-    (nobody answers an ask of a closed project), so the page and the state line say closed."""
+    (nobody answers an ask of a closed project), so the page and the state line say closed. A done event also
+    gives the answer so far and the last file sent (`so_far`)."""
     if kind not in CLOSED:
         raise ValueError(f"kind: {kind!r} is not done or stopped.")
-    text = "The project is done." if kind == "done" else "The project stopped."
+    if kind == "done":
+        text = "The project is done."
+        text += so_far(project, MAX_EVENT_TEXT - len(text))
+    else:
+        text = "The project stopped."
     add_event("", project, kind, text, RUNNER, ref)
     set_project(project, state=kind)
     found, decisions, bad = rows.read_all()
@@ -945,6 +1000,41 @@ def close_project(project: str, kind: str, ref: str) -> None:
     for ask in rows.live_asks(found, decisions):
         if ask.get("project") == project:
             rows.end_ask(ask["id"], "withdrawn", reason=f"The project {kind}.", by="runner", via=RUNNER)
+
+
+def latest_claim(project: str) -> tuple[str, str]:
+    """(the first sentence of the claim of the project's latest finding, its `sure`); ("", "") when it has no
+    finding, or its latest finding opens with a table. The claim is the text before the finding's table, if any,
+    so no table row leaks into it."""
+    found = [f for f in findings() if f.get("project") == project]
+    if not found:
+        return "", ""
+    claim = titles.first_sentence(split_table(found[-1].get("text", ""))[0])
+    return (claim, str(found[-1].get("sure", ""))) if claim else ("", "")
+
+
+def _last_file_line(project: str) -> str:
+    """" Last file sent: <name>." for the project's last `file` event; "" when it sent none."""
+    sent = [e for e in events(project=project) if e["kind"] == "file" and e["text"].startswith(FILE_SENT)]
+    if not sent:
+        return ""
+    name = sent[-1]["text"][len(FILE_SENT):].removesuffix(".")
+    return f"{LAST_FILE}{name}." if name else ""
+
+
+def so_far(project: str, room: int) -> str:
+    """What a close says the project has (p16: a close ask and a done post told no result): " Answer so far:
+    <the first sentence of its latest finding>" (latest_claim) and " Last file sent: <name>." (its last `file`
+    event), within `room` characters; the answer is cut at a word. "" when the project has neither."""
+    file = _last_file_line(project)
+    claim, _sure = latest_claim(project)
+    left = room - len(file) - len(ANSWER_SO_FAR)
+    if not claim or left < MIN_NAMED:
+        return file
+    answer = titles.clean(claim, left)
+    if not answer.endswith((".", "!", "?", titles.CUT)):
+        answer += "."
+    return f"{ANSWER_SO_FAR}{answer}{file}"
 
 
 def restart(project: str, text: str, via: str, ref: str = "") -> tuple[int, dict]:
@@ -989,6 +1079,16 @@ def restart(project: str, text: str, via: str, ref: str = "") -> tuple[int, dict
         return 200, row
 
 
+def _intake_end(decisions: list[dict], ask_id) -> dict | None:
+    """The first end row of an intake ask, or None while it is live."""
+    return next((d for d in decisions if d["ask_id"] == ask_id), None)
+
+
+def _accepted(end: dict) -> bool:
+    """True when an intake ask's end row is the answer `accept` (any other end drops the request)."""
+    return end.get("end") == "answer" and end.get("key") == "accept"
+
+
 def now_state(item_id: str = "", project: str = "") -> str:
     """Where an item or project stands, as one of NOW. Built in code from the rows."""
     known = projects()
@@ -996,12 +1096,14 @@ def now_state(item_id: str = "", project: str = "") -> str:
     found, decisions, _bad = rows.read_all()
     if row is None:
         item = next((i for i in items() if i["id"] == item_id), {})
-        end = next((d for d in decisions if d["ask_id"] == item.get("ask_id")), None)
+        end = _intake_end(decisions, item.get("ask_id"))
         if end is None:
             return NOW[0]
-        return NOW[1] if end.get("end") == "answer" and end.get("key") == "accept" else NOW[5]
+        return NOW[1] if _accepted(end) else NOW[5]
     if row.get("state") == TALK:
-        return NOW[0]
+        end = _intake_end(decisions, row.get("ask_id"))
+        # Accepted but the project row not moved on yet: it still waits; a dropped request has stopped.
+        return NOW[0] if end is None or _accepted(end) else NOW[5]
     if row.get("state") == "done":
         return NOW[4]
     if row.get("state") == "stopped":

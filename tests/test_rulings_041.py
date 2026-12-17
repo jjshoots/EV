@@ -210,8 +210,11 @@ class AgentEnds(TalkCase):
         for _ in range(3):
             self.tick(fake, [channel])
         self.assertEqual(self.ran[-1][0], 0, self.ran[-1])
-        line = "Dropped: the agent read the owner's reply as a drop."
-        self.assertEqual([t.splitlines()[0] for _, t in channel.sent if t.startswith("Dropped")], [line])
+        # p16: the drop names what was dropped, and its state line says stopped, not "waits for acceptance".
+        line = "Dropped: \"Hey EV, are the bridge loads within the limit?\" The agent read the owner's reply as a drop."
+        dropped = [t for _, t in channel.sent if t.startswith("Dropped")]
+        self.assertEqual([t.splitlines()[0] for t in dropped], [line])
+        self.assertTrue(dropped[0].splitlines()[-1].startswith("_Now: stopped._"), dropped[0])
         self.assertEqual([e["surface"] for e in items.events() if e["kind"] == "dropped"], [items.AGENT])
 
     def test_an_agent_answer_to_a_question_is_an_event_and_no_post(self) -> None:
@@ -254,9 +257,6 @@ class PageBudget(ServerCase):
         self.assertEqual(self.grants(), before + [(2.5, spend.OWNER_SAID, "owner")])
 
     def test_the_page_grant_is_not_capped(self) -> None:
-        cfg = config.load()
-        cfg["budget_max_usd"] = 21
-        self.assertEqual(config.save(cfg), [])
         choices = [{"key": "More", "text": "Grant 50.", "consequence": "It runs on.", "usd": 50},
                    {"key": "Stop", "text": "Stop.", "consequence": "It stops.", "usd": 0}]
         status, ask = items.raise_ask(good_ask(project=self.project["id"], kind="budget", choices=choices,

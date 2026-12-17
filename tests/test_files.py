@@ -354,9 +354,28 @@ class Upload(FilesCase):
         report = paths.handoff_dir("p1") / "report.md"
         report.parent.mkdir(parents=True, exist_ok=True)
         report.write_text("# Report\n", encoding="utf-8")
-        with mock.patch("ev.channels.make", return_value=self.channel(self.good_http())):
+        http = self.good_http()
+        with mock.patch("ev.channels.make", return_value=self.channel(http)):
             code, _out, err = self.ev("pi", "upload", "--file", str(report))
         self.assertEqual(code, 0, err)
+        # p16: with no --text, the file's first heading goes with it.
+        done, = [r for r in http.requests if r.get("method") == "files.completeUploadExternal"]
+        self.assertEqual(done["params"]["initial_comment"], "Report")
+        self.assertEqual(self.posts("file")[1]["text"], "File: report.md: Report")
+
+    def test_the_line_of_a_file_is_its_heading_or_first_line(self) -> None:
+        self.assertEqual(base.file_line(b"intro text\n\n## Final WER of Gemini vs scribe\nbody"),
+                         "Final WER of Gemini vs scribe")
+        self.assertEqual(base.file_line(b"\n\n  patient_id,  wer\n1,0.2\n"), "patient_id, wer")
+        self.assertEqual(base.file_line(b"#hashtag only\n"), "#hashtag only")
+        self.assertEqual(base.file_line(b"\x89PNG tide plot"), "")
+        self.assertEqual(base.file_line(b"a\x00b"), "")
+        self.assertEqual(base.file_line(b""), "")
+        long = base.file_line(("# " + "word " * 60).encode())
+        self.assertLessEqual(len(long), base.FILE_LINE)
+        self.assertTrue(long.endswith("word…"), long)
+        cut = ("x" * (base.FILE_READ - 1) + "é").encode()  # é is cut in half by FILE_READ
+        self.assertEqual(base.file_line(cut), "x" * (base.FILE_LINE - 1) + "…")
 
     def test_a_missing_scope_is_false_and_posted_once(self) -> None:
         http = Http({"files.getUploadURLExternal": {"ok": False, "error": "missing_scope"}})

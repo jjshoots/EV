@@ -3,6 +3,7 @@
 load      DEFAULTS overlaid with config.json (the `slack` dict merged key by key).
 validate  every problem, one line each, each naming its field.
 save      validate, then write; with any problem it writes nothing.
+page_address  the address of the page.
 """
 import copy
 import json
@@ -13,6 +14,7 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
+import ev
 from ev import paths, rows
 
 GATE_KINDS = ("slack",)
@@ -20,13 +22,14 @@ GATE_KINDS = ("slack",)
 REMOVED_KINDS = {"linear": "the Linear gate is not built (it was an unfinished stub and is removed); use slack."}
 PERMISSION_MODES = ("dontAsk", "acceptEdits", "default", "plan")
 # Fields of an older config that load and are dropped: `channel_answerers` lost its meaning in 0.4 (owner ruling
-# 2026-12-03: only the owner's thread replies reach the agent; nobody else steers).
-RETIRED = ("channel_answerers",)
+# 2026-12-03: only the owner's thread replies reach the agent; nobody else steers); `budget_max_usd` in 0.4.6
+# (owner 2026-12-17: any budget the owner signs off, no cap).
+RETIRED = ("channel_answerers", "budget_max_usd")
 LIST_FIELDS = ("repos", "proxy_may_answer", "pi_allowed_tools", "pi_disallowed_tools", "deploy_commands",
                "blocked_parts", "pi_plugins")
 _PLUGIN_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*@[A-Za-z0-9][A-Za-z0-9._-]*")
 log = logging.getLogger("ev.config")
-NUMBER_FIELDS = ("budget_default_usd", "budget_max_usd", "compact_at_tokens", "turn_limit_seconds", "tick_seconds")
+NUMBER_FIELDS = ("budget_default_usd", "compact_at_tokens", "turn_limit_seconds", "tick_seconds")
 TEXT_FIELDS = ("decision_skill", "model", "slack_bot_token_file", "front_desk_model")
 # The ask kinds a checkpoint review may run on (a subset of asks.KINDS; config cannot import asks).
 CHECKPOINT_KINDS = ("close", "direction", "budget", "approve", "demo", "care", "stopped")
@@ -45,7 +48,6 @@ DEFAULTS: dict = {
     "decision_skill": "",
     "proxy_may_answer": [],
     "budget_default_usd": 5,
-    "budget_max_usd": 20,
     "max_agents": 12,
     "compact_at_tokens": 300000,
     "turn_limit_seconds": 3600,
@@ -185,9 +187,6 @@ def validate(cfg: dict) -> list[str]:
     for key in NUMBER_FIELDS:
         if not _is_number(cfg.get(key)) or not cfg[key] > 0:
             problems.append(f"{key}: must be a finite number above 0.")
-    if (_is_number(cfg.get("budget_default_usd")) and _is_number(cfg.get("budget_max_usd"))
-            and cfg["budget_default_usd"] > cfg["budget_max_usd"]):
-        problems.append("budget_default_usd: must not be above budget_max_usd.")
     if not isinstance(cfg.get("front_desk"), bool):
         problems.append("front_desk: must be true or false.")
     if not _is_int(cfg.get("front_desk_per_thread_per_hour")) or not 1 <= cfg["front_desk_per_thread_per_hour"] <= 1000:
@@ -260,6 +259,11 @@ def find_gate(cfg: dict, kind: str, channel: str) -> dict | None:
     return None
 
 
+def page_address(cfg: dict) -> str:
+    """The address of the page, on the configured port."""
+    return f"http://127.0.0.1:{cfg.get('port', DEFAULTS['port'])}/"
+
+
 def installed_plugins_file() -> Path:
     """The CLI's record of installed plugins (`CLAUDE_CONFIG_DIR`, else ~/.claude)."""
     return paths.claude_dir() / "plugins" / "installed_plugins.json"
@@ -309,10 +313,7 @@ def plugin_dirs(cfg: dict) -> list[tuple[str, Path]]:
 
 def plugin_name(entry: str, folder: Path) -> str:
     """The prefix of a plugin's skills: the name in its manifest, else the id's name, else the folder name."""
-    try:
-        name = json.loads((Path(folder) / ".claude-plugin" / "plugin.json").read_text(encoding="utf-8")).get("name")
-    except (OSError, ValueError, AttributeError):
-        name = None
+    name = ev.manifest(folder).get("name")
     if isinstance(name, str) and name.strip():
         return name.strip()
     return entry.split("@", 1)[0] if _PLUGIN_ID.fullmatch(entry) else Path(folder).name

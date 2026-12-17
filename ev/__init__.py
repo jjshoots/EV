@@ -2,7 +2,7 @@
 import json
 from pathlib import Path
 
-__all__ = ["root", "version"]
+__all__ = ["manifest", "root", "version"]
 
 
 def root() -> Path:
@@ -10,11 +10,16 @@ def root() -> Path:
     return Path(__file__).resolve().parent.parent
 
 
-def version() -> str:
-    """The version in `.claude-plugin/plugin.json`, read at each call. "unknown" when it cannot be read."""
+def manifest(folder: Path) -> dict:
+    """The `.claude-plugin/plugin.json` of a plugin folder; {} when it cannot be read or is not an object."""
     try:
-        data = json.loads((root() / ".claude-plugin" / "plugin.json").read_text(encoding="utf-8"))
+        data = json.loads((Path(folder) / ".claude-plugin" / "plugin.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
-        return "unknown"
-    found = data.get("version") if isinstance(data, dict) else None
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def version(folder: Path | None = None) -> str:
+    """The version in the manifest of `folder` (default: this EV), read at each call. "unknown" when it has none."""
+    found = manifest(folder or root()).get("version")
     return found if isinstance(found, str) and found else "unknown"

@@ -429,6 +429,67 @@ class CloseAsk(RunnerCase):
         self.assertEqual([e["ref"] for e in done], [f"close:{ask['id']}"])
         self.assertEqual(self.purposes(fake), ["start"])
 
+    def test_the_close_ask_and_the_done_event_give_the_answer_so_far_and_the_last_file(self) -> None:
+        # p16: "the agent says the work is finished. Close it?" told no result.
+        fake = self.started([self.status_turn("done")])
+        items.add_finding("p1", "Span 2 is over the limit.\nSpan 1 is not.", "moderate", "notes.md", "pi")
+        items.add_finding("p1", "All three spans are within the limit at the new load. Span 2 has 4% left.",
+                          "strong", "notes.md", "pi")
+        items.add_event("", "p1", "file", f"{items.FILE_SENT}old.csv.", items.AGENT, "file:a")
+        items.add_event("", "p1", "file", f"{items.FILE_SENT}spans_report.md.", items.AGENT, "file:b")
+        self.tick(fake)
+        ask = self.close_ask()
+        self.assertEqual(ask["ask"], "Project p1: the agent says the work is finished. Answer so far: All three spans "
+                                     "are within the limit at the new load. Last file sent: spans_report.md. Close it?")
+        self.assertEqual((ask["answer_so_far"], ask["sure"], ask["question"]),
+                         ("All three spans are within the limit at the new load.", "strong", runner.CLOSE_QUESTION))
+        self.assertEqual(items.end_ask(ask["id"], "answer", runner.CLOSE_KEY, by="owner", via="page")[0], 200)
+        self.tick(fake)
+        done, = [e for e in items.events(project="p1") if e["kind"] == "done"]
+        self.assertEqual(done["text"], "The project is done. Answer so far: All three spans are within the limit at "
+                                       "the new load. Last file sent: spans_report.md.")
+
+    def test_a_close_ask_with_an_unknown_sure_says_weak(self) -> None:
+        fake = self.started([self.status_turn("done")])
+        with mock.patch.object(items, "latest_claim", return_value=("Span 2 is over the limit.", "certain")):
+            self.tick(fake)
+        ask = self.close_ask()
+        self.assertEqual((ask["answer_so_far"], ask["sure"]), ("Span 2 is over the limit.", "weak"))
+
+    def test_a_finding_that_is_only_a_table_posts_a_default_claim(self) -> None:
+        table = "| a | b |\n|---|---|\n| 1 | 2 |"
+        self.assertEqual(runner._finding_post({"text": table, "sure": "weak"}),
+                         ("- A table:", f"{table}\n\n_(sure: weak)_"))
+
+    def test_an_indented_table_and_short_dashes_stay_out_of_the_claim(self) -> None:
+        self.started([])
+        for table in ("  | span | sag |\n  |---|---|\n  | 2 | 41 |", "| span | sag |\n|--|:-:|\n| 2 | 41 |"):
+            with self.subTest(table=table):
+                items.add_finding("p1", f"Span 2 is over the limit\n\n{table}", "weak", "notes.md", "pi")
+                self.assertEqual(items.latest_claim("p1"), ("Span 2 is over the limit", "weak"))
+
+    def test_a_bar_at_a_line_start_is_not_a_table(self) -> None:
+        self.started([])
+        text = "|r| between load and sag is 0.8 on all spans."
+        items.add_finding("p1", text, "weak", "notes.md", "pi")
+        self.assertEqual(items.latest_claim("p1"), (text, "weak"))
+        self.assertEqual(runner._finding_post(items.findings()[-1]), (f"- {text} _(sure: weak)_", ""))
+        table = "|r| is 0.8.\n\n| a | b |\n|---|---|\n| 1 | 2 |"
+        self.assertEqual(items.split_table(table), ("|r| is 0.8.\n\n", "| a | b |\n|---|---|\n| 1 | 2 |"))
+
+    def test_the_answer_so_far_is_cut_at_a_word_and_keeps_the_file(self) -> None:
+        self.started([])
+        self.assertEqual(items.so_far("p1", 200), "")
+        items.add_finding("p1", "word " * 100, "weak", "notes.md", "pi")
+        items.add_event("", "p1", "file", f"{items.FILE_SENT}a.md.", items.AGENT, "file:a")
+        found = items.so_far("p1", 100)
+        self.assertLessEqual(len(found), 100)
+        self.assertTrue(found.startswith(" Answer so far: word word"), found)
+        self.assertTrue(found.endswith("word… Last file sent: a.md."), found)
+        self.assertEqual(items.so_far("p1", 30), " Last file sent: a.md.")
+        items.add_finding("p1", "| a | b |\n|---|---|\n| 1 | 2 |", "weak", "notes.md", "pi")
+        self.assertEqual(items.so_far("p1", 200), " Last file sent: a.md.")
+
     def test_an_agent_recorded_close_project_does_not_close(self) -> None:
         fake = self.done_project()
         ask = self.close_ask()
@@ -578,6 +639,52 @@ class CloseAsk(RunnerCase):
         short = runner.close_post(event, 8765, 80)
         self.assertEqual(short, "**The project is done. What was found:**\n2 more on the page: http://127.0.0.1:8765/")
 
+    def test_a_done_post_with_findings_keeps_a_short_header_and_puts_the_file_after_the_list(self) -> None:
+        # Batch 2 made the header "The project is done. Answer so far: ... Last file sent: .... What was found:"
+        # and the answer showed twice.
+        self.started([self.status_turn("waiting")])
+        items.add_finding("p1", "All three spans are within the limit.", "strong", "notes.md", "pi")
+        items.add_event("", "p1", "file", f"{items.FILE_SENT}spans_report.md.", items.AGENT, "file:b")
+        text = "The project is done." + items.so_far("p1", 200)
+        self.assertIn("Answer so far", text)
+        event = items.add_event("", "p1", "done", text, items.RUNNER, "close:t")
+        self.assertEqual(runner.close_post(event, 8765, 3000), "\n".join([
+            "**The project is done. What was found:**", "- All three spans are within the limit. _(sure: strong)_",
+            "Last file sent: spans_report.md."]))
+        self.assertEqual(runner._close_parts("The project is done. Answer so far: All three."),
+                         ("The project is done.", ""))
+        self.assertEqual(runner._close_parts("A step closed."), ("A step closed.", ""))
+
+    def test_close_post_room_counts_the_last_file(self) -> None:
+        self.started([self.status_turn("waiting")])
+        items.add_finding("p1", "All three spans are within the limit.", "strong", "notes.md", "pi")
+        items.add_finding("p1", "Span 3 was read twice, by two people.", "weak", "notes.md", "pi")
+        items.add_event("", "p1", "file", f"{items.FILE_SENT}spans_report.md.", items.AGENT, "file:b")
+        text = "The project is done." + items.so_far("p1", 180)
+        event = items.add_event("", "p1", "done", text, items.RUNNER, "close:t")
+        whole = len(runner.close_post(event, 8765, 3000))
+        for room in (whole, whole - 1, 180):
+            post = runner.close_post(event, 8765, room)
+            self.assertLessEqual(len(post), room)
+            self.assertIn("Last file sent: spans_report.md.", post)
+
+    def test_a_stopped_event_gives_no_answer_so_far(self) -> None:
+        self.started([self.status_turn("waiting")])
+        items.add_finding("p1", "All three spans are within the limit.", "strong", "notes.md", "pi")
+        items.add_event("", "p1", "file", f"{items.FILE_SENT}spans_report.md.", items.AGENT, "file:b")
+        items.close_project("p1", "stopped", "close:t")
+        self.assertEqual([e["text"] for e in items.events(project="p1") if e["kind"] == "stopped"],
+                         ["The project stopped."])
+
+    def test_the_latest_claim_is_a_whole_sentence_with_no_table_row(self) -> None:
+        self.started([self.status_turn("waiting")])
+        self.assertEqual(items.latest_claim("p1"), ("", ""))
+        claim = "N=1 check. The load, e.g. the peak, is 40 t on span 1."
+        items.add_finding("p1", claim + "\n| span | load |\n|---|---|\n| 1 | 40 |", "moderate", "a", "pi")
+        self.assertEqual(items.latest_claim("p1"), (claim, "moderate"))
+        items.add_finding("p1", "| span | load |\n|---|---|\n| 1 | 40 |", "strong", "a", "pi")
+        self.assertEqual(items.latest_claim("p1"), ("", ""))
+
     def test_close_post_room_counts_the_table(self) -> None:
         self.started([self.status_turn("waiting")])
         items.add_finding("p1", "Span 3 was not read.", "weak", "notes.md", "pi")
@@ -708,6 +815,7 @@ class Loop(RunnerCase):
         second = rows.read_json(paths.heartbeat(), {})
         self.assertEqual((first["tick"], second["tick"]), (1, 2))
         self.assertEqual(second["pid"], os.getpid())
+        self.assertEqual(second["version"], ev.version())  # the self-update's self-test reads it (design 27)
 
     def test_second_runner_exits(self) -> None:
         paths.ensure()

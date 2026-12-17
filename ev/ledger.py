@@ -50,10 +50,7 @@ def _answer_time(decision: dict, reply: dict | None) -> float | None:
     if decision.get("by") == "agent":
         if reply is None:
             return None
-        sent = reply.get("sent_at")
-        if isinstance(sent, (int, float)) and not isinstance(sent, bool):
-            return float(sent)
-        return rows.epoch(reply.get("at"), None)
+        return items.reply_time(reply)
     return rows.epoch(decision.get("at"), None)
 
 

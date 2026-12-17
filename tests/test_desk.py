@@ -79,11 +79,10 @@ class Flow(DeskCase):
         self.tick(fake, [channel])
         self.assertEqual(self.ran[0][0], 0, self.ran)
         self.assertEqual(self.owner_chat(), ["Stop the south pier work and read the north gauge."])
-        self.assertTrue(any(t.startswith(desk.SENT) for t in self.texts(channel)))
-        # Owner ruling 2026-12-09: the forward line is short and is sent with no state line.
-        self.assertEqual([t for t in self.texts(channel) if "agent" in t],
-                         [f"{desk.SENT}\nPosted by EV {ev.version()}"])
-        self.assertLessEqual(len(desk.SENT), 20)
+        # Owner ruling 2026-12-09: the forward line is short and is sent with no state line; p16: it names what
+        # was passed.
+        line = 'Passed to the agent: "Stop the south pier work and read the north gauge."'
+        self.assertEqual([t for t in self.texts(channel) if "agent" in t], [f"{line}\nPosted by EV {ev.version()}"])
         self.tick(fake, [channel])
         self.assertTrue(any(c["purpose"].startswith("chat:") for c in fake.calls))
         chat, = [m for m in items.chat("p1") if m["from"] == "owner"]
@@ -161,6 +160,15 @@ class Flow(DeskCase):
         self.assertEqual(data["findings"][0]["source"], "notes/findings.md:1")
         self.assertTrue((folder / "records" / "handoff.md").is_file())
         self.assertEqual(oct((folder / "records" / "records.json").stat().st_mode & 0o777), "0o600")
+
+
+class Sent(DeskCase):
+    def test_the_forward_line_quotes_the_message_or_is_bare(self) -> None:
+        self.assertEqual(desk.sent(""), desk.SENT)
+        self.assertEqual(desk.sent(None), desk.SENT)
+        quote = desk.sent("read the north gauge " * 20).split(': "', 1)[1].removesuffix('"')
+        self.assertTrue(quote.endswith("…"), quote)
+        self.assertLessEqual(len(quote), desk.SENT_QUOTE)
 
 
 class Forward(DeskCase):

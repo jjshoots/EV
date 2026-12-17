@@ -6,10 +6,10 @@ Every write goes through the row writers; this module builds no state path of it
 Owner commands: init, run, serve, start, stop, status, doctor, item add, ask add|withdraw|check,
 spend add|check, finding add, restart (restart and ask withdraw refuse an EV agent: EV_TOKEN or EV_DESK_TOKEN set), ledger (the answered asks: pick vs answer, the owner's reason, the checkpoint
 review; read only), mcp (the MCP server over stdio; see ev/mcp.py). PI commands:
-pi ask|question|finding|note|spend|compact|title|upload, and pi begin|answer (record the owner's thread reply as the
+pi ask|question|finding|note|spend|compact|title|upload|update, and pi begin|answer (record the owner's thread reply as the
 agent read it; the only two a talk-mode agent may run), all checked against EV_PROJECT and EV_TOKEN; and pi guard
 (the PreToolUse hook of a PI, a front desk (--desk), a checkpoint review (--checkpoint) or a Slack session;
-it needs no token).
+it needs no token). selfupdate (the detached self-update that `ev pi update` starts; see ev/selfupdate.py).
 """
 import argparse
 import hmac
@@ -28,7 +28,8 @@ from pathlib import Path
 
 import ev
 
-from ev import asks, care, channels, config, desk, driver, guard, items, pause, paths, rows, server, spend, titles
+from ev import asks, care, channels, config, daemons, desk, driver, guard, items, pause, paths, rows, selfupdate
+from ev import server, spend, titles
 from ev.channels import slack as slack_channel
 from ev.channels import slack_api
 from ev.items import CLOSE_KEY
@@ -36,9 +37,7 @@ from ev.items import CLOSE_KEY
 PREFIX = "Refused, nothing was written: "
 PROBE_PROMPT = "Reply with the one word: ok"
 SLACK_NOT_SET = "Slack is not set up: ingest and replies are off; run ev init"
-DAEMONS = ("run", "serve")
 MIN_PYTHON = (3, 11)
-_OURS = re.compile(r"(^|\s)-m ev(\s|$)")
 LOG_FORMAT = "%(asctime)s %(levelname)s %(name)s %(message)s"
 STOP_MARGIN_SECONDS = 15
 # The answer keys that close a project (design 3.1, C2): only the owner's answer, or the owner's word, closes.
@@ -86,10 +85,6 @@ def _read_json_file(path: str) -> dict:
     if not isinstance(data, dict):
         raise Refused(f"file: {path} does not hold one JSON object")
     return data
-
-
-def page_address(cfg: dict) -> str:
-    return f"http://127.0.0.1:{cfg.get('port', config.DEFAULTS['port'])}/"
 
 
 # Slack connector
@@ -236,47 +231,19 @@ def cmd_serve(args) -> int:
     return 0
 
 
-def command_of(pid: int) -> str:
-    """The command line of a process, or "" when it is gone or cannot be read."""
-    try:
-        done = subprocess.run(["ps", "-p", str(int(pid)), "-o", "command="], capture_output=True, text=True,
-                              timeout=10, stdin=subprocess.DEVNULL)
-    except (OSError, subprocess.SubprocessError, ValueError):
-        return ""
-    return done.stdout.strip() if done.returncode == 0 else ""
-
-
-def is_ours(pid: int) -> bool:
-    """True when pid is a live process whose command line runs `-m ev`."""
-    if not isinstance(pid, int) or pid <= 1:
-        return False
-    try:
-        os.kill(pid, 0)
-    except (ProcessLookupError, PermissionError):
-        return False
-    return bool(_OURS.search(command_of(pid)))
-
-
-def recorded_pid(name: str) -> int:
-    """The pid in a pid file, or 0."""
-    try:
-        text = paths.pid_file(name).read_text(encoding="utf-8").strip()
-    except OSError:
-        return 0
-    return int(text) if text.isdigit() else 0
-
-
 def launch(name: str) -> tuple[list[str], dict]:
     """The argv and env that `ev start` uses for `ev run` or `ev serve`."""
     env = {**os.environ, "PYTHONPATH": str(ev.root()), "EV_HOME": str(paths.home())}
     return [sys.executable, "-m", "ev", name], env
 
 
-def _spawn(name: str) -> int:
-    """Start one detached process; its output goes to its log file. Returns its pid."""
+def _spawn(name: str, extra: tuple = (), drop_env: tuple = ()) -> int:
+    """Start one detached process, with the arguments `extra` and without the env names `drop_env`; its output
+    goes to its log file. Returns its pid."""
     argv, env = launch(name)
+    env = {k: v for k, v in env.items() if k not in drop_env}
     with open(paths.private(paths.log_file(name)), "ab") as log:
-        proc = subprocess.Popen(argv, start_new_session=True, stdin=subprocess.DEVNULL, stdout=log,
+        proc = subprocess.Popen([*argv, *extra], start_new_session=True, stdin=subprocess.DEVNULL, stdout=log,
                                 stderr=log, env=env, cwd=str(paths.home()))
     return proc.pid
 
@@ -284,15 +251,15 @@ def _spawn(name: str) -> int:
 def cmd_start(args) -> int:
     cfg = _load()
     paths.ensure()
-    for name in DAEMONS:
-        running = recorded_pid(name)
-        if running and is_ours(running):
+    for name in daemons.DAEMONS:
+        running = daemons.recorded_pid(name)
+        if running and daemons.is_ours(running):
             print(f"{name}: already running (pid {running})")
             continue
         pid = _spawn(name)
         paths.pid_file(name).write_text(f"{pid}\n", encoding="utf-8")
         print(f"{name}: started (pid {pid}), log {paths.log_file(name)}")
-    print(f"Page: {page_address(cfg)}")
+    print(f"Page: {config.page_address(cfg)}")
     return 0
 
 
@@ -306,17 +273,17 @@ def _stop_runner(pid: int) -> None:
         return
     print(f"run: closing the agents' sessions (up to {live.CLOSE_WAIT_SECONDS}s)")
     deadline = time.monotonic() + live.CLOSE_WAIT_SECONDS + STOP_MARGIN_SECONDS
-    while time.monotonic() < deadline and is_ours(pid):
+    while time.monotonic() < deadline and daemons.is_ours(pid):
         time.sleep(0.2)
-    if is_ours(pid):
+    if daemons.is_ours(pid):
         driver.kill_group(pid)
 
 
 def cmd_stop(args) -> int:
     from ev import live
-    for name in DAEMONS:
-        pid = recorded_pid(name)
-        if pid > 1 and is_ours(pid):
+    for name in daemons.DAEMONS:
+        pid = daemons.recorded_pid(name)
+        if pid > 1 and daemons.is_ours(pid):
             if name == "run":
                 _stop_runner(pid)
             else:
@@ -360,8 +327,8 @@ def cmd_status(args) -> int:
     held = pause.current()
     if held:
         print(f"paused: {pause.line(held)}")
-    serve_pid = recorded_pid("serve")
-    print(f"server: on (pid {serve_pid})" if serve_pid and is_ours(serve_pid) else "server: off")
+    serve_pid = daemons.recorded_pid("serve")
+    print(f"server: on (pid {serve_pid})" if serve_pid and daemons.is_ours(serve_pid) else "server: off")
     found, decisions, bad = rows.read_all()
     if bad:
         print("asks: cannot tell (bad lines; run ev doctor)")
@@ -386,7 +353,7 @@ def cmd_status(args) -> int:
               f"projected {'at least ' if total['at_least'] else ''}${total['projected']:g}")
     if any(isinstance(g, dict) and g.get("kind") == "slack" for g in cfg.get("gates") or []):
         print(f"slack reads: {slack_reads(cfg)}")
-    print(f"Page: {page_address(cfg)}")
+    print(f"Page: {config.page_address(cfg)}")
     return 0
 
 
@@ -731,11 +698,9 @@ def _owner_reply(row: dict, ref: str, ask: dict, collaborator_ok: bool = False) 
     the reply, else the time EV stored it). With `collaborator_ok`, a reply of a current collaborator of the
     project counts too (section 21); otherwise a collaborator's reply is refused with who can do it."""
     ref = str(ref or "").strip()
-    found = [m for m in items.chat(row["id"]) if ref and m.get("from") in items.STEER_FROM and m.get("ref") == ref
-             and m.get("via") == row.get("gate")]
-    if not ref or not found or not row.get("gate"):
+    reply = items.thread_reply(row["id"], ref, row.get("gate", ""))
+    if reply is None:
         raise Refused(f"--reply: {ref!r} is not a reply of the owner in this request's thread that EV has read")
-    reply = found[-1]
     if reply.get("from") == "collaborator":
         if reply.get("author_id") not in items.collaborators(row):
             raise Refused(f"--reply: {ref} is from {items.person_name(reply.get('author'))}, who is no longer a "
@@ -746,8 +711,8 @@ def _owner_reply(row: dict, ref: str, ask: dict, collaborator_ok: bool = False) 
                           f"the owner can answer a {what} ask (the start, budget, continue, close and stop are the "
                           "owner's). Tell them so in your reply.")
     if ask.get("kind") != asks.INTAKE:
-        when = reply.get("sent_at") if isinstance(reply.get("sent_at"), (int, float)) else rows.epoch(reply.get("at"))
-        if when < rows.epoch(ask.get("at")):
+        when = items.reply_time(reply)
+        if when is None or when < rows.epoch(ask.get("at")):
             raise Refused(f"--reply: {ref} was written before ask {ask['id']} was raised; it cannot answer it")
     return reply
 
@@ -785,7 +750,7 @@ def cmd_pi_begin(args) -> int:
         raise Refused("begin: this project already started")
     cfg = _load()
     repo = _repo_named(cfg, args.repo)
-    why = items.grant_problem(row["id"], args.budget, cfg)
+    why = items.grant_problem(args.budget)
     if why:
         raise Refused(why)
     title = _title(args.title)
@@ -826,7 +791,7 @@ def cmd_pi_answer(args) -> int:
     if question and args.key:
         raise Refused("--key: a question takes no key; its answer is the reply's own text")
     if args.budget is not None:
-        why = items.grant_problem(row["id"], args.budget, _load())
+        why = items.grant_problem(args.budget)
         if why:
             raise Refused(why)
     reason = str(args.reason or "").strip() or f"The agent read the owner's reply {reply['ref']} as: {args.key}."
@@ -843,6 +808,40 @@ def cmd_pi_answer(args) -> int:
             return 1
     print(f"Answer recorded for {ask['id']}" + (f": {args.key}" if args.key else "") + ".")
     return 0
+
+
+def spawn_selfupdate(ask_id: str) -> int:
+    """Start `ev selfupdate --ask <id>` detached, in its own session (an `ev stop` of the runner and the turns does
+    not reach it), with no agent token; its output goes to its log file. Returns its pid."""
+    return _spawn("selfupdate", ("--ask", ask_id), paths.AGENT_ENV)
+
+
+def cmd_pi_update(args) -> int:
+    """The PI starts the self-update the owner approved (design section 27): under the lock, refused unless the ask
+    is this project's, carries `self_update`, was answered `update` by the owner less than 24 h ago, was never used,
+    and the version is not installed yet (selfupdate.begin, which writes the gate event: single use); then the
+    detached `ev selfupdate` does the merge, the update and the restart."""
+    row = _pi_row()
+    with rows.locked():
+        version, why = selfupdate.begin(args.ask, row["id"], time.time())
+    if why:
+        raise Refused(why)
+    try:
+        spawn_selfupdate(args.ask)
+    except OSError as error:
+        print(f"The self-update could not start ({error.strerror or error}); the approval is used: raise a new ask.",
+              file=sys.stderr)
+        return 1
+    print(f"Self-update to {version} started; EV posts each step in the thread and restarts itself. End your turn.")
+    return 0
+
+
+def cmd_selfupdate(args) -> int:
+    """The detached self-update (`ev pi update` starts it). Refused for an EV agent: it runs only as EV's own
+    process, and only after `ev pi update` wrote the gate event."""
+    _owner_only("ev selfupdate")
+    _log_setup()
+    return selfupdate.run(args.ask)
 
 
 def cmd_pi_reply(args) -> int:
@@ -1155,6 +1154,9 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("--source", required=True)
     p.set_defaults(func=cmd_finding_add)
 
+    p = sub.add_parser("selfupdate", help="the detached self-update that ev pi update starts (EV's own process)")
+    p.add_argument("--ask", required=True, metavar="ID")
+    p.set_defaults(func=cmd_selfupdate)
     p = sub.add_parser("restart", help="restart a done or stopped project (same id, thread and session)")
     p.add_argument("project")
     p.add_argument("--text", default="", help="what is next; the agent gets it as owner chat")
@@ -1219,6 +1221,10 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("--file", required=True, metavar="PATH")
     p.add_argument("--text", default="", help="one line sent with the file")
     p.set_defaults(func=cmd_pi_upload)
+    p = pi.add_parser("update", help="start the self-update of EV the owner approved (an approve ask with "
+                                     "self_update, answered update)")
+    p.add_argument("--ask", required=True, metavar="ID")
+    p.set_defaults(func=cmd_pi_update)
     p = pi.add_parser("title", help="set the project's short title")
     p.add_argument("--text", required=True)
     p.set_defaults(func=cmd_pi_title)

@@ -12,7 +12,8 @@ prompt_sha   the sha256 of the frozen prompt file, as read now.
 prompt       the turn prompt: the frozen file with the snapshot folder and the experiment folder named.
 parse        (fields, "") or ({}, the error naming its field): points, own option, open unknowns; links removed,
              caps enforced.
-post         the thread post of a row with points: fits MAX_POST, the ask id in its first line.
+post         the thread post of a row with points: fits MAX_POST, the ask id in its first line; a cut post ends with
+             a line that names the page.
 run          the review of one ask: exactly one checkpoints.jsonl row, also on failure (never retried); the
              model call runs off the lock; an event `checkpoint` when it has points; the snapshot folder removed.
              A turn refused by the Claude limit pause or failed on the limit (design section 22) writes no row,
@@ -24,7 +25,7 @@ import re
 import shutil
 from pathlib import Path
 
-from ev import desk, driver as driver_module, items, pause, paths, rows
+from ev import config, desk, driver as driver_module, items, pause, paths, rows, titles
 from ev.floor import _ask_data, _object
 from ev.items import CLOSE_KEY
 
@@ -38,6 +39,8 @@ MAX_OPEN = 3
 MAX_CITES = 3
 MAX_CITE = 200
 MAX_POST = 2900
+# The last line of a cut post: without it a reader cannot see that sections are missing.
+CUT_MARK = "(Cut to fit. The whole review is on the page: {page})"
 PROMPT = Path(__file__).resolve().parent / "prompts" / "checkpoint.md"
 NO_FOLDER = "(the project has no experiment folder on record; read only the snapshot folder)"
 _LINKS = (re.compile(r"<[^<>\s]*\|[^<>]*>"), re.compile(r"<[^<>\s]+>"),
@@ -171,9 +174,9 @@ def parse(text: str) -> tuple[dict, str]:
     return {"points": points, "own_option": option, "open": unknowns}, ""
 
 
-def post(row: dict, ask: dict) -> str:
+def post(row: dict, ask: dict, cfg: dict) -> str:
     """The thread post of a review row: the ask id in the first line, then the points, the own option and the
-    open unknowns; at most MAX_POST characters."""
+    open unknowns; at most MAX_POST characters, a cut post ending with CUT_MARK (`_fit`)."""
     lines = [f"**Checkpoint review** of ask {ask.get('id', row.get('ask_id', ''))} "
              "(advisory; it does not hold the ask):"]
     for point in row.get("points") or []:
@@ -185,8 +188,26 @@ def post(row: dict, ask: dict) -> str:
     if row.get("open"):
         lines.append("**Open for you to judge:**")
         lines += [f"- {line}" for line in row["open"]]
-    body = "\n".join(lines)
-    return body if len(body) <= MAX_POST else body[:MAX_POST - 1].rstrip() + "…"
+    return _fit("\n".join(lines), MAX_POST, CUT_MARK.format(page=config.page_address(cfg)))
+
+
+def _last_end(body: str, room: int) -> int:
+    """The last sentence end or line end of `body` at or before `room`; 0 when there is none."""
+    sentence = max(titles.sentence_ends(body[:room + 1]), default=0)
+    line = body.rfind("\n", 0, room)
+    return max(sentence, line, 0)
+
+
+def _fit(body: str, room: int, mark: str) -> str:
+    """The body when it fits in `room`; else cut at its last sentence end or line end that fits (p16: 10 of 10
+    review posts were cut mid-word), and with neither, at a word with an ellipsis; then `mark` on its own line,
+    within `room` too."""
+    if len(body) <= room:
+        return body
+    left = room - len(mark) - 1
+    end = _last_end(body, left)
+    head = body[:end].rstrip() if end else titles.cut(body, left)
+    return f"{head}\n{mark}"
 
 
 def _owner_chat(project: str, gate: str) -> list[dict]:

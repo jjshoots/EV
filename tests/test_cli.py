@@ -11,7 +11,7 @@ from pathlib import Path
 from unittest import mock
 
 import ev
-from ev import asks, cli, config, driver, items, paths, rows
+from ev import asks, cli, config, daemons, driver, items, paths, rows
 from ev.channels import slack as slack_channel
 from tests.fakes import EvCase, good_ask, good_intake
 
@@ -629,18 +629,12 @@ class OpsTest(CliCase):
             setup.assert_called_once_with(level=cli.logging.INFO,
                                           format="%(asctime)s %(levelname)s %(name)s %(message)s")
 
-    def test_is_ours_is_false_for_pid_0_and_1(self):
-        with mock.patch.object(cli.os, "kill"), mock.patch.object(cli, "command_of", return_value="python3 -m ev run"):
-            self.assertTrue(cli.is_ours(4242))
-            self.assertFalse(cli.is_ours(0))
-            self.assertFalse(cli.is_ours(1))
-
     def test_stop_kills_a_turn_pid_only_when_it_is_a_turn_process(self):
         rows.append(paths.turns(), {"turn_id": "t1", "project": "p1", "session_id": "s", "purpose": "x", "pid": 4242,
                                     "started": rows.now()})
         rows.append(paths.turns(), {"turn_id": "t2", "project": "p1", "session_id": "s", "purpose": "x", "pid": 4343,
                                     "started": rows.now()})
-        with mock.patch.object(cli, "command_of", return_value="claude -p continue"), \
+        with mock.patch.object(daemons, "command_of", return_value="claude -p continue"), \
                 mock.patch.object(driver, "is_turn_process", side_effect=lambda pid: pid == 4343), \
                 mock.patch.object(driver, "kill_group") as kill:
             self.assertEqual(self.ev("stop")[0], 0)
@@ -676,7 +670,7 @@ class OpsTest(CliCase):
     def test_start_does_not_start_a_second_one(self):
         paths.ensure()
         child = self.live_child(sys.executable, "-c", "import time; time.sleep(30)", "-m", "ev")
-        for name in cli.DAEMONS:
+        for name in daemons.DAEMONS:
             paths.pid_file(name).write_text(f"{child.pid}\n")
         with mock.patch.object(cli, "_spawn", side_effect=AssertionError("started a second one")):
             code, out, err = self.ev("start")

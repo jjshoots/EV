@@ -20,6 +20,7 @@ snapshot        writes the records, and copies of the PI's status.json, handoff.
                 JSON file.
 prompt          the prompt of one message: the message in a fenced data block with its ref and whether the owner
                 or a collaborator wrote it, where to read, and EV's compact note when due.
+sent            the forward line EV posts, naming the message that was passed to the agent.
 hint            the compact suggestion for the desk, as for the PI (section 15): the desk's last turn ended above
                 `compact_at_tokens`; it may run `ev desk compact`.
 """
@@ -28,12 +29,13 @@ import re
 import shutil
 from pathlib import Path
 
-from ev import config, driver as driver_module, items, paths, rows, spend
+from ev import config, driver as driver_module, items, paths, rows, spend, titles
 
 PURPOSE = "desk:"
 COMPACT = "desk:compact"
 LABEL = "**Front desk:**"
 SENT = "Passed to the agent."
+SENT_QUOTE = 80  # the most characters of the passed message quoted in the forward line (sent)
 MAX_ROWS = 50
 # The thread history in the records (section 21): at most this many entries, each cut to MAX_THREAD_TEXT
 # characters, the newest kept.
@@ -259,5 +261,12 @@ def prompt(row: dict, message: dict, folder: str, note: str = "") -> str:
     return "\n".join(lines)
 
 
+def sent(text: str) -> str:
+    """The forward line, naming what was passed: the message's first SENT_QUOTE characters (cut at a word), quoted.
+    SENT when the message has no text."""
+    said = titles.clean(str(text or ""), SENT_QUOTE)
+    return f'{SENT[:-1]}: "{said}"' if said else SENT
+
+
 __all__ = ["COMPACT", "LABEL", "PURPOSE", "SENT", "folder_of", "folder_problem", "hint", "prompt", "records", "related",
-           "snapshot", "thread"]
+           "sent", "snapshot", "thread"]

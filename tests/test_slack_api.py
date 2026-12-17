@@ -419,6 +419,22 @@ class ChoiceSays(EvCase):
         self.assertEqual(items._choice_says(ask, "b"), "b")
         self.assertEqual(items._choice_says(ask, "zz"), "zz")
 
+    def test_a_long_choice_text_is_cut_and_the_ask_id_never(self) -> None:
+        # p16: "Recorded the owner's answer: go (...). Ask p11-approve-" lost the end of the ask id.
+        ask = {"id": "p11-approve-12", "choices": [{"key": "go", "text": "Run the full set " + "and more " * 40}]}
+        text = items._answered("Recorded the owner's answer: ", ask, "go")
+        self.assertLessEqual(len(text), items.MAX_EVENT_TEXT)
+        self.assertTrue(text.endswith("more…). Ask p11-approve-12."), text)
+        self.assertTrue(text.startswith("Recorded the owner's answer: go (Run the full set and more"), text)
+        long = items._answered("x" * 180, ask, "go")
+        self.assertLessEqual(len(long), items.MAX_EVENT_TEXT)
+        self.assertTrue(long.endswith("x…. Ask p11-approve-12."), long)
+
+    def test_a_drop_with_nothing_to_name_keeps_its_bare_line(self) -> None:
+        self.assertEqual(items._named("Dropped on the page: ", "", "."), "Dropped on the page.")
+        self.assertEqual(items._named("Dropped on the page: ", None, "."), "Dropped on the page.")
+        self.assertEqual(items._named("D" * 190 + ": ", "Check the pier.", "."), "D" * 190 + ".")
+
     def test_the_pick_is_marked_on_its_choice_only(self) -> None:
         ask = {"id": "p1-close-1", "ask": "Close?", "pick": "a",
                "choices": [{"key": "a", "text": "Close.", "usd": 0}, {"key": "b", "text": "More.", "usd": 2}]}
