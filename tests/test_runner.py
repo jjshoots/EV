@@ -755,6 +755,7 @@ class Loop(RunnerCase):
         second = rows.read_json(paths.heartbeat(), {})
         self.assertEqual((first["tick"], second["tick"]), (1, 2))
         self.assertEqual(second["pid"], os.getpid())
+        self.assertEqual(second["version"], ev.version())  # the self-update's self-test reads it (design 27)
 
     def test_second_runner_exits(self) -> None:
         paths.ensure()

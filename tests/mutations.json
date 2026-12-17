@@ -4980,10 +4980,10 @@
     "replace": "if first.get(\"end\") != \"answer\":"
   },
   {
-    "test": "tests.test_selfupdate.PiUpdateTest.test_an_answer_the_agent_recorded_is_refused",
+    "test": "tests.test_selfupdate.PiUpdateTest.test_an_answer_by_the_runner_is_refused",
     "file": "ev/selfupdate.py",
-    "find": "if first.get(\"by\") != \"owner\":",
-    "replace": "if False:"
+    "find": "elif first.get(\"by\") != \"owner\":",
+    "replace": "elif False:"
   },
   {
     "test": "tests.test_selfupdate.PiUpdateTest.test_an_answer_older_than_24_hours_is_refused",
@@ -5044,5 +5044,47 @@
     "file": "ev/selfupdate.py",
     "find": "            if not self.tools.daemons_ours():\n",
     "replace": "            if False:\n"
+  },
+  {
+    "test": "tests.test_selfupdate.PiUpdateTest.test_an_answer_the_agent_recorded_with_no_owner_reply_is_refused",
+    "file": "ev/selfupdate.py",
+    "find": "if not _owner_replied(project, ask, first):",
+    "replace": "if False:"
+  },
+  {
+    "test": "tests.test_selfupdate.PiUpdateTest.test_a_collaborator_reply_the_pi_recorded_is_refused",
+    "file": "ev/selfupdate.py",
+    "find": "found[-1].get(\"from\") != \"owner\"",
+    "replace": "False"
+  },
+  {
+    "test": "tests.test_selfupdate.PiUpdateTest.test_an_owner_reply_written_before_the_ask_is_refused",
+    "file": "ev/selfupdate.py",
+    "find": "return when >= rows.epoch(ask.get(\"at\"))",
+    "replace": "return True"
+  },
+  {
+    "test": "tests.test_selfupdate.RunTest.test_a_doctor_failure_only_the_new_install_has_stops",
+    "file": "ev/selfupdate.py",
+    "find": "if line not in shared",
+    "replace": "if False"
+  },
+  {
+    "test": "tests.test_selfupdate.RunTest.test_a_doctor_that_fails_with_no_fail_line_stops",
+    "file": "ev/selfupdate.py",
+    "find": "([] if _failures(out) else [err or out])",
+    "replace": "[]"
+  },
+  {
+    "test": "tests.test_selfupdate.RunTest.test_a_heartbeat_of_another_version_rolls_back",
+    "file": "ev/selfupdate.py",
+    "find": "elif self.tools.heartbeat_version() != self.version:",
+    "replace": "elif False:"
+  },
+  {
+    "test": "tests.test_runner.Loop.test_heartbeat_tick_grows",
+    "file": "ev/runner.py",
+    "find": ",\n                                         \"version\": ev.version()})",
+    "replace": "})"
   }
 ]

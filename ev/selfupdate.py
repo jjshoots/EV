@@ -8,10 +8,11 @@ run         the six steps, in a detached `ev selfupdate --ask <id>`; each step w
             1. `gh pr view`: the PR's head is the approved sha and its base is main;
             2. `gh pr merge <n> --merge --match-head-commit <sha>` (a merge commit keeps the sha in main; no --admin);
             3. `claude plugin marketplace update ev-market`, `claude plugin update ev@ev-market`;
-            4. the new folder holds the version and `<new>/bin/ev doctor` passes;
+            4. the new folder holds the version and `<new>/bin/ev doctor` passes, but for lines that fail in
+               `<old>/bin/ev doctor` too;
             5. wait up to 15 minutes for the live turns to end, `<old>/bin/ev stop`, `<new>/bin/ev start`;
-            6. self-test (the run and serve pids are EV's, a heartbeat after the start, the page answers 200); on a
-               failure `<new>/bin/ev stop`, `<old>/bin/ev start`, event "rolled back".
+            6. self-test (the run and serve pids are EV's, a heartbeat of the new version after the start, the page
+               answers 200); on a failure `<new>/bin/ev stop`, `<old>/bin/ev start`, event "rolled back".
             Not rolled back: the merge on main (a revert needs its own ask) and the CLI's install record, which may
             point at the new version (PI ruling 2: EV says so; the owner reinstalls by hand).
 Tools       every outside act (commands, the page check, sleep, clock, live turns, pids, heartbeat); tests pass a
@@ -56,7 +57,8 @@ def cache_folder(version: str) -> Path:
 
 def approval(ask_id: str, project: str, now: float) -> tuple[dict, str]:
     """(the ask, "") when ask `ask_id` of `project` carries `self_update` and its first decision is the owner's
-    answer `update` (by: owner) less than MAX_AGE_SECONDS old; else ({}, why). The caller holds the lock."""
+    answer `update` less than MAX_AGE_SECONDS old: by: owner (the page), or by: agent resting on a thread reply of
+    the owner (`ev pi answer`; never a collaborator's); else ({}, why). The caller holds the lock."""
     found, decisions, bad = rows.read_all()
     if bad:
         return {}, "asks: bad lines; cannot tell what was answered"
@@ -73,12 +75,28 @@ def approval(ask_id: str, project: str, now: float) -> tuple[dict, str]:
     if first.get("end") != "answer" or first.get("key") != asks.SELF_UPDATE_KEY:
         return {}, (f"--ask: {ask_id} ended {first.get('end')} {first.get('key', '')}".rstrip()
                     + f", not with {asks.SELF_UPDATE_KEY}; EV does not update")
-    if first.get("by") != "owner":
+    if first.get("by") == "agent":
+        if not _owner_replied(project, ask, first):
+            return {}, (f"--ask: the answer to {ask_id} does not rest on a thread reply of the owner; only the "
+                        "owner's own answer (the page, or the owner's reply) approves a self-update")
+    elif first.get("by") != "owner":
         return {}, (f"--ask: {ask_id} was answered by {first.get('by')}, not by the owner; only the owner's own "
-                    "answer (on the page) approves a self-update")
+                    "answer (the page, or the owner's reply) approves a self-update")
     if now - rows.epoch(first.get("at")) >= MAX_AGE_SECONDS:
         return {}, f"--ask: the owner's answer to {ask_id} is older than 24 hours; raise a new ask"
     return ask, ""
+
+
+def _owner_replied(project: str, ask: dict, decision: dict) -> bool:
+    """True when an answer `by: agent` (`ev pi answer`) rests on a thread reply of the owner (not of a
+    collaborator) in the project's chat, from the decision's surface, written after the ask (PI ruling 1)."""
+    ref = decision.get("reply_ref")
+    found = [m for m in items.chat(project) if ref and m.get("ref") == ref and m.get("via") == decision.get("via")]
+    if not found or found[-1].get("from") != "owner":
+        return False
+    reply = found[-1]
+    when = reply.get("sent_at") if isinstance(reply.get("sent_at"), (int, float)) else rows.epoch(reply.get("at"))
+    return when >= rows.epoch(ask.get("at"))
 
 
 def used(ask_id: str) -> bool:
@@ -125,11 +143,20 @@ class Tools:
         beat = rows.read_json(paths.heartbeat(), {})
         return rows.epoch(beat.get("at")) if isinstance(beat, dict) and beat.get("at") else 0.0
 
+    def heartbeat_version(self) -> str:
+        beat = rows.read_json(paths.heartbeat(), {})
+        return str(beat.get("version", "")) if isinstance(beat, dict) else ""
+
 
 def _line(text: str) -> str:
     """The first line of a command's output, cut for an event."""
     first = next((line.strip() for line in str(text or "").splitlines() if line.strip()), "no output")
     return first[:MAX_WHY]
+
+
+def _failures(out: str) -> list[str]:
+    """The FAIL lines of an `ev doctor` output (cli.cmd_doctor prints each check as `pass  ` or `FAIL  `)."""
+    return [line.strip() for line in str(out or "").splitlines() if line.startswith("FAIL")]
 
 
 def _installed() -> Path | None:
@@ -211,9 +238,14 @@ class _Update:
             return self.stop("check", f"{self.new} does not hold version {self.version}; EV runs as before." + record)
         code, out, err = self.ev(self.new, "doctor")
         if code != 0:
-            failed = next((line for line in out.splitlines() if line.startswith("FAIL")), err or out)
-            return self.stop("check", f"its doctor failed ({_line(failed)}); EV runs as before." + record)
-        self.say("check", f"Self-update: {self.version} is installed and its doctor passes.")
+            # PI ruling 2: only a doctor line that fails in the new install and not in the old one stops the update.
+            _old_code, old_out, _old_err = self.ev(self.old, "doctor")
+            shared = set(_failures(old_out))
+            new = [line for line in _failures(out) if line not in shared] or ([] if _failures(out) else [err or out])
+            if new:
+                return self.stop("check", f"its doctor failed ({_line(new[0])}); EV runs as before." + record)
+        self.say("check", f"Self-update: {self.version} is installed and its doctor passes"
+                          + (" (its failures fail in the old one too)." if code else "."))
         return 0
 
     def restart(self) -> int:
@@ -239,6 +271,8 @@ class _Update:
                 why = "the runner or the page server is not up"
             elif self.tools.heartbeat_at() <= self.started:
                 why = "no heartbeat since the start"
+            elif self.tools.heartbeat_version() != self.version:
+                why = f"the heartbeat is not of {self.version}"
             elif self.tools.page_status(url) != 200:
                 why = "the page did not answer 200"
             else:

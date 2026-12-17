@@ -52,6 +52,8 @@ import uuid
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+import ev
+
 from ev import asks, care, checkpoint, config, desk, driver as driver_module, floor, items, live, pause, paths, rows
 from ev import spend, titles
 from ev.items import CLOSE_KEY
@@ -195,7 +197,8 @@ def _heartbeat() -> None:
         before = {}
     count = before.get("tick") if isinstance(before, dict) else 0
     count = count if isinstance(count, int) and not isinstance(count, bool) else 0
-    rows.write_json(paths.heartbeat(), {"at": rows.now(), "tick": count + 1, "pid": os.getpid()})
+    rows.write_json(paths.heartbeat(), {"at": rows.now(), "tick": count + 1, "pid": os.getpid(),
+                                         "version": ev.version()})
 
 
 def intake_question(cfg: dict, driver, request: str) -> str:

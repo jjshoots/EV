@@ -2,6 +2,7 @@
 ev/selfupdate.py with a fake for every outside act (no test runs gh, claude or a bin/ev)."""
 import json
 import os
+import time
 from datetime import datetime, timedelta
 from pathlib import Path
 from unittest import mock
@@ -34,9 +35,9 @@ class FakeTools:
     `claude plugin update` makes the new version's folder (like the CLI), unless `makes_new` is False."""
 
     def __init__(self, new: Path, results: dict | None = None, makes_new: bool = True, live: list | None = None,
-                 ours: bool = True, beat: bool = True, page: int = 200) -> None:
+                 ours: bool = True, beat: bool = True, page: int = 200, version: str = NEW) -> None:
         self.new, self.makes_new, self.live = new, makes_new, list(live or [0])
-        self.ours, self.beat, self.page = ours, beat, page
+        self.ours, self.beat, self.page, self.version = ours, beat, page, version
         self.results = {("gh", "pr", "view"): (0, json.dumps({"headRefOid": HEAD, "baseRefName": "main",
                                                                "state": "OPEN"}), ""),
                         **(results or {})}
@@ -75,6 +76,9 @@ class FakeTools:
 
     def heartbeat_at(self):
         return self.now + 1 if self.beat else 0.0
+
+    def heartbeat_version(self):
+        return self.version
 
 
 class SelfUpdateCase(CliCase):
@@ -185,8 +189,47 @@ class PiUpdateTest(SelfUpdateCase):
     def test_another_answer_is_refused(self):
         self.refused(self.approved(key="wait"), "not with update")
 
-    def test_an_answer_the_agent_recorded_is_refused(self):
-        self.refused(self.approved(by="agent"), "only the owner's own answer (on the page) approves")
+    def reply(self, frm: str, ref: str, text: str = "update") -> None:
+        """A thread reply EV read into the project's chat, from the owner or a collaborator."""
+        extra = {"author_id": "U2", "author": "Lee"} if frm == "collaborator" else {}
+        items.add_chat(self.project["id"], frm, text, via=self.project["gate"], ref=ref, sent_at=time.time() + 1,
+                       **extra)
+
+    def test_an_owner_reply_the_pi_recorded_starts_it(self):
+        code, out, err = self.raise_update()
+        self.assertEqual(code, 0, err)
+        ask_id = out.split("Ask: ", 1)[1].strip()
+        self.reply("owner", "1700.9")
+        code, _out, err = self.ev("pi", "answer", "--ask", ask_id, "--key", "update", "--reply", "1700.9")
+        self.assertEqual(code, 0, err)
+        code, out, err, spawn = self.update(ask_id)
+        self.assertEqual(code, 0, err)
+        spawn.assert_called_once_with(ask_id)
+
+    def test_a_collaborator_reply_the_pi_recorded_is_refused(self):
+        code, out, err = self.raise_update()
+        self.assertEqual(code, 0, err)
+        ask_id = out.split("Ask: ", 1)[1].strip()
+        self.reply("collaborator", "1700.8")
+        status, row = rows.end_ask(ask_id, "answer", "update", by="agent", via=self.project["gate"],
+                                   reply_ref="1700.8")
+        self.assertEqual(status, 200, row)
+        self.refused(ask_id, "does not rest on a thread reply of the owner")
+
+    def test_an_answer_the_agent_recorded_with_no_owner_reply_is_refused(self):
+        self.refused(self.approved(by="agent"), "does not rest on a thread reply of the owner")
+
+    def test_an_owner_reply_written_before_the_ask_is_refused(self):
+        code, out, err = self.raise_update()
+        self.assertEqual(code, 0, err)
+        ask_id = out.split("Ask: ", 1)[1].strip()
+        items.add_chat(self.project["id"], "owner", "update", via=self.project["gate"], ref="1700.7", sent_at=1.0)
+        self.assertEqual(rows.end_ask(ask_id, "answer", "update", by="agent", via=self.project["gate"],
+                                      reply_ref="1700.7")[0], 200)
+        self.refused(ask_id, "does not rest on a thread reply of the owner")
+
+    def test_an_answer_by_the_runner_is_refused(self):
+        self.refused(self.approved(by="runner"), "only the owner's own answer")
 
     def test_an_answer_older_than_24_hours_is_refused(self):
         old = (datetime.now().astimezone() - timedelta(hours=25)).isoformat(timespec="seconds")
@@ -324,9 +367,39 @@ class RunTest(SelfUpdateCase):
         ask_id = self.started()
         code, tools = self.run_with(ask_id, results={(NEW, "doctor"): (1, "pass  python\nFAIL  config: x", "")})
         self.assertEqual(code, 1)
-        self.assertEqual(self.ev_calls(tools), [(NEW, "doctor")])
+        self.assertEqual(self.ev_calls(tools), [(NEW, "doctor"), (OLD, "doctor")])
         self.assertIn("its doctor failed (FAIL config: x)", self.update_events()[-1])
         self.assertIn("reinstall 0.4.6 by hand", self.update_events()[-1])
+
+    def test_a_doctor_failure_the_old_install_shares_passes(self):
+        ask_id = self.started()
+        fail = (1, "pass  python\nFAIL  slack gate C1: Slack is not set up", "")
+        code, tools = self.run_with(ask_id, results={(NEW, "doctor"): fail, (OLD, "doctor"): fail})
+        self.assertEqual(code, 0, self.update_events())
+        self.assertEqual(self.ev_calls(tools)[:3], [(NEW, "doctor"), (OLD, "doctor"), (OLD, "stop")])
+        self.assertIn("its failures fail in the old one too", " ".join(self.update_events()))
+
+    def test_a_doctor_failure_only_the_new_install_has_stops(self):
+        ask_id = self.started()
+        code, tools = self.run_with(ask_id, results={
+            (NEW, "doctor"): (1, "FAIL  slack gate C1: Slack is not set up\nFAIL  config: x", ""),
+            (OLD, "doctor"): (1, "FAIL  slack gate C1: Slack is not set up", "")})
+        self.assertEqual(code, 1)
+        self.assertEqual(self.ev_calls(tools), [(NEW, "doctor"), (OLD, "doctor")])
+        self.assertIn("its doctor failed (FAIL config: x)", self.update_events()[-1])
+
+    def test_a_doctor_that_fails_with_no_fail_line_stops(self):
+        ask_id = self.started()
+        code, tools = self.run_with(ask_id, results={(NEW, "doctor"): (1, "", "Traceback: boom")})
+        self.assertEqual(code, 1)
+        self.assertIn("its doctor failed (Traceback: boom)", self.update_events()[-1])
+
+    def test_a_heartbeat_of_another_version_rolls_back(self):
+        ask_id = self.started()
+        code, tools = self.run_with(ask_id, version=OLD)
+        self.assertEqual(code, 1)
+        self.assertEqual(self.ev_calls(tools)[-2:], [(NEW, "stop"), (OLD, "start")])
+        self.assertIn("the heartbeat is not of 0.4.7", self.update_events()[-1])
 
     def test_a_missing_new_folder_stops_before_the_doctor(self):
         ask_id = self.started()
