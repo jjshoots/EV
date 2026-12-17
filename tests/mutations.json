@@ -4928,7 +4928,7 @@
   {
     "test": "tests.test_desk.Flow.test_an_owner_steer_is_forwarded_to_the_pi",
     "file": "ev/runner.py",
-    "find": "    if body == desk.SENT:\n        channel.post(item, \"answer\", ref, body)\n        return\n",
+    "find": "    if body == desk.SENT:\n        channel.post(item, \"answer\", ref, desk.sent(said))\n        return\n",
     "replace": ""
   },
   {

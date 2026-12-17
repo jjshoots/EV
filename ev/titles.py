@@ -24,19 +24,20 @@ def _one_line(text) -> str:
     return re.sub(r"\s+", " ", kept).strip()
 
 
-def _cut(text: str) -> str:
-    """At most MAX characters; a longer text ends at a word boundary with an ellipsis."""
-    if len(text) <= MAX:
+def cut(text: str, room: int = MAX) -> str:
+    """At most `room` characters; a longer text ends at a word boundary with an ellipsis. Also for other short
+    lines EV builds from free text (a file's first line, an ask named in a state line)."""
+    if len(text) <= room:
         return text
-    head = text[:MAX - 1]
-    if " " in head and not text[MAX - 1].isspace():
+    head = text[:room - 1]
+    if " " in head and not text[room - 1].isspace():
         head = head.rsplit(" ", 1)[0]
     return head.rstrip(" ,;:-–—([{") + CUT
 
 
 def clean(text) -> str:
     """One line, stripped, at most MAX characters, no control characters; "" when nothing is left."""
-    return _cut(_one_line(text))
+    return cut(_one_line(text))
 
 
 def _link(match: re.Match) -> str:

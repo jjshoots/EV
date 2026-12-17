@@ -53,7 +53,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from ev import asks, care, checkpoint, config, desk, driver as driver_module, floor, items, live, pause, paths, rows
-from ev import spend
+from ev import spend, titles
 from ev.items import CLOSE_KEY
 from ev import channels as channels_module
 
@@ -1043,10 +1043,12 @@ def _closing(found: list[dict]) -> bool:
 def _ask_close(project: str, status: dict) -> None:
     """The PI wrote status `done`: one live runner close ask of the project (C3), never a second. It closes
     nothing; the owner's answer `close_project` does (_plan). Planned, not an interrupt: the owner answers it
-    with no reason. Not asks.add_once: a PI close ask of the same kind must not stand in for it."""
+    with no reason. Not asks.add_once: a PI close ask of the same kind must not stand in for it. Its sentence
+    gives the answer so far and the last file sent, when the project has them (items.so_far)."""
     why = " ".join(str(status.get("next") or "").split()) or "The agent wrote status done."
-    ask = asks.runner_ask(project, "close", f"Project {project}: the agent says the work is finished. Close it?",
-                          why, choices=CLOSE_CHOICES, level="planned")
+    found = items.so_far(project, CLOSE_SO_FAR)
+    sentence = f"Project {project}: the agent says the work is finished.{found} Close it?"
+    ask = asks.runner_ask(project, "close", sentence, why, choices=CLOSE_CHOICES, level="planned")
     with rows.locked():
         found, decisions, bad = rows.read_all()
         if bad:
@@ -1161,6 +1163,8 @@ def findings_of_close(event: dict) -> list[dict]:
 _SENTENCE_END = re.compile(r"""(?<=[.!?])\s+(?=[A-Z0-9"'(\[*_`])""")
 # A first sentence shorter than this tells too little ("N=1 check."): the next sentence is kept with it.
 FIRST_SENTENCE_MIN = 40
+CLOSE_SO_FAR = 400  # the most characters of the answer so far and the last file in the close ask (_ask_close)
+NAMED_WAIT = 160  # the most characters of an ask named in a state line (_named_wait)
 
 
 def first_sentence(text: str) -> str:
@@ -1315,7 +1319,8 @@ def _named_wait(state: str, batch: list[tuple[str, str, str, str]], live: dict) 
     open ask it waits on named: "waits for a decision: <its first sentence> (answer on the page or in this
     thread)" (p16: 17 of 18 cold readers could not tell what to decide). The newest live ask of the project of
     the kind the state names (a question for "waits for a reply"); the state as it is when the message carries
-    that ask's own post, or when there is no close post or no such ask."""
+    that ask's own post, or when there is no close post or no such ask. The ask is cut at NAMED_WAIT characters
+    (at a word), with no `_` or `*`: the state line is set in italics."""
     project = batch[-1][3]
     if state not in (items.NOW[2], items.NOW[3]) or not project \
             or not any(kind in CLOSE_KINDS for kind, _key, _body, _project in batch):
@@ -1325,14 +1330,16 @@ def _named_wait(state: str, batch: list[tuple[str, str, str, str]], live: dict) 
                  and (a.get("kind") == asks.QUESTION) == question]
     if not open_asks or any(key == open_asks[-1]["id"] for _kind, key, _body, _project in batch):
         return state
-    return f"{state}: {first_sentence(open_asks[-1].get('ask', ''))} (answer on the page or in this thread)"
+    named = " ".join(first_sentence(open_asks[-1].get("ask", "")).replace("_", " ").replace("*", "").split())
+    return f"{state}: {titles.cut(named, NAMED_WAIT)} (answer on the page or in this thread)"
 
 
-def _desk_post(channel, item: dict, project: str, ref: str, body: str) -> None:
-    """The desk's post for one thread message. The forward line (desk.SENT) is sent alone, with no state line:
-    it only tells the writer that the agent has the message (owner ruling 2026-12-09: shorter, not dropped)."""
+def _desk_post(channel, item: dict, project: str, ref: str, body: str, said: str = "") -> None:
+    """The desk's post for one thread message. The forward line (desk.SENT, naming the message `said`) is sent
+    alone, with no state line: it only tells the writer that the agent has the message (owner ruling 2026-12-09:
+    shorter, not dropped)."""
     if body == desk.SENT:
-        channel.post(item, "answer", ref, body)
+        channel.post(item, "answer", ref, desk.sent(said))
         return
     now = items.now_state(str(item.get("id", "")), project)
     channel.post(item, "answer", ref, _with_now(body, now))
@@ -1348,7 +1355,7 @@ def _desk_fallback(channel, item: dict, row: dict, message: dict, why: str) -> N
         status, _body = items.desk_forward(project, message["ref"])
         log.warning("front desk of %s: %s; the steering message %s went to the PI", project, why, message["ref"])
         if status == 200:
-            _desk_post(channel, item, project, message["ref"], desk.SENT)
+            _desk_post(channel, item, project, message["ref"], desk.SENT, message.get("text", ""))
     else:
         items.set_desk(project, message["id"], "skipped")
         log.warning("front desk of %s: %s; message %s is feedback only", project, why, message["ref"])
@@ -1357,7 +1364,7 @@ def _desk_fallback(channel, item: dict, row: dict, message: dict, why: str) -> N
 def _desk_job(cfg: dict, driver, channel, item: dict, project: str, message: dict):
     """One front-desk turn for one thread message (owner ruling 2026-12-03: "One front desk per PI"). The desk
     answers (posted "Front desk: ...") or forwards the owner's steer to the PI (`ev desk forward`; EV posts
-    desk.SENT: "Passed to the agent."). Its session is resumed for each later message of the project."""
+    desk.sent: 'Passed to the agent: "<the message>"'). Its session is resumed for each later message of the project."""
     def job() -> None:
         thread = str(item.get("ref", ""))
         if _desk_used(channel.name, thread) >= int(cfg.get("front_desk_per_thread_per_hour", 20)):
@@ -1380,7 +1387,7 @@ def _desk_job(cfg: dict, driver, channel, item: dict, project: str, message: dic
         if after.get("state") == "skipped":
             pass  # the desk read it as meant for another person (`ev desk skip`): nothing is posted
         elif after.get("state") == "forwarded":
-            _desk_post(channel, item, project, message["ref"], desk.SENT)
+            _desk_post(channel, item, project, message["ref"], desk.SENT, message.get("text", ""))
         elif turn.ok and str(turn.text or "").strip():
             items.set_desk(project, message["id"], "answered")
             _desk_post(channel, item, project, message["ref"], f"{desk.LABEL}\n{str(turn.text).strip()}")

@@ -173,7 +173,7 @@ def parse(text: str) -> tuple[dict, str]:
 
 def post(row: dict, ask: dict) -> str:
     """The thread post of a review row: the ask id in the first line, then the points, the own option and the
-    open unknowns; at most MAX_POST characters."""
+    open unknowns; at most MAX_POST characters (`_fit`)."""
     lines = [f"**Checkpoint review** of ask {ask.get('id', row.get('ask_id', ''))} "
              "(advisory; it does not hold the ask):"]
     for point in row.get("points") or []:
@@ -185,8 +185,21 @@ def post(row: dict, ask: dict) -> str:
     if row.get("open"):
         lines.append("**Open for you to judge:**")
         lines += [f"- {line}" for line in row["open"]]
-    body = "\n".join(lines)
-    return body if len(body) <= MAX_POST else body[:MAX_POST - 1].rstrip() + "…"
+    return _fit("\n".join(lines), MAX_POST)
+
+
+_SENTENCE_END = re.compile(r"[.!?](?=\s)")
+
+
+def _fit(body: str, room: int) -> str:
+    """The body when it fits in `room`; else cut at its last sentence end or line end that fits (p16: 10 of 10
+    review posts were cut mid-word), and with neither, at a word with an ellipsis."""
+    if len(body) <= room:
+        return body
+    head = body[:room]
+    ends = [m.end() for m in _SENTENCE_END.finditer(body[:room + 1])]
+    end = max(head.rfind("\n"), max(ends, default=0))
+    return head[:end].rstrip() if end > 0 else head[:room - 1].rsplit(" ", 1)[0].rstrip() + "…"
 
 
 def _owner_chat(project: str, gate: str) -> list[dict]:

@@ -36,7 +36,7 @@ import secrets
 import uuid
 from pathlib import Path, PurePath
 
-from ev import asks, config, paths, rows, spend
+from ev import asks, config, paths, rows, spend, titles
 
 log = logging.getLogger("ev.items")
 
@@ -67,6 +67,8 @@ EVENT_NEED = ("id", "kind", "text", "surface", "at")
 EVENT_KINDS = ("accepted", "dropped", "question", "answered", "ask", "finding", "step", "chat", "stopped", "done",
                "collaborator", "paused", "resumed", "checkpoint", "restarted", "file")
 MAX_EVENT_TEXT = 200
+MIN_NAMED = 12  # an event text names its object only when at least this many characters are left for it
+FILE_SENT = "The agent sent a file: "  # a `file` event's text starts so; the file's name and "." follow
 MAX_NAME = 60
 PAGE = "page"
 AGENT = "agent"
@@ -878,7 +880,8 @@ def _end_event(ask: dict, row: dict, author: str) -> None:
     name = f" by {person_name(author)}" if author and surface not in (PAGE, CLAUDE) else ""
     if ask.get("kind") == asks.INTAKE:
         if row.get("key") == "drop":
-            add_event(item_id, "", "dropped", f"Dropped {where}{name}.", surface, ask["id"])
+            add_event(item_id, "", "dropped", _named(f"Dropped {where}{name}: ", ask.get("question"), "."),
+                      surface, ask["id"])
         return
     if ask.get("kind") == asks.QUESTION:
         if surface == PAGE:
@@ -889,14 +892,33 @@ def _end_event(ask: dict, row: dict, author: str) -> None:
             text = (f"Reply in {surface_name(surface)} from {person_name(author)}: recorded as the answer to "
                     f"{ask['id']}.")
     else:
-        text = f"Answered {where}{name}: {_choice_says(ask, row.get('key', ''))}. Ask {ask['id']}."
+        text = _answered(f"Answered {where}{name}: ", ask, row.get("key", ""))
     add_event(item_id, project, "answered", text, surface, ask["id"])
 
 
-def _choice_says(ask: dict, key: str) -> str:
-    """A chosen key with its choice's text, so a reader sees what was chosen, not only an id."""
-    text = str(choice(ask, key).get("text", ""))
-    return f"{key} ({text.rstrip('.')})" if text else str(key)
+def _choice_says(ask: dict, key: str, room: int = MAX_EVENT_TEXT) -> str:
+    """A chosen key with its choice's text, so a reader sees what was chosen, not only an id. The text is cut at
+    a word to fit `room`, and left out when too little room is left."""
+    text = " ".join(str(choice(ask, key).get("text", "")).split()).rstrip(".")
+    room -= len(str(key)) + len(" ()")
+    return f"{key} ({titles.cut(text, room)})" if text and room >= MIN_NAMED else str(key)
+
+
+def _answered(head: str, ask: dict, key: str) -> str:
+    """"<head><key> (<choice text>). Ask <id>." within MAX_EVENT_TEXT: the choice text is cut, never the ask id
+    (p16: "Ask p11-approve-" was cut)."""
+    tail = f". Ask {ask['id']}."
+    return f"{head}{_choice_says(ask, key, MAX_EVENT_TEXT - len(head) - len(tail))}{tail}"
+
+
+def _named(head: str, what, end: str) -> str:
+    """"<head>"<the first sentence of `what`>"<end>" within MAX_EVENT_TEXT, the quoted text cut at a word (p16:
+    "Dropped on the page." named nothing); with no text, the head without its colon, then `end`."""
+    said = " ".join(_first_sentence(str(what or "")).split())
+    if said.endswith((".", "!", "?")) and end.startswith("."):
+        end = end[1:]  # 'Dropped on the page: "Check the pier."', not '"Check the pier.".'
+    room = MAX_EVENT_TEXT - len(head) - len('""') - len(end)
+    return f'{head}"{titles.cut(said, room)}"{end}' if said and room >= MIN_NAMED else head.rstrip(": ") + end
 
 
 def _agent_end_event(ask: dict, row: dict, item_id: str, project: str) -> None:
@@ -905,13 +927,14 @@ def _agent_end_event(ask: dict, row: dict, item_id: str, project: str) -> None:
     accept has none here (the runner's `accepted` event tells it)."""
     if ask.get("kind") == asks.INTAKE:
         if row.get("key") == "drop":
-            add_event(item_id, "", "dropped", "Dropped: the agent read the owner's reply as a drop.", AGENT,
-                      ask["id"])
+            add_event(item_id, "", "dropped", _named("Dropped: ", ask.get("question"),
+                                                     ". The agent read the owner's reply as a drop."),
+                      AGENT, ask["id"])
         return
     if ask.get("kind") == asks.QUESTION:
         text = f"Recorded the owner's reply as the answer to question {ask['id']}."
     else:
-        text = f"Recorded the owner's answer: {_choice_says(ask, row.get('key', ''))}. Ask {ask['id']}."
+        text = _answered("Recorded the owner's answer: ", ask, row.get("key", ""))
     add_event(item_id, project, "answered", text, AGENT, ask["id"])
 
 
@@ -932,10 +955,12 @@ def close_project(project: str, kind: str, ref: str) -> None:
     """Close a project: `done` or `stopped`. The caller has proved the owner's act (design 3.1, C1). The event
     first, keyed by `ref` (one per close: `close:<ask id>` or `word:<reply ref>`), then the state row: after a kill
     between the two, the next call writes only the state row. Then every live ask of the project is withdrawn
-    (nobody answers an ask of a closed project), so the page and the state line say closed."""
+    (nobody answers an ask of a closed project), so the page and the state line say closed. A done event also
+    gives the answer so far and the last file sent (`so_far`)."""
     if kind not in CLOSED:
         raise ValueError(f"kind: {kind!r} is not done or stopped.")
     text = "The project is done." if kind == "done" else "The project stopped."
+    text += so_far(project, MAX_EVENT_TEXT - len(text)) if kind == "done" else ""
     add_event("", project, kind, text, RUNNER, ref)
     set_project(project, state=kind)
     found, decisions, bad = rows.read_all()
@@ -945,6 +970,23 @@ def close_project(project: str, kind: str, ref: str) -> None:
     for ask in rows.live_asks(found, decisions):
         if ask.get("project") == project:
             rows.end_ask(ask["id"], "withdrawn", reason=f"The project {kind}.", by="runner", via=RUNNER)
+
+
+def so_far(project: str, room: int) -> str:
+    """What a close says the project has (p16: a close ask and a done post told no result): " Answer so far:
+    <the first sentence of its latest finding>" and " Last file sent: <name>." (its last `file` event), within
+    `room` characters; the answer is cut at a word. "" when the project has neither."""
+    sent = [e for e in events(project=project) if e["kind"] == "file" and e["text"].startswith(FILE_SENT)]
+    name = sent[-1]["text"][len(FILE_SENT):].removesuffix(".") if sent else ""
+    file = f" Last file sent: {name}." if name else ""
+    found = [f for f in findings() if f.get("project") == project]
+    claim = " ".join(_first_sentence(str(found[-1].get("text", ""))).split()) if found else ""
+    claim = "" if claim.startswith("|") else claim  # a finding that opens with a table: no sentence to give
+    left = room - len(file) - len(" Answer so far: ")
+    if not claim or left < MIN_NAMED:
+        return file
+    answer = titles.cut(claim, left)
+    return f" Answer so far: {answer}{'' if answer.endswith(('.', '!', '?', titles.CUT)) else '.'}{file}"
 
 
 def restart(project: str, text: str, via: str, ref: str = "") -> tuple[int, dict]:
@@ -1001,7 +1043,8 @@ def now_state(item_id: str = "", project: str = "") -> str:
             return NOW[0]
         return NOW[1] if end.get("end") == "answer" and end.get("key") == "accept" else NOW[5]
     if row.get("state") == TALK:
-        return NOW[0]
+        end = next((d for d in decisions if d["ask_id"] == row.get("ask_id")), None)
+        return NOW[0] if end is None or end.get("key") == "accept" else NOW[5]  # a dropped request has stopped
     if row.get("state") == "done":
         return NOW[4]
     if row.get("state") == "stopped":

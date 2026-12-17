@@ -648,7 +648,7 @@ class Events(FollowCase):
                                                      "text": "Check the pier.", "link": ""})
         self.assertEqual(server.answer({"ask_id": intake["id"], "key": "drop", "reason": ""})[0], 200)
         self.assertEqual([(e["kind"], e["text"], e["item_id"]) for e in items.events()],
-                         [("dropped", "Dropped on the page.", intake["item_id"])])
+                         [("dropped", 'Dropped on the page: "Check the pier."', intake["item_id"])])
         self.assertEqual(items.now_state(intake["item_id"]), "stopped")
 
     def test_an_intake_ask_with_no_item_ends_with_no_event_and_no_error(self) -> None:
@@ -846,7 +846,8 @@ class FanOut(FollowCase):
         self.assertEqual(server.answer({"ask_id": item["ask_id"], "key": "drop"})[0], 200)
         for _ in range(3):
             self.tick(fake, [channel])
-        self.assertEqual(self.texts(channel)[1:], ["Dropped on the page." + tail("stopped")])
+        self.assertEqual(self.texts(channel)[1:],
+                         ['Dropped on the page: "Are the bridge loads within the limit, span 1?"' + tail("stopped")])
         self.assertFalse(channel.post(item, "ask", "later", "More news."))
 
     def test_events_of_another_gates_item_are_not_posted_here(self) -> None:
@@ -990,6 +991,18 @@ class FindingsAtClose(FollowCase):
                          "waits for a decision")
         self.assertEqual(runner._named_wait("waits for a decision", step + [("ask", "a1", "body", "p1")],
                                             {"a1": ask}), "waits for a decision")
+
+    def test_the_named_wait_is_cut_at_a_word_and_breaks_no_italics(self) -> None:
+        step = [("step", "event:1", "body", "p1")]
+        ask = {"id": "a1", "project": "p1", "kind": "direction",
+               "ask": "Run *all* of run_v2_final on " + "every file " * 30 + "now?"}
+        state = runner._named_wait("waits for a decision", step, {"a1": ask})
+        named = state.removeprefix("waits for a decision: ").removesuffix(" (answer on the page or in this thread)")
+        self.assertLessEqual(len(named), runner.NAMED_WAIT)
+        self.assertTrue(named.startswith("Run all of run v2 final on every file"), named)
+        self.assertTrue(named.endswith("file…"), named)
+        self.assertNotIn("_", state)
+        self.assertNotIn("*", state)
 
     def test_done_posts_the_findings_since_the_last_step(self) -> None:
         channel, fake = self.channel_project()

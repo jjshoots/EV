@@ -366,6 +366,17 @@ class Post(CheckpointCase):
         self.assertLessEqual(len(body), checkpoint.MAX_POST)
         self.assertIn("p1-close-1", body.splitlines()[0])
 
+    def test_a_long_post_is_cut_at_a_sentence_end(self) -> None:
+        # p16: 10 of 10 review posts were cut mid-word.
+        point = "The gain rests on one seed. " * 14
+        row = {"ask_id": "p1-close-1", "points": [{"lens": "numbers", "text": point.strip()}] * 9, "open": []}
+        body = checkpoint.post(row, {"id": "p1-close-1"})
+        self.assertLessEqual(len(body), checkpoint.MAX_POST)
+        self.assertTrue(body.endswith("one seed."), body[-40:])
+        self.assertEqual(checkpoint._fit("one two\nthree four", 12), "one two")
+        self.assertEqual(checkpoint._fit("one two three four", 12), "one two…")
+        self.assertEqual(checkpoint._fit("It is. More words here", 12), "It is.")
+
 
 class GuardCommand(EvCase):
     """`ev pi guard --checkpoint <ask_id>`: refuses everything for an unknown ask; reads only in its roots."""

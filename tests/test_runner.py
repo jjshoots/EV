@@ -429,6 +429,37 @@ class CloseAsk(RunnerCase):
         self.assertEqual([e["ref"] for e in done], [f"close:{ask['id']}"])
         self.assertEqual(self.purposes(fake), ["start"])
 
+    def test_the_close_ask_and_the_done_event_give_the_answer_so_far_and_the_last_file(self) -> None:
+        # p16: "the agent says the work is finished. Close it?" told no result.
+        fake = self.started([self.status_turn("done")])
+        items.add_finding("p1", "Span 2 is over the limit.\nSpan 1 is not.", "moderate", "notes.md", "pi")
+        items.add_finding("p1", "All three spans are within the limit at the new load. Span 2 has 4% left.",
+                          "strong", "notes.md", "pi")
+        items.add_event("", "p1", "file", f"{items.FILE_SENT}old.csv.", items.AGENT, "file:a")
+        items.add_event("", "p1", "file", f"{items.FILE_SENT}spans_report.md.", items.AGENT, "file:b")
+        self.tick(fake)
+        ask = self.close_ask()
+        self.assertEqual(ask["ask"], "Project p1: the agent says the work is finished. Answer so far: All three spans "
+                                     "are within the limit at the new load. Last file sent: spans_report.md. Close it?")
+        self.assertEqual(items.end_ask(ask["id"], "answer", runner.CLOSE_KEY, by="owner", via="page")[0], 200)
+        self.tick(fake)
+        done, = [e for e in items.events(project="p1") if e["kind"] == "done"]
+        self.assertEqual(done["text"], "The project is done. Answer so far: All three spans are within the limit at "
+                                       "the new load. Last file sent: spans_report.md.")
+
+    def test_the_answer_so_far_is_cut_at_a_word_and_keeps_the_file(self) -> None:
+        self.started([])
+        self.assertEqual(items.so_far("p1", 200), "")
+        items.add_finding("p1", "word " * 100, "weak", "notes.md", "pi")
+        items.add_event("", "p1", "file", f"{items.FILE_SENT}a.md.", items.AGENT, "file:a")
+        found = items.so_far("p1", 100)
+        self.assertLessEqual(len(found), 100)
+        self.assertTrue(found.startswith(" Answer so far: word word"), found)
+        self.assertTrue(found.endswith("word… Last file sent: a.md."), found)
+        self.assertEqual(items.so_far("p1", 30), " Last file sent: a.md.")
+        items.add_finding("p1", "| a | b |\n|---|---|\n| 1 | 2 |", "weak", "notes.md", "pi")
+        self.assertEqual(items.so_far("p1", 200), " Last file sent: a.md.")
+
     def test_an_agent_recorded_close_project_does_not_close(self) -> None:
         fake = self.done_project()
         ask = self.close_ask()
