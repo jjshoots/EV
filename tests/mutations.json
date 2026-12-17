@@ -5266,5 +5266,29 @@
     "file": "ev/daemons.py",
     "find": "    return int(text) if text.isdigit() else 0\n",
     "replace": "    return int(text or 0)\n"
+  },
+  {
+    "test": "tests.test_selfupdate.RunTest.test_a_long_reason_of_a_failed_rollback_is_cut_and_keeps_the_pr",
+    "file": "ev/selfupdate.py",
+    "find": "{titles.cut(failed, 50)}",
+    "replace": "{failed}"
+  },
+  {
+    "test": "tests.test_runner.CloseAsk.test_a_finding_that_is_only_a_table_posts_a_default_claim",
+    "file": "ev/runner.py",
+    "find": " or 'A table:'}",
+    "replace": "}"
+  },
+  {
+    "test": "tests.test_runner.CloseAsk.test_an_indented_table_and_short_dashes_stay_out_of_the_claim",
+    "file": "ev/items.py",
+    "find": "re.compile(r\"^[ \\t]*\\|.*\\n[ \\t]*\\|[ \\t]*:?-+:?[ \\t]*(?:\\||$)\", re.MULTILINE)",
+    "replace": "re.compile(r\"^\\|.*\\n\\s*\\|\\s*:?-{3,}\", re.MULTILINE)"
+  },
+  {
+    "test": "tests.test_selfupdate.RunTest.test_a_long_reason_of_a_rollback_keeps_the_last_instruction",
+    "file": "ev/selfupdate.py",
+    "find": "{titles.cut(why, 64)}",
+    "replace": "{why}"
   }
 ]

@@ -328,13 +328,13 @@ class _Update:
         if failed:
             log.error("self-update %s: the rollback to %s failed: %s", self.ask["id"], old, failed)
             self.say("failed", f"{self.version} failed: {titles.cut(why, 70)}. The rollback to {old} failed: "
-                               f"{titles.cut(failed, 60)}. PR #{self.pr} stays merged.")
+                               f"{titles.cut(failed, 50)}. PR #{self.pr} stays merged.")
             # The plain `ev` may now be the new version, and it may still run: name the old one, and stop first.
             self.say("rollback", f"EV may be down. By hand, run `stop`, then `start`, with {self.old}/bin/ev.")
             return 1
-        self.say("rollback", f"Rolled back from {self.version}: {why}. EV runs {old} again; PR #{self.pr} "
-                             f"stays merged; the install record may point at {self.version}: reinstall "
-                             f"{old} by hand.")
+        self.say("rollback", f"Rolled back from {self.version}: {titles.cut(why, 64)}. EV runs {old} again. "
+                             f"PR #{self.pr} stays merged. The install record may say {self.version}: "
+                             f"reinstall {old} by hand.")
         return 1
 
 

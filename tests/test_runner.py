@@ -456,6 +456,18 @@ class CloseAsk(RunnerCase):
         ask = self.close_ask()
         self.assertEqual((ask["answer_so_far"], ask["sure"]), ("Span 2 is over the limit.", "weak"))
 
+    def test_a_finding_that_is_only_a_table_posts_a_default_claim(self) -> None:
+        table = "| a | b |\n|---|---|\n| 1 | 2 |"
+        self.assertEqual(runner._finding_post({"text": table, "sure": "weak"}),
+                         ("- A table:", f"{table}\n\n_(sure: weak)_"))
+
+    def test_an_indented_table_and_short_dashes_stay_out_of_the_claim(self) -> None:
+        self.started([])
+        for table in ("  | span | sag |\n  |---|---|\n  | 2 | 41 |", "| span | sag |\n|--|:-:|\n| 2 | 41 |"):
+            with self.subTest(table=table):
+                items.add_finding("p1", f"Span 2 is over the limit\n\n{table}", "weak", "notes.md", "pi")
+                self.assertEqual(items.latest_claim("p1"), ("Span 2 is over the limit", "weak"))
+
     def test_a_bar_at_a_line_start_is_not_a_table(self) -> None:
         self.started([])
         text = "|r| between load and sag is 0.8 on all spans."

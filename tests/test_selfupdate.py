@@ -8,7 +8,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from unittest import mock
 
-from ev import asks, cli, config, daemons, guard, items, paths, rows, selfupdate
+from ev import asks, cli, config, daemons, guard, items, paths, rows, selfupdate, titles
 from tests.fakes import good_ask
 from tests.test_cli import CliCase
 
@@ -561,6 +561,22 @@ class RunTest(SelfUpdateCase):
             "0.4.7 failed: the self-test failed (the runner or the page server is not up). The rollback to 0.4.6 "
             "failed: its ev start failed: no port. PR #12 stays merged.",
             f"EV may be down. By hand, run `stop`, then `start`, with {self.old}/bin/ev."])
+
+    def test_a_long_reason_of_a_failed_rollback_is_cut_and_keeps_the_pr(self):
+        ask_id = self.started()
+        long = (1, "", "no port " * 50)
+        self.assertEqual(self.run_with(ask_id, results={(NEW, "start"): long, (OLD, "start"): long})[0], 1)
+        why = self.update_events()[-2]
+        self.assertLess(len(why), items.MAX_EVENT_TEXT)
+        self.assertEqual(why.count(titles.CUT), 2)
+        self.assertTrue(why.endswith(". PR #12 stays merged."), why)
+
+    def test_a_long_reason_of_a_rollback_keeps_the_last_instruction(self):
+        ask_id = self.started()
+        self.assertEqual(self.run_with(ask_id, results={(NEW, "start"): (1, "", "no port " * 50)})[0], 1)
+        last = self.update_events()[-1]
+        self.assertLess(len(last), items.MAX_EVENT_TEXT)
+        self.assertTrue(last.endswith("reinstall 0.4.6 by hand."), last)
 
     def test_a_rollback_where_the_new_ev_still_runs_says_so(self):
         # The new EV did not stop, so the old folder's `ev start` found "already running" and exited 0.

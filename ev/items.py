@@ -92,7 +92,7 @@ RESTARTED = "The owner restarted the project."
 # The answer key of the runner's close ask (design 3.1, C2): only the owner's answer with it closes the project.
 CLOSE_KEY = "close_project"
 # A table row line, then its delimiter line (`|---`, `| :--`): a GitHub Markdown table.
-_TABLE = re.compile(r"^\|.*\n\s*\|\s*:?-{3,}", re.MULTILINE)
+_TABLE = re.compile(r"^[ \t]*\|.*\n[ \t]*\|[ \t]*:?-+:?[ \t]*(?:\||$)", re.MULTILINE)
 
 
 def _text(value) -> str:
@@ -427,7 +427,7 @@ def project_by_token(project: str, token: str) -> dict | None:
 
 
 def _has_table(text: str) -> bool:
-    """True when the text holds a Markdown table: a line that starts with `|`, then a delimiter line `|---`."""
+    """True when the text holds a Markdown table: a line that starts with `|`, then a delimiter line `|---|`."""
     return bool(_TABLE.search(str(text or "")))
 
 

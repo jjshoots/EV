@@ -308,7 +308,8 @@ class Rules(RunnerCase):
         self.assertEqual(self.runner_asks(kind="close"), [])
 
     def test_a_spent_budget_stops_continue_with_one_ask_until_the_owner_says_continue(self) -> None:
-        fake = self.started([self.status_turn("working")])
+        # Each turn writes its status: one from the turn before is stale once the clock's second has moved on.
+        fake = self.started([self.status_turn("working"), self.status_turn("working")])
         self.grant(5, "spend")
         self.tick(fake)
         self.assertEqual(self.purposes(fake), ["start"])
